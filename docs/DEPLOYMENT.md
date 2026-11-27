@@ -39,6 +39,10 @@ Run it as an ordinary user, never root (it refuses). The Linux binaries are stat
 
 Keep `BIND_HOST=127.0.0.1`, put nginx or Caddy in front with TLS, and set `BEHIND_PROXY=true` and `PUBLIC_URL=https://...`. With an `https` public URL the session cookie is `Secure` and HSTS is sent. The proxy must set `X-Forwarded-For`; without `BEHIND_PROXY` the header is ignored, so clients cannot forge their address.
 
+## A separate short-link domain
+
+Set `SHORT_URL=https://short.example` to address links there, apart from `PUBLIC_URL` ([ADR 0014](adr/0014-short-link-domain.md)). Point both names at the same process and make the proxy pass the original `Host` header on (nginx: `proxy_set_header Host $host;`). The short host answers redirects and `/healthz` only; the hosts must differ, since ports are not compared.
+
 ## Start at boot
 
 The service commands manage the process, not the boot. Each archive carries what starts the server at boot on its system; stop the background copy first (`./hywarp service stop`), since the system then runs the server itself:
@@ -61,6 +65,7 @@ The service commands manage the process, not the boot. Each archive carries what
 - Single sign-on: set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (`.env.example`), and register `PUBLIC_URL/api/v1/auth/sso/callback` at the provider
 - Email: set `SMTP_URL` and `SMTP_FROM` in `.env` for password resets and sign-up confirmation (`.env.example` shows the forms); without them those features are off
 - Metrics: set `METRICS_TOKEN` in `.env` and scrape `/metrics` with `Authorization: Bearer <token>` (docs/API.md)
+- Limits: `LINK_CREATE_PER_HOUR` (default 120) caps the links one user may create per hour; more answers `429` with `Retry-After`
 - `./hywarp admin reset-password <email>` resets a password and ends that account's sessions
 
 ## Docker (optional)

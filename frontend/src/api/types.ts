@@ -193,6 +193,23 @@ export interface ShortLink {
   updated_by: number | null
   deleted_at: number | null
   deleted_by: number | null
+  /** Clicks counted so far. */
+  clicks: number
+}
+
+/** A link's clicks over the last days, in UTC days (no visitor data is kept). */
+export interface LinkStats {
+  link_id: number
+  /** All time. */
+  total: number
+  /** First and last day of the range, `YYYY-MM-DD`. */
+  from: string
+  to: string
+  range_clicks: number
+  /** Of them, the clicks that look like crawlers or link previews. */
+  range_bots: number
+  series: { day: string; clicks: number; bots: number }[]
+  referrers: { host: string; clicks: number }[]
 }
 
 /** A link's state after one change. */

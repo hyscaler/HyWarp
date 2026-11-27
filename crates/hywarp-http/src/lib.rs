@@ -138,6 +138,8 @@ enum Mode {
 struct Inner {
     mode: RwLock<Mode>,
     limiter: Mutex<Limiter>,
+    /// Link creations per user, within an hour.
+    link_limiter: Mutex<Limiter>,
     sso_pending: Mutex<HashMap<String, sso::Pending>>,
     metrics: Mutex<metrics::Metrics>,
     started_at: i64,
@@ -163,6 +165,7 @@ impl App {
             inner: Arc::new(Inner {
                 mode: RwLock::new(mode),
                 limiter: Mutex::new(Limiter::default()),
+                link_limiter: Mutex::new(Limiter::new(3600)),
                 sso_pending: Mutex::new(HashMap::new()),
                 metrics: Mutex::new(metrics::Metrics::default()),
                 started_at: (runtime.clock)(),
@@ -568,6 +571,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/links/{id}/restore", post(links::restore))
         .route("/links/{id}/history", get(links::history))
+        .route("/links/{id}/stats", get(links::stats))
         .route("/organizations", post(organizations::create))
         .route("/organizations/deleted", get(organizations::deleted))
         .route(
@@ -609,6 +613,10 @@ pub fn router(app: App) -> Router {
         .nest("/api/v1", api)
         .route("/api/{*rest}", axum::routing::any(api_not_found))
         .fallback(links::redirect_or_asset)
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            links::short_host,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(
             app.clone(),

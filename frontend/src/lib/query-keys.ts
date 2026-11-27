@@ -28,4 +28,6 @@ export const queryKeys = {
   deletedLinks: (workspaceId: number, page: number, perPage: number) =>
     ['links', workspaceId, 'deleted', { page, perPage }] as const,
   linkHistory: (id: number) => ['links', 'history', id] as const,
+  linkStats: (id: number, days: number) =>
+    ['links', 'stats', id, days] as const,
 }

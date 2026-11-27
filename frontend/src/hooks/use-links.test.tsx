@@ -14,6 +14,7 @@ import {
   useDeletedLinks,
   useDeleteLink,
   useLinkHistory,
+  useLinkStats,
   useLinks,
   useRestoreLink,
   useUpdateLink,
@@ -33,16 +34,18 @@ const link = {
   updated_by: 1,
   deleted_at: null,
   deleted_by: null,
+  clicks: 3,
 }
 const page = { items: [link], total: 1, page: 1, per_page: 20 }
 
 describe('link hooks', () => {
-  it('read workspaces, links, deleted links and history', async () => {
+  it('read workspaces, links, deleted links, history and statistics', async () => {
     const fetch = mockFetch(
       jsonResponse({ items: [] }),
       jsonResponse(page),
       jsonResponse(page),
-      jsonResponse({ items: [] })
+      jsonResponse({ items: [] }),
+      jsonResponse({ total: 3 })
     )
     const wrapper = wrapperFor(makeQueryClient())
     const workspaces = renderHook(() => useWorkspaces(), { wrapper })
@@ -55,11 +58,14 @@ describe('link hooks', () => {
     await waitFor(() => expect(deleted.result.current.data?.total).toBe(1))
     const history = renderHook(() => useLinkHistory(7), { wrapper })
     await waitFor(() => expect(history.result.current.isSuccess).toBe(true))
+    const stats = renderHook(() => useLinkStats(7, 30), { wrapper })
+    await waitFor(() => expect(stats.result.current.data?.total).toBe(3))
     expect(fetch.mock.calls.map((_, i) => callOf(fetch, i).url)).toEqual([
       '/api/v1/workspaces',
       '/api/v1/workspaces/4/links?page=1&per_page=20&q=go',
       '/api/v1/workspaces/4/links/deleted?page=1&per_page=10',
       '/api/v1/links/7/history',
+      '/api/v1/links/7/stats?days=30',
     ])
   })
 

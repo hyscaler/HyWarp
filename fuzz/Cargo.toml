@@ -68,6 +68,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "clicks"
+path = "fuzz_targets/clicks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "organizations"
 path = "fuzz_targets/organizations.rs"
 test = false

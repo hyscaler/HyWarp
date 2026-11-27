@@ -10,6 +10,18 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 - Every route answers `404` to non-members, site admins included; tests run each role against each action on SQLite and PostgreSQL. A new fuzz target covers organization slugs
 - Frontend: an Organizations page, organization settings with members and invitations, the `/invite` page, the sign-up fields and a "Create organization" entry in the Links page's workspace switcher
 
+## 2026-11-28: Click statistics
+
+- Each `GET` redirect counts a click in the background, per link, UTC day, referrer host and bot flag (migration 0008, [ADR 0013](docs/adr/0013-click-statistics.md)). No address, user agent or full referrer is kept; at most 25 hosts per link and day, the rest counted under no host. `HEAD` and non-redirects are not counted. A failure to count is logged and counted in `hywarp_clicks_lost_total`, never shown to the visitor
+- The counter table is an exception to ADR 0009 (no soft delete, history or authors): it aggregates events, and a deleted link keeps its counts
+- `GET /api/v1/links/{id}/stats`, readable by every member of the workspace; links carry `clicks`. The dashboard has a click column and a statistics dialog with a per-day chart drawn without a chart library
+- `hywarp_links` gained `referrer_host`, `is_bot` and `day_label`, with a fuzz target `clicks`
+
+## 2026-11-28: Link creation limit and a short-link domain
+
+- Link creation is limited per user per hour (`LINK_CREATE_PER_HOUR`, default 120), by session and API token together, with the sign-in limiter given a configurable window; over the limit answers `429` with `Retry-After`
+- Optional `SHORT_URL` ([ADR 0014](docs/adr/0014-short-link-domain.md)): `short_url` is built from it, and on that host only slug redirects and `/healthz` answer (the rest is `404`, no cookies). The host is matched by the `Host` header ignoring case, port and a trailing dot, so the two hosts must differ; targets may not point at either
+
 ## 2026-11-27: Short links and personal workspaces
 
 - Workspaces, memberships, links and link history (migration 0006). Every user gets a personal workspace, as its owner, in the same transaction that creates them; users made before the migration get theirs from it. Organizations share the tables ([ADR 0011](docs/adr/0011-organizations.md)) and have no API yet

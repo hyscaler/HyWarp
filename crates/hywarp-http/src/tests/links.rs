@@ -12,7 +12,7 @@ fn leak(sql: String) -> &'static str {
 }
 
 /// The caller's personal workspace.
-async fn personal(client: &mut Client) -> i64 {
+pub(super) async fn personal(client: &mut Client) -> i64 {
     let answer = client.call(Method::GET, "/api/v1/workspaces", None).await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
     let json = answer.json();
@@ -22,7 +22,7 @@ async fn personal(client: &mut Client) -> i64 {
 
 /// An organization with these members, made by hand: nothing creates
 /// organizations yet.
-async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i64 {
+pub(super) async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i64 {
     world
         .t
         .db
@@ -55,7 +55,7 @@ async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i6
         .id
 }
 
-async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
+pub(super) async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
     client
         .call(
             Method::POST,
@@ -66,7 +66,7 @@ async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
 }
 
 /// Creates a link and answers its ID.
-async fn link(client: &mut Client, workspace: i64, slug: &str) -> i64 {
+pub(super) async fn link(client: &mut Client, workspace: i64, slug: &str) -> i64 {
     let answer = create(
         client,
         workspace,
@@ -572,6 +572,70 @@ async fn links_from_an_api_token() {
     assert_eq!(answer.status, StatusCode::CREATED, "{:?}", answer.json());
 }
 
+/// A user's creations within an hour are limited, by session and API token
+/// together, to exactly `LINK_CREATE_PER_HOUR`.
+#[tokio::test]
+async fn link_creation_is_limited_per_user() {
+    let world = World::with_env(&[("LINK_CREATE_PER_HOUR", "3")]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let (mut bob, _) = world.signed_in("bob@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let bobs = personal(&mut bob).await;
+    let token = ada
+        .call(
+            Method::POST,
+            "/api/v1/me/tokens",
+            Some(json!({"name": "ci"})),
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bearer = format!("Bearer {token}");
+    let mut script = world.client();
+    let path = format!("/api/v1/workspaces/{mine}/links");
+    link(&mut ada, mine, "one").await;
+    world.clock.advance(1);
+    link(&mut ada, mine, "two").await;
+    let third = script
+        .call_with(
+            Method::POST,
+            &path,
+            Some(json!({"slug": "three", "target_url": "https://e.com/3"})),
+            &[("authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(third.status, StatusCode::CREATED, "{:?}", third.json());
+    // The fourth, by session or token, is refused until the first leaves
+    // the hour: it was made a second ago.
+    let body = json!({"slug": "four", "target_url": "https://e.com/4"});
+    let refused = ada.call(Method::POST, &path, Some(body.clone())).await;
+    problem(&refused, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.header(header::RETRY_AFTER), "3599");
+    let refused = script
+        .call_with(
+            Method::POST,
+            &path,
+            Some(body.clone()),
+            &[("authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    // Others, and everything but creating, are not limited.
+    link(&mut bob, bobs, "bobs").await;
+    let listed = ada.call(Method::GET, &path, None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    // One second short of the hour, and exactly at it.
+    world.clock.advance(3598);
+    let refused = ada.call(Method::POST, &path, Some(body.clone())).await;
+    problem(&refused, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.header(header::RETRY_AFTER), "1");
+    world.clock.advance(1);
+    let made = ada.call(Method::POST, &path, Some(body)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+}
+
 #[tokio::test]
 async fn generated_slugs_need_randomness() {
     let world = World::new().await;
@@ -595,6 +659,104 @@ async fn generated_slugs_need_randomness() {
     )
     .await;
     assert_eq!(own.status, StatusCode::CREATED);
+}
+
+/// With `SHORT_URL`, links are addressed there and the short host answers
+/// redirects and `/healthz` only (ADR 0014).
+#[tokio::test]
+async fn the_short_host_only_redirects() {
+    let world = World::with_env(&[("SHORT_URL", "https://s.example")]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let made = create(
+        &mut ada,
+        mine,
+        json!({"slug": "go", "target_url": "https://example.com/go"}),
+    )
+    .await;
+    assert_eq!(made.json()["short_url"], "https://s.example/go");
+
+    // Targets may not point at either host.
+    for target in ["https://s.example/x", "http://127.0.0.1:8080/x"] {
+        let answer = create(&mut ada, mine, json!({"target_url": target})).await;
+        let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            json["errors"]["target_url"], "must not point at this service",
+            "{target}"
+        );
+    }
+
+    let on = |host: &'static str| [("host", host)];
+    // Case, a port and a trailing dot do not matter.
+    for host in ["s.example", "S.EXAMPLE:443", "s.example."] {
+        for method in [Method::GET, Method::HEAD] {
+            let answer = world
+                .client()
+                .call_with(method, "/go", None, &on(host))
+                .await;
+            assert_eq!(answer.status, StatusCode::FOUND, "{host}");
+            assert_eq!(answer.header(header::LOCATION), "https://example.com/go");
+        }
+    }
+    // HTTP/2 sends the host as the URI's authority.
+    let answer = world
+        .client()
+        .call(Method::GET, "http://s.example/go", None)
+        .await;
+    assert_eq!(answer.status, StatusCode::FOUND);
+
+    let health = world
+        .client()
+        .call_with(Method::GET, "/healthz", None, &on("s.example"))
+        .await;
+    assert_eq!(health.status, StatusCode::OK);
+
+    // Nothing else is there: no frontend, API, assets or metrics, and no
+    // other method.
+    for (method, path) in [
+        (Method::GET, "/"),
+        (Method::GET, "/unknown"),
+        (Method::GET, "/Go"),
+        (Method::GET, "/sign-in"),
+        (Method::GET, "/readyz"),
+        (Method::GET, "/metrics"),
+        (Method::GET, "/api/v1/auth/session"),
+        (Method::GET, "/assets/app.js"),
+        (Method::GET, "/go/more"),
+        (Method::POST, "/go"),
+        (Method::POST, "/api/v1/auth/login"),
+        (Method::DELETE, "/healthz"),
+    ] {
+        let answer = world
+            .client()
+            .call_with(method.clone(), path, None, &on("s.example"))
+            .await;
+        problem(&answer, StatusCode::NOT_FOUND);
+        assert!(
+            answer.header(header::SET_COOKIE).is_empty(),
+            "{method} {path}"
+        );
+    }
+
+    // The dashboard host, and any host that is not the short one, work as
+    // before, redirects included.
+    for host in ["127.0.0.1:8080", "other.example"] {
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/go", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::FOUND, "{host}");
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{host}");
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/api/v1/auth/session", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{host}");
+    }
 }
 
 #[tokio::test]

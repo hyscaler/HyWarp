@@ -58,6 +58,15 @@ export function useLinkHistory(id: number) {
   })
 }
 
+/** A link's clicks over the last `days` days. */
+export function useLinkStats(id: number, days: number) {
+  return useQuery({
+    queryKey: queryKeys.linkStats(id, days),
+    queryFn: ({ signal }) => linksApi.stats(id, days, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
 /** Every write changes some list of links: refresh them all. */
 function useLinksMutation<TInput, TOutput>(
   mutationFn: (input: TInput) => Promise<TOutput>

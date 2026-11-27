@@ -26,6 +26,8 @@ const BUCKETS: [f64; 11] = [
 pub(crate) struct Metrics {
     requests: BTreeMap<(String, String, u16), u64>,
     durations: BTreeMap<(String, String), Histogram>,
+    redirects: u64,
+    clicks_lost: u64,
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +53,17 @@ impl Metrics {
         histogram.sum += seconds;
     }
 
+    /// Counts a short link's redirect (it is not a routed request, so
+    /// [`track`] does not see it).
+    pub(crate) fn redirected(&mut self) {
+        self.redirects += 1;
+    }
+
+    /// Counts a click that could not be recorded.
+    pub(crate) fn click_lost(&mut self) {
+        self.clicks_lost += 1;
+    }
+
     /// The Prometheus text format.
     pub(crate) fn render(&self, started_at: i64) -> String {
         let mut out = String::new();
@@ -73,6 +86,16 @@ impl Metrics {
                 "hywarp_http_requests_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {count}"
             );
         }
+        let _ = write!(
+            out,
+            "# HELP hywarp_redirects_total Short link redirects answered.\n\
+             # TYPE hywarp_redirects_total counter\n\
+             hywarp_redirects_total {}\n\
+             # HELP hywarp_clicks_lost_total Clicks that could not be recorded.\n\
+             # TYPE hywarp_clicks_lost_total counter\n\
+             hywarp_clicks_lost_total {}\n",
+            self.redirects, self.clicks_lost
+        );
         out.push_str(
             "# HELP hywarp_http_request_duration_seconds Time to answer, by method and route.\n\
              # TYPE hywarp_http_request_duration_seconds histogram\n",
