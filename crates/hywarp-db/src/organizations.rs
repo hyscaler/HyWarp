@@ -8,7 +8,7 @@
 //! here: a slug is unique among live workspaces, a user has at most one
 //! live membership of a workspace, an invitation is used once, and an
 //! organization never loses its last Owner through a role change or a
-//! removal.
+//! removal, even when two of them run at once.
 
 use crate::links::WorkspaceRow;
 use crate::{Change, Db, DbError, Workspace, WorkspaceKind, WorkspaceRole};
@@ -530,6 +530,7 @@ impl Db {
     ) -> Result<bool, DbError> {
         let set = async {
             let mut tx = self.pool.begin().await?;
+            self.lock_workspace(&mut tx, workspace_id).await?;
             let done = sqlx::query(self.sql(concat!(
                 "UPDATE workspace_members SET role = $1, updated_at = $2, updated_by = $3 \
                  WHERE workspace_id = $4 AND user_id = $5 AND deleted_at IS NULL \
@@ -566,6 +567,7 @@ impl Db {
     ) -> Result<bool, DbError> {
         let removed = async {
             let mut tx = self.pool.begin().await?;
+            self.lock_workspace(&mut tx, workspace_id).await?;
             self.keep_member_version(&mut tx, workspace_id, user_id, "deleted", change)
                 .await?;
             let done = sqlx::query(self.sql(concat!(
@@ -590,6 +592,24 @@ impl Db {
             }
         };
         removed.await.map_err(DbError::from)
+    }
+
+    /// Holds the workspace's row until the write ends, so writes that can
+    /// take away an Owner run one after another per workspace. Without it,
+    /// PostgreSQL's READ COMMITTED lets two of them each count the Owner the
+    /// other is taking away, and both succeed; after the wait, the next
+    /// statement counts what the earlier write committed. SQLite writes one
+    /// at a time anyway, and the update changes nothing.
+    async fn lock_workspace(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        workspace_id: i64,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql("UPDATE workspaces SET updated_at = updated_at WHERE id = $1"))
+            .bind(workspace_id)
+            .execute(&mut **tx)
+            .await
+            .map(drop)
     }
 
     /// Every version of every membership of a workspace, oldest first.

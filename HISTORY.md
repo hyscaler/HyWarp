@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Concurrent Owner changes
+
+- Two Owners demoting or removing each other at once on PostgreSQL could both succeed and leave an organization without an Owner: under READ COMMITTED each write counted the other Owner. A role change or removal now locks the organization's row first in the same transaction, so such writes run one after another ([ADR 0012](docs/adr/0012-organization-details.md)). A PostgreSQL test runs both writes at once and failed before the fix with no Owner left
+
 ## 2026-11-28: Database URL masking
 
 - `Database::masked` showed a password typed with a raw `/`, `?` or `#` (for example `postgres://app:pa/ss@db/app`), because it cut the authority at the first `/` before looking for credentials. Everything up to the last `@` now counts as credentials. Found by the `config_values` fuzz target, whose check is now exact: with a password, the masked URL is `scheme://user:***@host`. The bug came from the template

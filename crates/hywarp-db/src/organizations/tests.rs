@@ -752,6 +752,79 @@ async fn every_method_reports_failure() {
     );
 }
 
+/// The two Owners demote themselves, or leave, at the same moment on
+/// PostgreSQL: one succeeds, the other is refused, and the organization
+/// keeps an Owner. A third transaction holds the history table, so both
+/// writes are under way at once before either can commit. SQLite writes
+/// one at a time.
+#[tokio::test]
+async fn concurrent_owner_changes_keep_an_owner() {
+    for leave in [false, true] {
+        let Some(t) = testkit::postgres().await else {
+            return;
+        };
+        owner_race(&t.db, leave).await;
+    }
+}
+
+async fn owner_race(db: &Db, leave: bool) {
+    let ada = user(db, "ada@example.com").await;
+    let bob = user(db, "bob@example.com").await;
+    let acme = db
+        .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+        .await
+        .unwrap();
+    join(db, acme.id, &bob, WorkspaceRole::Owner, &ada).await;
+    let mut gate = db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspace_members_history IN EXCLUSIVE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let step_down = |who: &User| {
+        let (db, workspace_id, user_id, change) = (db.clone(), acme.id, who.id, by(who, NOW + 2));
+        tokio::spawn(async move {
+            if leave {
+                db.remove_member(workspace_id, user_id, &change).await
+            } else {
+                db.set_member_role(workspace_id, user_id, WorkspaceRole::Admin, &change)
+                    .await
+            }
+            .unwrap()
+        })
+    };
+    let (first, second) = (step_down(&ada), step_down(&bob));
+    let both_waiting = async {
+        while sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+            < 2
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), both_waiting)
+        .await
+        .unwrap();
+    gate.commit().await.unwrap();
+    let done = [first.await.unwrap(), second.await.unwrap()];
+    let owners = db
+        .members(acme.id)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|m| m.role == WorkspaceRole::Owner)
+        .count();
+    assert_eq!(
+        (owners, done.iter().filter(|d| **d).count()),
+        (1, 1),
+        "leave: {leave}"
+    );
+}
+
 /// A trigger that makes `event` fail.
 fn fault(event: &str) -> &'static str {
     format!("CREATE TRIGGER f {event} BEGIN SELECT RAISE(ABORT, 'fault'); END").leak()
@@ -761,7 +834,15 @@ fn fault(event: &str) -> &'static str {
 #[tokio::test]
 async fn organization_writes_fail_as_a_whole() {
     // The step, its trigger, and which writes it fails (numbered below).
-    let steps: [(&str, &'static str, &[usize]); 16] = [
+    let steps: [(&str, &'static str, &[usize]); 17] = [
+        (
+            "lock",
+            fault(
+                "BEFORE UPDATE OF updated_at ON workspaces \
+                 WHEN OLD.slug = 'acme' AND NEW.name = OLD.name",
+            ),
+            &[4, 5],
+        ),
         (
             "insert",
             fault("BEFORE INSERT ON workspaces WHEN NEW.kind = 'organization'"),
