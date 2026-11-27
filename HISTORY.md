@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Bounded click queue
+
+- Redirects no longer spawn a task per click: they offer it to a queue of 1024 drained by one background worker ([ADR 0013](docs/adr/0013-click-statistics.md)). A full queue drops the click and counts it in `hywarp_clicks_lost_total`; lost clicks are logged only at power-of-two totals, so a flood cannot flood the log. Queued clicks are lost at shutdown. Merging identical clicks was left out to keep the worker simple
+
 ## 2026-11-28: Database URL masking
 
 - `Database::masked` showed a password typed with a raw `/`, `?` or `#` (for example `postgres://app:pa/ss@db/app`), because it cut the authority at the first `/` before looking for credentials. Everything up to the last `@` now counts as credentials. Found by the `config_values` fuzz target, whose check is now exact: with a password, the masked URL is `scheme://user:***@host`. The bug came from the template

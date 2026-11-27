@@ -30,6 +30,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 mod assets;
 mod audit;
 mod auth;
+mod click_queue;
 pub mod cookies;
 mod email;
 mod error;
@@ -141,7 +142,8 @@ struct Inner {
     /// Link creations per user, within an hour.
     link_limiter: Mutex<Limiter>,
     sso_pending: Mutex<HashMap<String, sso::Pending>>,
-    metrics: Mutex<metrics::Metrics>,
+    metrics: Arc<Mutex<metrics::Metrics>>,
+    clicks: click_queue::Clicks,
     started_at: i64,
     runtime: Runtime,
     installed: watch::Sender<Option<Ready>>,
@@ -161,13 +163,15 @@ impl std::fmt::Debug for App {
 
 impl App {
     fn new(mode: Mode, runtime: Runtime) -> App {
+        let metrics = Arc::new(Mutex::new(metrics::Metrics::default()));
         App {
             inner: Arc::new(Inner {
                 mode: RwLock::new(mode),
                 limiter: Mutex::new(Limiter::default()),
                 link_limiter: Mutex::new(Limiter::new(3600)),
                 sso_pending: Mutex::new(HashMap::new()),
-                metrics: Mutex::new(metrics::Metrics::default()),
+                clicks: click_queue::Clicks::new(metrics.clone()),
+                metrics,
                 started_at: (runtime.clock)(),
                 runtime,
                 installed: watch::channel(None).0,

@@ -326,3 +326,96 @@ async fn statistics_report_faults() {
         );
     }
 }
+
+fn pending(ready: &Ready, link_id: i64) -> crate::click_queue::Pending {
+    crate::click_queue::Pending {
+        ready: ready.clone(),
+        link_id,
+        at: START,
+        host: String::new(),
+        bot: false,
+    }
+}
+
+#[test]
+fn only_now_and_then_is_a_loss_logged() {
+    let logged: Vec<u64> = (1..=70)
+        .filter(|n| crate::click_queue::should_log(*n))
+        .collect();
+    assert_eq!(logged, [1, 2, 4, 8, 16, 32, 64]);
+    assert!(!crate::click_queue::should_log(0));
+}
+
+#[tokio::test]
+async fn a_full_queue_drops_the_click_and_counts_it() {
+    let world = World::new().await;
+    let ready = world.app.ready_state().await.unwrap();
+    let clicks = crate::click_queue::Clicks::new(world.app.inner.metrics.clone());
+    // A queue of one that nobody drains.
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+    assert!(clicks.sender.set(sender).is_ok());
+    for link_id in 1..=4 {
+        clicks.count(pending(&ready, link_id)).await;
+    }
+    // The first click fits; the other three were lost (the third silently,
+    // see `only_now_and_then_is_a_loss_logged`).
+    assert_eq!(world.app.inner.metrics.lock().await.click_lost(), 4);
+    assert_eq!(receiver.recv().await.map(|p| p.link_id), Some(1));
+    assert!(receiver.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn the_worker_records_what_is_queued_until_the_queue_closes() {
+    let world = World::new().await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let id = link(&mut ada, mine, "Launch").await;
+    let ready = world.app.ready_state().await.unwrap();
+    let (sender, receiver) = tokio::sync::mpsc::channel(4);
+    for _ in 0..3 {
+        sender.send(pending(&ready, id)).await.ok();
+    }
+    drop(sender);
+    crate::click_queue::work(receiver, world.app.inner.metrics.clone()).await;
+    counted(&world, id, 3).await;
+}
+
+#[tokio::test]
+async fn the_worker_goes_on_after_a_database_error() {
+    let world = World::with_env(&[("METRICS_TOKEN", TOKEN)]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let id = link(&mut ada, mine, "Launch").await;
+    world
+        .t
+        .db
+        .execute_raw_for_tests("ALTER TABLE link_clicks RENAME TO link_clicks_away")
+        .await;
+    let answer = world.client().call(Method::GET, "/Launch", None).await;
+    assert_eq!(answer.status, StatusCode::FOUND);
+    let bearer = format!("Bearer {TOKEN}");
+    let mut scraper = world.client();
+    let mut lost = false;
+    for _ in 0..500 {
+        let text = scraper
+            .call_with(Method::GET, "/metrics", None, &[("authorization", &bearer)])
+            .await;
+        lost = String::from_utf8(text.bytes)
+            .unwrap()
+            .contains("hywarp_clicks_lost_total 1\n");
+        if lost {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(lost, "the failed click was never counted as lost");
+    // The database is back: the same worker records the next click.
+    world
+        .t
+        .db
+        .execute_raw_for_tests("ALTER TABLE link_clicks_away RENAME TO link_clicks")
+        .await;
+    let answer = world.client().call(Method::GET, "/Launch", None).await;
+    assert_eq!(answer.status, StatusCode::FOUND);
+    counted(&world, id, 1).await;
+}
