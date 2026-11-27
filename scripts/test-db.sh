@@ -6,7 +6,8 @@
 #   scripts/test-db.sh down           remove them
 # The tests create one database per test inside each, so runs never collide.
 # SQLite needs no server and is always tested. Each server keeps its data
-# in RAM (tmpfs), so test runs never write to the disk.
+# in RAM (tmpfs), so test runs never write to the disk. The tests never drop
+# their databases: `down` then `up` frees that memory after many runs.
 set -euo pipefail
 
 prefix="${HYWARP_TEST_DB_PREFIX:-hywarp-test}"
@@ -18,7 +19,7 @@ start() {
   if ! docker inspect "$name" >/dev/null 2>&1; then
     local env=()
     for pair in "$@"; do env+=(-e "$pair"); done
-    docker run -d --name "$name" -p "127.0.0.1:${port}:${inner}" --tmpfs "$data" "${env[@]}" "$image" >/dev/null
+    docker run -d --name "$name" -p "127.0.0.1:${port}:${inner}" --tmpfs "$data" --shm-size 1g "${env[@]}" "$image" >/dev/null
   elif [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
     docker start "$name" >/dev/null
   fi
