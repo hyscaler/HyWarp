@@ -32,6 +32,7 @@ import { Route as InstallationStep3RouteImport } from './routes/installation/ste
 import { Route as InstallationStep4RouteImport } from './routes/installation/step-4'
 import { Route as InstallationStep5RouteImport } from './routes/installation/step-5'
 import { Route as AuthenticatedAuditIndexRouteImport } from './routes/_authenticated/audit/index'
+import { Route as AuthenticatedLinksIndexRouteImport } from './routes/_authenticated/links/index'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAccountRouteImport } from './routes/_authenticated/settings/account'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
@@ -154,6 +155,11 @@ const AuthenticatedAuditIndexRoute = AuthenticatedAuditIndexRouteImport.update({
   path: '/audit/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedLinksIndexRoute = AuthenticatedLinksIndexRouteImport.update({
+  id: '/links/',
+  path: '/links/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedSettingsIndexRoute =
   AuthenticatedSettingsIndexRouteImport.update({
     id: '/',
@@ -216,6 +222,7 @@ export interface FileRoutesByFullPath {
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit/': typeof AuthenticatedAuditIndexRoute
+  '/links/': typeof AuthenticatedLinksIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
@@ -244,6 +251,7 @@ export interface FileRoutesByTo {
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit': typeof AuthenticatedAuditIndexRoute
+  '/links': typeof AuthenticatedLinksIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
@@ -276,6 +284,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/_authenticated/audit/': typeof AuthenticatedAuditIndexRoute
+  '/_authenticated/links/': typeof AuthenticatedLinksIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
@@ -308,6 +317,7 @@ export interface FileRouteTypes {
     | '/settings/appearance'
     | '/settings/tokens'
     | '/audit/'
+    | '/links/'
     | '/settings/'
     | '/tokens/'
     | '/users/'
@@ -336,6 +346,7 @@ export interface FileRouteTypes {
     | '/settings/appearance'
     | '/settings/tokens'
     | '/audit'
+    | '/links'
     | '/settings'
     | '/tokens'
     | '/users'
@@ -367,6 +378,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/tokens'
     | '/_authenticated/audit/'
+    | '/_authenticated/links/'
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
     | '/_authenticated/users/'
@@ -552,6 +564,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAuditIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/links/': {
+      id: '/_authenticated/links/'
+      path: '/links'
+      fullPath: '/links/'
+      preLoaderRoute: typeof AuthenticatedLinksIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings/': {
       id: '/_authenticated/settings/'
       path: '/'
@@ -621,6 +640,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedAuditIndexRoute: typeof AuthenticatedAuditIndexRoute
+  AuthenticatedLinksIndexRoute: typeof AuthenticatedLinksIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
 }
@@ -629,6 +649,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedAuditIndexRoute: AuthenticatedAuditIndexRoute,
+  AuthenticatedLinksIndexRoute: AuthenticatedLinksIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
 }

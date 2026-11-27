@@ -63,4 +63,6 @@ export function clearSession(queryClient: QueryClient) {
   useAuthStore.getState().reset()
   queryClient.removeQueries({ queryKey: queryKeys.session })
   queryClient.removeQueries({ queryKey: queryKeys.users })
+  queryClient.removeQueries({ queryKey: queryKeys.workspaces })
+  queryClient.removeQueries({ queryKey: queryKeys.links })
 }

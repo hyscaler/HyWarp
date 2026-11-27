@@ -1,0 +1,92 @@
+import {
+  keepPreviousData,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { linksApi, workspacesApi } from '@/api/links'
+import type { CreateLinkInput, UpdateLinkInput } from '@/api/types'
+import { queryKeys } from '@/lib/query-keys'
+
+/** The signed-in user's workspaces, the personal one first. */
+export function useWorkspaces() {
+  return useQuery({
+    queryKey: queryKeys.workspaces,
+    queryFn: ({ signal }) => workspacesApi.list(signal),
+  })
+}
+
+/** A page of a workspace's live links; nothing is fetched without one. */
+export function useLinks(
+  workspaceId: number | undefined,
+  q: string,
+  page: number,
+  perPage: number
+) {
+  return useQuery({
+    queryKey: queryKeys.linksPage(workspaceId ?? 0, q, page, perPage),
+    queryFn:
+      workspaceId === undefined
+        ? skipToken
+        : ({ signal }) =>
+            linksApi.list(workspaceId, { q, page, perPage }, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** A page of a workspace's deleted links, for its admins and owners. */
+export function useDeletedLinks(
+  workspaceId: number,
+  page: number,
+  perPage: number,
+  enabled: boolean
+) {
+  return useQuery({
+    queryKey: queryKeys.deletedLinks(workspaceId, page, perPage),
+    queryFn: ({ signal }) =>
+      linksApi.deleted(workspaceId, page, perPage, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useLinkHistory(id: number) {
+  return useQuery({
+    queryKey: queryKeys.linkHistory(id),
+    queryFn: ({ signal }) => linksApi.history(id, signal),
+  })
+}
+
+/** Every write changes some list of links: refresh them all. */
+function useLinksMutation<TInput, TOutput>(
+  mutationFn: (input: TInput) => Promise<TOutput>
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.links }),
+  })
+}
+
+export function useCreateLink(workspaceId: number) {
+  return useLinksMutation((input: CreateLinkInput) =>
+    linksApi.create(workspaceId, input)
+  )
+}
+
+export function useUpdateLink() {
+  return useLinksMutation(
+    ({ id, input }: { id: number; input: UpdateLinkInput }) =>
+      linksApi.update(id, input)
+  )
+}
+
+export function useDeleteLink() {
+  return useLinksMutation((id: number) => linksApi.remove(id))
+}
+
+export function useRestoreLink() {
+  return useLinksMutation((id: number) => linksApi.restore(id))
+}

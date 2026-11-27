@@ -106,7 +106,13 @@ describe('session cache helpers', () => {
     storeSession(queryClient, makeSession())
     queryClient.setQueryData(queryKeys.usersPage(1, 20), { items: [] })
     queryClient.setQueryData(queryKeys.setupStatus, { setup_required: false })
+    queryClient.setQueryData(queryKeys.workspaces, { items: [] })
+    queryClient.setQueryData(queryKeys.linksPage(1, '', 1, 20), { items: [] })
     clearSession(queryClient)
+    expect(queryClient.getQueryData(queryKeys.workspaces)).toBeUndefined()
+    expect(
+      queryClient.getQueryData(queryKeys.linksPage(1, '', 1, 20))
+    ).toBeUndefined()
     expect(queryClient.getQueryData(queryKeys.session)).toBeUndefined()
     expect(queryClient.getQueryData(queryKeys.usersPage(1, 20))).toBeUndefined()
     expect(queryClient.getQueryData(queryKeys.setupStatus)).toEqual({

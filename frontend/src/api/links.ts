@@ -1,0 +1,57 @@
+import { api } from './client'
+import type {
+  CreateLinkInput,
+  LinkVersion,
+  Page,
+  ShortLink,
+  UpdateLinkInput,
+  Workspace,
+} from './types'
+import { MAX_PER_PAGE } from './users'
+
+/** The `page` and `per_page` query parameters, within the server's bounds. */
+function pageParams(page: number, perPage: number): URLSearchParams {
+  return new URLSearchParams({
+    page: String(Math.max(1, Math.trunc(page))),
+    per_page: String(Math.min(MAX_PER_PAGE, Math.max(1, Math.trunc(perPage)))),
+  })
+}
+
+export const workspacesApi = {
+  list: (signal?: AbortSignal) =>
+    api.get<{ items: Workspace[] }>('/workspaces', signal),
+}
+
+export const linksApi = {
+  list: (
+    workspaceId: number,
+    query: { q: string; page: number; perPage: number },
+    signal?: AbortSignal
+  ) => {
+    const params = pageParams(query.page, query.perPage)
+    const q = query.q.trim()
+    if (q) params.set('q', q)
+    return api.get<Page<ShortLink>>(
+      `/workspaces/${workspaceId}/links?${params.toString()}`,
+      signal
+    )
+  },
+  create: (workspaceId: number, input: CreateLinkInput) =>
+    api.post<ShortLink>(`/workspaces/${workspaceId}/links`, input),
+  update: (id: number, input: UpdateLinkInput) =>
+    api.patch<ShortLink>(`/links/${id}`, input),
+  remove: (id: number) => api.delete<void>(`/links/${id}`),
+  deleted: (
+    workspaceId: number,
+    page: number,
+    perPage: number,
+    signal?: AbortSignal
+  ) =>
+    api.get<Page<ShortLink>>(
+      `/workspaces/${workspaceId}/links/deleted?${pageParams(page, perPage).toString()}`,
+      signal
+    ),
+  restore: (id: number) => api.post<ShortLink>(`/links/${id}/restore`),
+  history: (id: number, signal?: AbortSignal) =>
+    api.get<{ items: LinkVersion[] }>(`/links/${id}/history`, signal),
+}

@@ -1,0 +1,217 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  MoreHorizontal,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
+import { formatTimestamp } from '@/lib/format'
+import { canChangeLink } from '@/lib/permissions'
+import { useCurrentUser } from '@/hooks/use-session'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+
+type Props = {
+  page: Page<ShortLink> | undefined
+  role: WorkspaceRole
+  searching: boolean
+  isPending: boolean
+  isError: boolean
+  onPageChange: (page: number) => void
+  onEdit: (link: ShortLink) => void
+  onDelete: (link: ShortLink) => void
+  onHistory: (link: ShortLink) => void
+}
+
+const COLUMNS = 5
+
+function copy(link: ShortLink) {
+  navigator.clipboard.writeText(link.short_url).then(
+    () => toast.success(`Copied ${link.short_url}`),
+    () => toast.error('Copying is not allowed here. Select the link instead.')
+  )
+}
+
+export function LinksTable({
+  page,
+  role,
+  searching,
+  isPending,
+  isError,
+  onPageChange,
+  onEdit,
+  onDelete,
+  onHistory,
+}: Props) {
+  const me = useCurrentUser()
+  const totalPages = page
+    ? Math.max(1, Math.ceil(page.total / page.per_page))
+    : 1
+
+  let body: React.ReactNode
+  if (isPending) {
+    body = <MessageRow>Loading links...</MessageRow>
+  } else if (isError || !page) {
+    body = <MessageRow>The links could not be loaded.</MessageRow>
+  } else if (page.items.length === 0) {
+    body = (
+      <MessageRow>
+        {searching ? 'No link matches.' : 'No links yet. Create the first one.'}
+      </MessageRow>
+    )
+  } else {
+    body = page.items.map((link) => {
+      const changeable = canChangeLink(role, link, me?.id)
+      return (
+        <TableRow key={link.id}>
+          <TableCell>
+            <div className='flex items-center gap-1'>
+              <span className='font-mono font-medium'>{link.slug}</span>
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-7'
+                onClick={() => copy(link)}
+              >
+                <Copy />
+                <span className='sr-only'>Copy {link.short_url}</span>
+              </Button>
+            </div>
+            {link.title && (
+              <div className='text-xs text-muted-foreground'>{link.title}</div>
+            )}
+          </TableCell>
+          <TableCell className='max-w-80'>
+            <a
+              href={link.target_url}
+              target='_blank'
+              rel='noopener noreferrer'
+              className='flex items-center gap-1 truncate text-sm hover:underline'
+              title={link.target_url}
+            >
+              <span className='truncate'>{link.target_url}</span>
+              <ExternalLink className='size-3 shrink-0' />
+            </a>
+          </TableCell>
+          <TableCell className='text-nowrap'>
+            {formatTimestamp(link.created_at)}
+          </TableCell>
+          <TableCell className='text-nowrap'>
+            {formatTimestamp(link.updated_at)}
+          </TableCell>
+          <TableCell className='text-end'>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant='ghost' size='icon' className='size-8'>
+                  <MoreHorizontal />
+                  <span className='sr-only'>Actions for {link.slug}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <DropdownMenuItem onClick={() => copy(link)}>
+                  Copy short link
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!changeable}
+                  onClick={() => onEdit(link)}
+                >
+                  Edit
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onHistory(link)}>
+                  History
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant='destructive'
+                  disabled={!changeable}
+                  onClick={() => onDelete(link)}
+                >
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </TableCell>
+        </TableRow>
+      )
+    })
+  }
+
+  return (
+    <div className='flex flex-1 flex-col gap-4'>
+      <div className='overflow-x-auto rounded-md border'>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Short link</TableHead>
+              <TableHead>Destination</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Changed</TableHead>
+              <TableHead>
+                <span className='sr-only'>Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>{body}</TableBody>
+        </Table>
+      </div>
+      {page && page.total > 0 && (
+        <div className='flex items-center justify-between text-sm'>
+          <span className='text-muted-foreground'>
+            {page.total} {page.total === 1 ? 'link' : 'links'}
+          </span>
+          <div className='flex items-center gap-2'>
+            <span>
+              Page {page.page} of {totalPages}
+            </span>
+            <Button
+              variant='outline'
+              size='icon'
+              className='size-8'
+              disabled={page.page <= 1}
+              onClick={() => onPageChange(page.page - 1)}
+            >
+              <ChevronLeft />
+              <span className='sr-only'>Previous page</span>
+            </Button>
+            <Button
+              variant='outline'
+              size='icon'
+              className='size-8'
+              disabled={page.page >= totalPages}
+              onClick={() => onPageChange(page.page + 1)}
+            >
+              <ChevronRight />
+              <span className='sr-only'>Next page</span>
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MessageRow({ children }: { children: React.ReactNode }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={COLUMNS} className='h-24 text-center'>
+        {children}
+      </TableCell>
+    </TableRow>
+  )
+}

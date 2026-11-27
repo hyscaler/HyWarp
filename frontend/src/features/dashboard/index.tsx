@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { APP_NAME } from '@/config/app'
-import { ShieldCheck, UserCog, Users } from 'lucide-react'
+import { Link2, ShieldCheck, UserCog, Users } from 'lucide-react'
 import { isAdmin } from '@/stores/auth-store'
 import { formatTimestamp } from '@/lib/format'
 import { useCurrentUser } from '@/hooks/use-session'
@@ -28,10 +28,26 @@ export function Dashboard() {
             Welcome{user ? `, ${user.name}` : ''}
           </h1>
           <p className='text-muted-foreground'>
-            This is the {APP_NAME} dashboard. Build your features from here.
+            Shorten links, share them, and change where they go at any time with{' '}
+            {APP_NAME}.
           </p>
         </div>
         <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+          <Card>
+            <CardHeader>
+              <CardTitle className='flex items-center gap-2'>
+                <Link2 className='size-4' /> Links
+              </CardTitle>
+              <CardDescription>
+                Create short links and manage where they go.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button size='sm' asChild>
+                <Link to='/links'>Open links</Link>
+              </Button>
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader>
               <CardTitle className='flex items-center gap-2'>

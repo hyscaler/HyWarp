@@ -9,6 +9,7 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 - Targets refuse credentials in the URL and this service's own host (no chained short links), need an ASCII host, and are percent-encoded so they are always a valid `Location` header
 - The rules live in the new `hywarp-links` crate, with no I/O, and have a fuzz target
 - `scripts/ram-target.sh` now also points `TMPDIR` at RAM: the tests' SQLite files and `cargo install` builds were going to `/tmp`, which is on disk on the build servers. A generic fix for the template
+- The dashboard's Links page: a workspace switcher (shown with more than one workspace), search, paging, create and edit with a generated slug when none is given, copy, delete, history, and deleted links with restore for admins and owners. Controls follow the caller's role (`frontend/src/lib/permissions.ts`); the server decides
 - Restoring a link that is not deleted keeps no version. The template's `restore_user` has the same flaw (it records a `restored` version and touches `updated_at`); to fix upstream
 
 ## 2026-11-27: Created from the template

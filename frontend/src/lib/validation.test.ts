@@ -4,6 +4,7 @@ import {
   changePasswordSchema,
   createUserSchema,
   editUserSchema,
+  linkSchema,
   PASSWORD_MAX,
   passwordSchema,
   profileSchema,
@@ -205,5 +206,43 @@ describe('user schemas', () => {
       editUserSchema.safeParse({ name: 'B', role: 'admin', disabled: true })
         .success
     ).toBe(true)
+  })
+})
+
+describe('linkSchema', () => {
+  const valid = { target_url: ' https://example.com/a ', slug: '', title: '' }
+
+  it('takes an http or https target, trimmed', () => {
+    const parsed = linkSchema.parse(valid)
+    expect(parsed.target_url).toBe('https://example.com/a')
+    expect(
+      linkSchema.safeParse({ ...valid, target_url: 'HTTP://e.com' }).success
+    ).toBe(true)
+    for (const target of ['ftp://e.com', 'e.com', 'https://', '']) {
+      expect(
+        firstMessage(linkSchema.safeParse({ ...valid, target_url: target }))
+      ).toBe('Enter an http or https URL.')
+    }
+    expect(
+      firstMessage(
+        linkSchema.safeParse({
+          ...valid,
+          target_url: `https://e.com/${'a'.repeat(2048)}`,
+        })
+      )
+    ).toBe('Use at most 2048 characters.')
+  })
+
+  it('takes an optional slug and title', () => {
+    expect(linkSchema.parse({ ...valid, slug: ' go_2-a ' }).slug).toBe('go_2-a')
+    expect(firstMessage(linkSchema.safeParse({ ...valid, slug: 'a b' }))).toBe(
+      'Use letters, digits, dashes or underscores.'
+    )
+    expect(
+      firstMessage(linkSchema.safeParse({ ...valid, slug: 'a'.repeat(65) }))
+    ).toBe('Use at most 64 characters.')
+    expect(
+      firstMessage(linkSchema.safeParse({ ...valid, title: 't'.repeat(201) }))
+    ).toBe('Use at most 200 characters.')
   })
 })

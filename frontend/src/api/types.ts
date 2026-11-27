@@ -93,3 +93,52 @@ export interface UpdateUserInput {
   role?: Role
   disabled?: boolean
 }
+
+/** A member's role in a workspace (docs/adr/0011-organizations.md). */
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer'
+
+export interface Workspace {
+  id: number
+  kind: 'personal' | 'organization'
+  name: string
+  /** An organization's address; null for a personal workspace. */
+  slug: string | null
+  /** The signed-in user's role in it. */
+  role: WorkspaceRole
+  created_at: number
+}
+
+export interface ShortLink {
+  id: number
+  workspace_id: number
+  slug: string
+  short_url: string
+  target_url: string
+  title: string
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+  deleted_at: number | null
+  deleted_by: number | null
+}
+
+/** A link's state after one change. */
+export interface LinkVersion {
+  version: number
+  change: 'created' | 'updated' | 'deleted' | 'restored'
+  changed_at: number
+  changed_by: number | null
+  slug: string
+  target_url: string
+  title: string
+}
+
+/** A new link; without a slug the server generates one. */
+export interface CreateLinkInput {
+  target_url: string
+  slug?: string
+  title?: string
+}
+
+export type UpdateLinkInput = Partial<CreateLinkInput>

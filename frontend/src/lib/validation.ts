@@ -123,6 +123,27 @@ export const editUserSchema = z.object({
   disabled: z.boolean(),
 })
 
+/** Mirrors crates/hywarp-links: the server checks again, and has the last word. */
+export const SLUG_MAX = 64
+export const TITLE_MAX = 200
+
+export const linkSchema = z.object({
+  target_url: z
+    .string()
+    .trim()
+    .regex(/^https?:\/\/[^\s/?#]+/i, 'Enter an http or https URL.')
+    .max(2048, 'Use at most 2048 characters.'),
+  slug: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]*$/, 'Use letters, digits, dashes or underscores.')
+    .max(SLUG_MAX, `Use at most ${SLUG_MAX} characters.`),
+  title: z
+    .string()
+    .trim()
+    .max(TITLE_MAX, `Use at most ${TITLE_MAX} characters.`),
+})
+
 export type SignInValues = z.infer<typeof signInSchema>
 export type SetupServerValues = z.input<typeof setupServerSchema>
 export type SetupDatabaseValues = z.infer<typeof setupDatabaseSchema>
@@ -130,3 +151,4 @@ export type SetupAdminValues = z.infer<typeof setupAdminSchema>
 export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
 export type CreateUserValues = z.infer<typeof createUserSchema>
 export type EditUserValues = z.infer<typeof editUserSchema>
+export type LinkValues = z.infer<typeof linkSchema>

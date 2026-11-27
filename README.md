@@ -4,7 +4,7 @@ An open source, self-hosted URL shortener written in Rust. HyWarp ships as one b
 
 ## Status
 
-Early development. Short links, their redirects and personal workspaces work through the API; the dashboard pages for them and organizations are being built next (see [PROGRESS.md](PROGRESS.md)).
+Early development. Short links, their redirects, personal workspaces and the dashboard's Links page work; organizations are being built next (see [PROGRESS.md](PROGRESS.md)).
 
 ## Planned
 

@@ -4,19 +4,19 @@ Last updated: 2026-11-27
 
 ## Current phase
 
-**Short links work through the API.** Personal workspaces, links (create, list and search, edit, soft delete, restore, history) and the `/{slug}` redirect are built and pass every gate: 100% coverage on SQLite and PostgreSQL, no surviving mutants, and the new `links` fuzz target. The dashboard pages are next.
+**Short links work end to end.** Personal workspaces, links (create, list and search, edit, soft delete, restore, history), the `/{slug}` redirect and the dashboard's Links page are built and pass every gate: 100% Rust coverage on SQLite and PostgreSQL, no surviving mutants, the new `links` fuzz target, and 100% on the frontend's api, lib and hooks. A smoke run of the real binary (setup, sign-in, create, redirect) passed. Organizations are next.
 
 ## Open setup steps
 
 - Set a real security contact in `SECURITY.md` (still `security@example.com`)
 - Push `development` to `origin` (https://github.com/hyscaler/HyWarp) and check that GitHub Actions run on a first `test-*` tag; the workflow is new and has not run yet
 - Choose the short-link domain and the project domain
+- Try the Links page in a browser: the smoke run covered the API and the redirect, not the page itself
 
 ## Next actions
 
-1. Dashboard: a links page (list, search, create, edit, copy, delete, restore, history) with a workspace switcher
-2. Organizations ([ADR 0011](docs/adr/0011-organizations.md)): creating one at sign-up or later, invitations by email, members and roles, leaving and removal (soft, with history)
-3. Click statistics
-4. A rate limit on link creation, against spam from self sign-ups
-5. An optional separate short-link domain (`SHORT_URL`), so links can live on a short host apart from the dashboard
-6. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, and the `restore_user` versioning fix
+1. Organizations ([ADR 0011](docs/adr/0011-organizations.md)): creating one at sign-up or later, invitations by email, members and roles, leaving and removal (soft, with history)
+2. Click statistics
+3. A rate limit on link creation, against spam from self sign-ups
+4. An optional separate short-link domain (`SHORT_URL`), so links can live on a short host apart from the dashboard
+5. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, and the `restore_user` versioning fix
