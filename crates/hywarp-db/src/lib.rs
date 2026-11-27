@@ -1215,6 +1215,8 @@ impl Db {
     }
 }
 
+mod clicks;
+pub use clicks::{Click, DayClicks, HostClicks, MAX_HOSTS_PER_DAY};
 mod links;
 pub use links::{Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceKind, WorkspaceRole};
 

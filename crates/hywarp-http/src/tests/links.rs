@@ -12,7 +12,7 @@ fn leak(sql: String) -> &'static str {
 }
 
 /// The caller's personal workspace.
-async fn personal(client: &mut Client) -> i64 {
+pub(super) async fn personal(client: &mut Client) -> i64 {
     let answer = client.call(Method::GET, "/api/v1/workspaces", None).await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
     let json = answer.json();
@@ -22,7 +22,7 @@ async fn personal(client: &mut Client) -> i64 {
 
 /// An organization with these members, made by hand: nothing creates
 /// organizations yet.
-async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i64 {
+pub(super) async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i64 {
     world
         .t
         .db
@@ -55,7 +55,7 @@ async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i6
         .id
 }
 
-async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
+pub(super) async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
     client
         .call(
             Method::POST,
@@ -66,7 +66,7 @@ async fn create(client: &mut Client, workspace: i64, body: Value) -> Answer {
 }
 
 /// Creates a link and answers its ID.
-async fn link(client: &mut Client, workspace: i64, slug: &str) -> i64 {
+pub(super) async fn link(client: &mut Client, workspace: i64, slug: &str) -> i64 {
     let answer = create(
         client,
         workspace,

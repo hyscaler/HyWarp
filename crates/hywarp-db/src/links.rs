@@ -151,6 +151,8 @@ pub struct Link {
     pub deleted_at: Option<i64>,
     /// Who deleted it.
     pub deleted_by: Option<i64>,
+    /// Clicks counted so far (docs/adr/0013-click-statistics.md).
+    pub clicks: i64,
 }
 
 /// What creating a link needs, already checked.
@@ -202,7 +204,9 @@ pub struct LinkVersion {
 macro_rules! link_columns {
     () => {
         "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
-         updated_by, deleted_at, deleted_by"
+         updated_by, deleted_at, deleted_by, \
+         (SELECT COALESCE(CAST(SUM(clicks) AS BIGINT), 0) FROM link_clicks \
+         WHERE link_id = links.id) AS clicks"
     };
 }
 
@@ -338,11 +342,11 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// Where the live link with this slug goes, when its workspace is live
-    /// too: the public redirect.
-    pub async fn link_target(&self, slug: &str) -> Result<Option<String>, DbError> {
-        sqlx::query_scalar(self.sql(
-            "SELECT l.target_url FROM links l JOIN workspaces w ON w.id = l.workspace_id \
+    /// The ID and the destination of the live link with this slug, when its
+    /// workspace is live too: the public redirect.
+    pub async fn link_target(&self, slug: &str) -> Result<Option<(i64, String)>, DbError> {
+        sqlx::query_as(self.sql(
+            "SELECT l.id, l.target_url FROM links l JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(slug)

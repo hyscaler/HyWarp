@@ -67,6 +67,8 @@ interface Link {
   updated_by: number | null
   deleted_at: number | null
   deleted_by: number | null
+  // Clicks counted so far (ADR 0013)
+  clicks: number
 }
 ```
 
@@ -99,7 +101,7 @@ A `422` from setup carries per-field messages: `{"type": "about:blank", "title":
 
 ## Metrics
 
-`GET /metrics` answers Prometheus text (`text/plain; version=0.0.4`) for `Authorization: Bearer <METRICS_TOKEN>`: `hywarp_build_info`, `hywarp_start_time_seconds`, `hywarp_http_requests_total` by method, route pattern and status, and the `hywarp_http_request_duration_seconds` histogram by method and route. Without `METRICS_TOKEN` it answers `404`; with another token `401`; before setup `503`. Counters live in memory and start over with the server.
+`GET /metrics` answers Prometheus text (`text/plain; version=0.0.4`) for `Authorization: Bearer <METRICS_TOKEN>`: `hywarp_build_info`, `hywarp_start_time_seconds`, `hywarp_http_requests_total` by method, route pattern and status, the `hywarp_http_request_duration_seconds` histogram by method and route, `hywarp_redirects_total` (short link redirects, which are not routed requests) and `hywarp_clicks_lost_total` (clicks that could not be recorded). Without `METRICS_TOKEN` it answers `404`; with another token `401`; before setup `503`. Counters live in memory and start over with the server.
 
 ## Auth
 
@@ -161,6 +163,7 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken: `422` |
 | DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH` |
 | POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since: `409` |
+| GET | `/api/v1/links/{id}/stats?days=30` | | Click statistics ([ADR 0013](adr/0013-click-statistics.md)), live or deleted link, every member (viewers too), others `404`: `{"link_id", "total", "from", "to", "range_clicks", "range_bots", "series": [{"day", "clicks", "bots"}], "referrers": [{"host", "clicks"}]}`. `total` is all time; the rest covers the last `days` UTC days (1 to 366, default 30, out of range values are clamped), today included, `from` and `to` as `YYYY-MM-DD`. `series` has one entry per day, zero days included; `bots` are the clicks that look like crawlers, link previews or command line clients. `referrers` are the 10 hosts with most clicks in the range, hosts only. A `days` that is not a number: `400` |
 | GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title"}]}`, oldest first, live or deleted. Every member |
 
 Rules:
@@ -171,4 +174,4 @@ Rules:
 
 ## Redirects
 
-`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
+`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded is logged and counted in `hywarp_clicks_lost_total`. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.

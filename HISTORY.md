@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Click statistics
+
+- Each `GET` redirect counts a click in the background, per link, UTC day, referrer host and bot flag (migration 0008, [ADR 0013](docs/adr/0013-click-statistics.md)). No address, user agent or full referrer is kept; at most 25 hosts per link and day, the rest counted under no host. `HEAD` and non-redirects are not counted. A failure to count is logged and counted in `hywarp_clicks_lost_total`, never shown to the visitor
+- The counter table is an exception to ADR 0009 (no soft delete, history or authors): it aggregates events, and a deleted link keeps its counts
+- `GET /api/v1/links/{id}/stats`, readable by every member of the workspace; links carry `clicks`. The dashboard has a click column and a statistics dialog with a per-day chart drawn without a chart library
+- `hywarp_links` gained `referrer_host`, `is_bot` and `day_label`, with a fuzz target `clicks`
+
 ## 2026-11-27: Short links and personal workspaces
 
 - Workspaces, memberships, links and link history (migration 0006). Every user gets a personal workspace, as its owner, in the same transaction that creates them; users made before the migration get theirs from it. Organizations share the tables ([ADR 0011](docs/adr/0011-organizations.md)) and have no API yet

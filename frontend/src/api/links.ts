@@ -1,6 +1,7 @@
 import { api } from './client'
 import type {
   CreateLinkInput,
+  LinkStats,
   LinkVersion,
   Page,
   ShortLink,
@@ -16,6 +17,9 @@ function pageParams(page: number, perPage: number): URLSearchParams {
     per_page: String(Math.min(MAX_PER_PAGE, Math.max(1, Math.trunc(perPage)))),
   })
 }
+
+/** Most days of statistics the server answers. */
+export const MAX_STATS_DAYS = 366
 
 export const workspacesApi = {
   list: (signal?: AbortSignal) =>
@@ -54,4 +58,8 @@ export const linksApi = {
   restore: (id: number) => api.post<ShortLink>(`/links/${id}/restore`),
   history: (id: number, signal?: AbortSignal) =>
     api.get<{ items: LinkVersion[] }>(`/links/${id}/history`, signal),
+  stats: (id: number, days: number, signal?: AbortSignal) => {
+    const range = Math.min(MAX_STATS_DAYS, Math.max(1, Math.trunc(days)))
+    return api.get<LinkStats>(`/links/${id}/stats?days=${range}`, signal)
+  },
 }
