@@ -16,12 +16,13 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hywarp_config::PublicUrl;
 use hywarp_db::{
-    Click, DayClicks, DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole,
+    DayClicks, DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole,
 };
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::click_queue::Pending;
 use crate::users::Page;
 use crate::{ApiError, App, Authed, Body, Ready};
 
@@ -537,7 +538,7 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
             app.inner.metrics.lock().await.redirected();
             // A `HEAD` asks what a `GET` would answer; nobody was sent.
             if req.method() == Method::GET {
-                count_click(&app, ready, link_id, req.headers());
+                count_click(&app, ready, link_id, req.headers()).await;
             }
             redirect(&target)
         }
@@ -589,33 +590,24 @@ pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: N
     next.run(req).await
 }
 
-/// Counts a click in the background, so the redirect never waits for it.
-/// Only the referrer's host and whether the visitor looks like a program
-/// are kept (docs/adr/0013-click-statistics.md).
-fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap) {
+/// Queues a click for the background worker, so the redirect never waits
+/// for it. Only the referrer's host and whether the visitor looks like a
+/// program are kept (docs/adr/0013-click-statistics.md).
+async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap) {
     let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     let own = hywarp_links::public_host(ready.config.server.public_url.as_str());
     let host = text(header::REFERER)
         .and_then(|referrer| hywarp_links::referrer_host(referrer, own))
         .unwrap_or_default();
     let bot = text(header::USER_AGENT).is_none_or(hywarp_links::is_bot);
-    let (app, at) = (app.clone(), app.now());
-    tokio::spawn(async move { record_click(&app, &ready, link_id, at, &host, bot).await });
-}
-
-/// Records a click. A failure is logged and counted, not answered: the
-/// visitor has been redirected already.
-async fn record_click(app: &App, ready: &Ready, link_id: i64, at: i64, host: &str, bot: bool) {
-    let click = Click {
+    let pending = Pending {
+        ready,
         link_id,
-        at,
-        referrer_host: host,
+        at: app.now(),
+        host,
         bot,
     };
-    if let Err(err) = ready.db.record_click(&click).await {
-        tracing::warn!(%err, link_id, "click not recorded");
-        app.inner.metrics.lock().await.click_lost();
-    }
+    app.inner.clicks.count(pending).await;
 }
 
 /// `302` to `target`, never cached, so a changed target takes effect at

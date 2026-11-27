@@ -59,9 +59,11 @@ impl Metrics {
         self.redirects += 1;
     }
 
-    /// Counts a click that could not be recorded.
-    pub(crate) fn click_lost(&mut self) {
+    /// Counts a click that could not be recorded; answers how many there
+    /// are now.
+    pub(crate) fn click_lost(&mut self) -> u64 {
         self.clicks_lost += 1;
+        self.clicks_lost
     }
 
     /// The Prometheus text format.
