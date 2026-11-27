@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 ## Current phase
 
@@ -19,4 +19,4 @@ Last updated: 2026-11-27
 2. Click statistics
 3. A rate limit on link creation, against spam from self sign-ups
 4. An optional separate short-link domain (`SHORT_URL`), so links can live on a short host apart from the dashboard
-5. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, and the `restore_user` versioning fix
+5. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, test database data in tmpfs in `scripts/test-db.sh`, and the `restore_user` versioning fix

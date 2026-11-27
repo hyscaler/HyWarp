@@ -36,7 +36,7 @@ CI runs on GitHub-hosted runners (`.github/workflows/ci.yml`): throwaway VMs, so
 
 SQLite needs nothing and always runs. `hywarp_db::testkit` creates a fresh database per test, so tests never share state.
 
-`eval "$(scripts/test-db.sh up)"` starts the database servers in Docker and exports their URLs; the database tests then run against each. Without them only SQLite runs, which is not enough to push.
+`eval "$(scripts/test-db.sh up)"` starts the database servers in Docker, with their data in RAM, and exports their URLs; the database tests then run against each. Without them only SQLite runs, which is not enough to push.
 
 | Server | Image | Port | Variable |
 | --- | --- | --- | --- |
