@@ -568,6 +568,7 @@ async fn members_change_roles_leave_and_are_removed() {
             |user: &hywarp_db::User| format!("/api/v1/organizations/{org}/members/{}", user.id);
 
         // An admin manages members below Owner, and no Owner.
+        world.clock.advance(60);
         let promoted = bob
             .call(
                 Method::PATCH,
@@ -578,6 +579,8 @@ async fn members_change_roles_leave_and_are_removed() {
         assert_eq!(promoted.status, StatusCode::OK, "{which}");
         assert_eq!(promoted.json()["role"], "admin");
         assert_eq!(promoted.json()["updated_by"], bob_user.id);
+        assert_eq!(promoted.json()["updated_at"], START + 60);
+        assert_eq!(promoted.json()["created_at"], START);
         for body in [json!({"role": "owner"})] {
             let answer = bob.call(Method::PATCH, &role(&cy_user), Some(body)).await;
             problem(&answer, StatusCode::FORBIDDEN);
@@ -925,6 +928,18 @@ async fn invitations_are_checked_and_limited() {
         &bob.call(Method::DELETE, &revoke, None).await,
         StatusCode::FORBIDDEN,
     );
+    // An invitation to their own role, an admin revokes; an Owner revokes
+    // one to Owner.
+    let admin_id = admin.json()["id"].as_i64().unwrap();
+    let own = format!("/api/v1/organizations/{org}/invitations/{admin_id}");
+    assert_eq!(
+        bob.call(Method::DELETE, &own, None).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        ada.call(Method::DELETE, &revoke, None).await.status,
+        StatusCode::NO_CONTENT
+    );
     // An invitation of another organization is not found here.
     let elsewhere = invite(&mut ada, other, "z@example.com", "viewer").await;
     let _ = next_mail(&mut received).await;
@@ -1108,6 +1123,19 @@ async fn sign_ups_make_organizations() {
             .organization_slug_taken("fresh-co")
             .await
             .unwrap()
+    );
+    // Both taken: the slug is checked first.
+    let both = sign_up(
+        &world,
+        json!({
+            "name": "B", "email": "bob@example.com", "password": PASSWORD,
+            "organization_name": "Bob Co",
+        }),
+    )
+    .await;
+    assert_eq!(
+        problem(&both, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["organization_name"],
+        "is taken, choose another"
     );
 }
 
