@@ -572,6 +572,70 @@ async fn links_from_an_api_token() {
     assert_eq!(answer.status, StatusCode::CREATED, "{:?}", answer.json());
 }
 
+/// A user's creations within an hour are limited, by session and API token
+/// together, to exactly `LINK_CREATE_PER_HOUR`.
+#[tokio::test]
+async fn link_creation_is_limited_per_user() {
+    let world = World::with_env(&[("LINK_CREATE_PER_HOUR", "3")]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let (mut bob, _) = world.signed_in("bob@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let bobs = personal(&mut bob).await;
+    let token = ada
+        .call(
+            Method::POST,
+            "/api/v1/me/tokens",
+            Some(json!({"name": "ci"})),
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bearer = format!("Bearer {token}");
+    let mut script = world.client();
+    let path = format!("/api/v1/workspaces/{mine}/links");
+    link(&mut ada, mine, "one").await;
+    world.clock.advance(1);
+    link(&mut ada, mine, "two").await;
+    let third = script
+        .call_with(
+            Method::POST,
+            &path,
+            Some(json!({"slug": "three", "target_url": "https://e.com/3"})),
+            &[("authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(third.status, StatusCode::CREATED, "{:?}", third.json());
+    // The fourth, by session or token, is refused until the first leaves
+    // the hour: it was made a second ago.
+    let body = json!({"slug": "four", "target_url": "https://e.com/4"});
+    let refused = ada.call(Method::POST, &path, Some(body.clone())).await;
+    problem(&refused, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.header(header::RETRY_AFTER), "3599");
+    let refused = script
+        .call_with(
+            Method::POST,
+            &path,
+            Some(body.clone()),
+            &[("authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    // Others, and everything but creating, are not limited.
+    link(&mut bob, bobs, "bobs").await;
+    let listed = ada.call(Method::GET, &path, None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    // One second short of the hour, and exactly at it.
+    world.clock.advance(3598);
+    let refused = ada.call(Method::POST, &path, Some(body.clone())).await;
+    problem(&refused, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.header(header::RETRY_AFTER), "1");
+    world.clock.advance(1);
+    let made = ada.call(Method::POST, &path, Some(body)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+}
+
 #[tokio::test]
 async fn generated_slugs_need_randomness() {
     let world = World::new().await;

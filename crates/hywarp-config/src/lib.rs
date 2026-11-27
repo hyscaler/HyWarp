@@ -25,6 +25,11 @@ pub const DEFAULT_SESSION_TTL_HOURS: u64 = 168;
 /// not.
 pub const DEFAULT_SESSION_MAX_DAYS: u64 = 30;
 
+/// Default `LINK_CREATE_PER_HOUR`.
+pub const DEFAULT_LINK_CREATE_PER_HOUR: usize = 120;
+/// Largest `LINK_CREATE_PER_HOUR`.
+pub const MAX_LINK_CREATE_PER_HOUR: usize = 1_000_000;
+
 /// A value that must never be printed or logged.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -226,6 +231,9 @@ pub struct Config {
     /// `METRICS_TOKEN`: the bearer token `/metrics` wants; without it,
     /// `/metrics` is off.
     pub metrics_token: Option<Secret>,
+    /// `LINK_CREATE_PER_HOUR`: how many links one user may create in an
+    /// hour, by session or API token together. Default 120.
+    pub link_create_per_hour: usize,
 }
 
 /// Single sign-on with an OpenID Connect provider.
@@ -474,6 +482,18 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         }
         None => None,
     };
+    let link_create_per_hour = match get("LINK_CREATE_PER_HOUR") {
+        Some(limit) => limit
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=MAX_LINK_CREATE_PER_HOUR).contains(n))
+            .ok_or_else(|| {
+                invalid("LINK_CREATE_PER_HOUR")(format!(
+                    "must be between 1 and {MAX_LINK_CREATE_PER_HOUR}"
+                ))
+            })?,
+        None => DEFAULT_LINK_CREATE_PER_HOUR,
+    };
     Ok(Config {
         database,
         server: Server {
@@ -489,6 +509,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         sso,
         mail,
         metrics_token,
+        link_create_per_hour,
     })
 }
 

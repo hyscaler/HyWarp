@@ -269,6 +269,14 @@ pub(crate) async fn create(
     )?;
     let target_url = target_url.unwrap_or_default();
     let title = title.unwrap_or_default();
+    let key = format!("link:{}", authed.user.id);
+    {
+        let mut limiter = app.inner.link_limiter.lock().await;
+        limiter
+            .check(&key, authed.ready.config.link_create_per_hour, authed.now)
+            .map_err(ApiError::too_many)?;
+        limiter.fail(&key, authed.now);
+    }
     let link = insert(&app, &authed, workspace_id, slug, &target_url, &title).await?;
     record(&authed, "link.created", link.id).await;
     tracing::info!(

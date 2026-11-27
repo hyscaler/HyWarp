@@ -64,6 +64,7 @@ fn defaults() {
         config.session_max,
         Duration::from_secs(DEFAULT_SESSION_MAX_DAYS * 86_400)
     );
+    assert_eq!(config.link_create_per_hour, DEFAULT_LINK_CREATE_PER_HOUR);
 }
 
 #[test]
@@ -82,6 +83,7 @@ fn every_key() {
             ("SESSION_TTL_HOURS", "2"),
             ("SESSION_MAX_DAYS", "3"),
             ("METRICS_TOKEN", "a metrics token of thirty-two chars"),
+            ("LINK_CREATE_PER_HOUR", "7"),
             ("SMTP_URL", "smtps://app:pw@mail.example.com:465"),
             ("SMTP_FROM", "App <no-reply@example.com>"),
         ]),
@@ -98,6 +100,7 @@ fn every_key() {
     assert_eq!(config.log_level, "debug,sqlx=warn");
     assert_eq!(config.session_ttl, Duration::from_secs(7200));
     assert_eq!(config.session_max, Duration::from_secs(3 * 86_400));
+    assert_eq!(config.link_create_per_hour, 7);
     let mail = config.mail.as_ref().unwrap();
     assert_eq!(mail.url.expose(), "smtps://app:pw@mail.example.com:465");
     assert_eq!(mail.from, "App <no-reply@example.com>");
@@ -142,6 +145,21 @@ fn invalid_values_name_the_key() {
             "SESSION_MAX_DAYS",
             "0",
             "SESSION_MAX_DAYS must be between 1 and 3650",
+        ),
+        (
+            "LINK_CREATE_PER_HOUR",
+            "0",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
+        ),
+        (
+            "LINK_CREATE_PER_HOUR",
+            "1000001",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
+        ),
+        (
+            "LINK_CREATE_PER_HOUR",
+            "many",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
         ),
         (
             "METRICS_TOKEN",

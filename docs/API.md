@@ -155,7 +155,7 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | --- | --- | --- | --- |
 | GET | `/api/v1/workspaces` | | `{"items": Workspace[]}`, the personal workspace first, then organizations by name |
 | GET | `/api/v1/workspaces/{id}/links?q=&page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, live links newest first; `q` matches the slug, target or title without regard to case. Every member |
-| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors` |
+| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
 | GET | `/api/v1/workspaces/{id}/links/deleted?page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, most recently deleted first. Admins and owners; others `403` |
 | GET | `/api/v1/links/{id}` | | `Link`; deleted links `404` |
 | PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken: `422` |
