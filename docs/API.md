@@ -39,6 +39,35 @@ interface Session {
   // /me/totp/enable answers 403
   totp_required: boolean
 }
+
+type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer'
+
+interface Workspace {
+  id: number
+  kind: 'personal' | 'organization'
+  name: string
+  // An organization's address; null for a personal workspace
+  slug: string | null
+  // The caller's role in it; the owner of a personal workspace is 'owner'
+  role: WorkspaceRole
+  created_at: number
+}
+
+interface Link {
+  id: number
+  workspace_id: number
+  slug: string
+  // PUBLIC_URL and the slug
+  short_url: string
+  target_url: string
+  title: string
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+  deleted_at: number | null
+  deleted_by: number | null
+}
 ```
 
 ## Health
@@ -116,4 +145,30 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored` |
+
+## Workspaces and links
+
+Every link belongs to a workspace: the caller's personal workspace, or an organization they are a member of ([ADR 0011](adr/0011-organizations.md)). A workspace or link in a workspace the caller is not a member of answers `404`, for site admins too. API tokens act as their owner here.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/v1/workspaces` | | `{"items": Workspace[]}`, the personal workspace first, then organizations by name |
+| GET | `/api/v1/workspaces/{id}/links?q=&page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, live links newest first; `q` matches the slug, target or title without regard to case. Every member |
+| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors` |
+| GET | `/api/v1/workspaces/{id}/links/deleted?page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, most recently deleted first. Admins and owners; others `403` |
+| GET | `/api/v1/links/{id}` | | `Link`; deleted links `404` |
+| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken: `422` |
+| DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH` |
+| POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since: `409` |
+| GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title"}]}`, oldest first, live or deleted. Every member |
+
+Rules:
+
+- Slugs: 1 to 64 letters, digits, `-` or `_`, case-sensitive, unique among live links across all workspaces. Names the application uses itself (`dashboard`, `api`, `sign-in` and others, `crates/hywarp-links`) are refused as reserved, without regard to case
+- Targets: `http://` or `https://`, at most 2048 characters once encoded, no spaces, no user name or password, an ASCII host (an international name in its `xn--` form), and not this service's own host. Other non-ASCII characters are percent-encoded
+- Titles: at most 200 characters, may be empty
+
+## Redirects
+
+`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.

@@ -557,8 +557,8 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// Creates a user; [`DbError::Conflict`] when a live user has the
-    /// email.
+    /// Creates a user and their personal workspace;
+    /// [`DbError::Conflict`] when a live user has the email.
     pub async fn create_user(&self, new: &NewUser<'_>) -> Result<User, DbError> {
         let email = new.email.trim().to_lowercase();
         let created = async {
@@ -594,6 +594,8 @@ impl Db {
             .fetch_one(&mut *tx)
             .await?;
             self.keep_version(&mut tx, row.id, "created", &new.change)
+                .await?;
+            self.create_personal_workspace(&mut tx, row.id, &new.change)
                 .await?;
             tx.commit().await.map(|()| User::from(row))
         };
@@ -1212,6 +1214,9 @@ impl Db {
             .and_then(|rows| total.map(|total| (rows, total)))
     }
 }
+
+mod links;
+pub use links::{Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceKind, WorkspaceRole};
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;

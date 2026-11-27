@@ -20,6 +20,7 @@ mod audit;
 mod email;
 mod faults;
 mod history;
+mod links;
 mod metrics;
 mod policy;
 mod setup_flow;
@@ -32,30 +33,40 @@ mod units;
 pub(crate) const START: i64 = 1_700_000_000;
 pub(crate) const PASSWORD: &str = "correct horse battery";
 
-/// A clock tests move by hand, and randomness they can turn off.
-pub(crate) struct TestClock(Arc<AtomicI64>, Arc<AtomicBool>);
+/// A clock tests move by hand, and randomness they can turn off or fix at
+/// zeros.
+pub(crate) struct TestClock(Arc<AtomicI64>, Arc<AtomicBool>, Arc<AtomicBool>);
 
 impl TestClock {
     pub(crate) fn new() -> (TestClock, Runtime) {
         let now = Arc::new(AtomicI64::new(START));
         let broken = Arc::new(AtomicBool::new(false));
-        let (seen, off) = (now.clone(), broken.clone());
+        let zeros = Arc::new(AtomicBool::new(false));
+        let (seen, off, fixed) = (now.clone(), broken.clone(), zeros.clone());
         let runtime = Runtime {
             clock: Arc::new(move || seen.load(Ordering::SeqCst)),
             random: Arc::new(move |buf| {
                 if off.load(Ordering::SeqCst) {
                     Err(hywarp_auth::CryptoError::Randomness)
+                } else if fixed.load(Ordering::SeqCst) {
+                    buf.fill(0);
+                    Ok(())
                 } else {
                     hywarp_auth::fill_random(buf)
                 }
             }),
             totp_policy: TotpPolicy::Optional,
         };
-        (TestClock(now, broken), runtime)
+        (TestClock(now, broken, zeros), runtime)
     }
 
     pub(crate) fn break_randomness(&self) {
         self.1.store(true, Ordering::SeqCst);
+    }
+
+    /// Every random byte is zero from now on.
+    pub(crate) fn fix_randomness(&self) {
+        self.2.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn advance(&self, seconds: i64) {

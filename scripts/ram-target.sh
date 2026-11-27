@@ -5,8 +5,12 @@
 # and repeated builds, coverage and mutation runs wear out SSDs, so build
 # machines need plenty of RAM and build there (docs/TESTING.md):
 #
-#   eval "$(scripts/ram-target.sh)"     export CARGO_TARGET_DIR in /dev/shm
-#   scripts/ram-target.sh clean         remove it when done
+#   eval "$(scripts/ram-target.sh)"     export CARGO_TARGET_DIR and TMPDIR
+#                                       in /dev/shm
+#   scripts/ram-target.sh clean         remove them when done
+#
+# TMPDIR matters too: the tests' SQLite databases, cargo install and other
+# tools write their temporary files there, and /tmp is often on disk.
 #
 # Each working copy (and git worktree) gets its own folder, private to its
 # user.
@@ -26,5 +30,6 @@ if [ ! -d /dev/shm ] || [ ! -w /dev/shm ]; then
   echo "no writable /dev/shm here: run builds on a build machine with enough RAM (docs/TESTING.md)" >&2
   exit 1
 fi
-mkdir -p -m 0700 "$dir"
+mkdir -p -m 0700 "$dir" "$dir/tmp"
 echo "export CARGO_TARGET_DIR=$dir"
+echo "export TMPDIR=$dir/tmp"

@@ -19,6 +19,7 @@ hywarp-auth = { path = "crates/hywarp-auth" }
 hywarp-config = { path = "crates/hywarp-config" }
 hywarp-db = { path = "crates/hywarp-db" }
 hywarp-http = { path = "crates/hywarp-http" }
+hywarp-links = { path = "crates/hywarp-links" }
 hywarp-service = { path = "crates/hywarp-service" }
 hywarp-setup = { path = "crates/hywarp-setup" }
 hywarp-web = { path = "crates/hywarp-web" }

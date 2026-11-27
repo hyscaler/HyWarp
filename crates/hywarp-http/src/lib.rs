@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The HTTP server (docs/API.md): the JSON API under `/api/v1`, the setup
-//! wizard's API while unconfigured, `/healthz` and `/readyz`, and the
-//! embedded frontend for every other path.
+//! wizard's API while unconfigured, `/healthz` and `/readyz`, and for every
+//! other path a short link's redirect or the embedded frontend.
 //!
 //! The server starts in one of two modes. In setup mode only the setup API,
 //! health and the frontend answer; a successful install switches the same
@@ -34,6 +34,7 @@ pub mod cookies;
 mod email;
 mod error;
 mod limiter;
+mod links;
 mod metrics;
 mod setup;
 mod sso;
@@ -552,6 +553,20 @@ pub fn router(app: App) -> Router {
         .route("/users/{id}", patch(users::update).delete(users::delete))
         .route("/users/{id}/restore", post(users::restore))
         .route("/users/{id}/history", get(users::history))
+        .route("/workspaces", get(links::workspaces))
+        .route(
+            "/workspaces/{id}/links",
+            get(links::list).post(links::create),
+        )
+        .route("/workspaces/{id}/links/deleted", get(links::deleted))
+        .route(
+            "/links/{id}",
+            get(links::get_one)
+                .patch(links::update)
+                .delete(links::delete),
+        )
+        .route("/links/{id}/restore", post(links::restore))
+        .route("/links/{id}/history", get(links::history))
         .fallback(api_not_found);
     let api = api.route_layer(middleware::from_fn_with_state(app.clone(), metrics::track));
     let routes = Router::new()
@@ -563,7 +578,7 @@ pub fn router(app: App) -> Router {
     routes
         .nest("/api/v1", api)
         .route("/api/{*rest}", axum::routing::any(api_not_found))
-        .fallback(assets::serve)
+        .fallback(links::redirect_or_asset)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(
             app.clone(),

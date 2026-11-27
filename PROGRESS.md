@@ -4,18 +4,19 @@ Last updated: 2026-11-27
 
 ## Current phase
 
-**Created from the NetTantra Rust web application template.** The foundation is in place: the setup wizard, accounts, the admin screens and the options chosen at setup (HISTORY.md). HyWarp's own features are not started.
+**Short links work through the API.** Personal workspaces, links (create, list and search, edit, soft delete, restore, history) and the `/{slug}` redirect are built and pass every gate: 100% coverage on SQLite and PostgreSQL, no surviving mutants, and the new `links` fuzz target. The dashboard pages are next.
 
 ## Open setup steps
 
-- Run the gates in docs/TESTING.md on a high-RAM build machine (`eval "$(scripts/ram-target.sh)"`): the Rust build and tests were not run during setup, to spare the laptop's SSD
 - Set a real security contact in `SECURITY.md` (still `security@example.com`)
 - Push `development` to `origin` (https://github.com/hyscaler/HyWarp) and check that GitHub Actions run on a first `test-*` tag; the workflow is new and has not run yet
 - Choose the short-link domain and the project domain
 
 ## Next actions
 
-1. Short links: a `links` table (slug, target URL, workspace, ADR 0009 columns), the redirect route, and create, edit and delete in the API and dashboard
-2. Personal workspaces and organizations ([ADR 0011](docs/adr/0011-organizations.md)): workspaces, memberships with roles, invitations, the sign-up choice between individual and organization, and role checks on every link query
+1. Dashboard: a links page (list, search, create, edit, copy, delete, restore, history) with a workspace switcher
+2. Organizations ([ADR 0011](docs/adr/0011-organizations.md)): creating one at sign-up or later, invitations by email, members and roles, leaving and removal (soft, with history)
 3. Click statistics
-4. Plan the work in the private planning repository (`AGENTS.local.md`)
+4. A rate limit on link creation, against spam from self sign-ups
+5. An optional separate short-link domain (`SHORT_URL`), so links can live on a short host apart from the dashboard
+6. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, and the `restore_user` versioning fix

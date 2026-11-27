@@ -19,6 +19,7 @@ libfuzzer-sys = "0.4"
 hywarp-auth = { path = "../crates/hywarp-auth" }
 hywarp-config = { path = "../crates/hywarp-config" }
 hywarp-http = { path = "../crates/hywarp-http" }
+hywarp-links = { path = "../crates/hywarp-links" }
 hywarp-setup = { path = "../crates/hywarp-setup" }
 
 # Not part of the main workspace: it needs nightly.
@@ -55,6 +56,13 @@ bench = false
 [[bin]]
 name = "tokens"
 path = "fuzz_targets/tokens.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "links"
+path = "fuzz_targets/links.rs"
 test = false
 doc = false
 bench = false

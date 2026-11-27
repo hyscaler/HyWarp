@@ -770,6 +770,113 @@ dependencies = [
 ]
 
 [[package]]
+name = "hywarp"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "hywarp-auth",
+ "hywarp-config",
+ "hywarp-db",
+ "hywarp-http",
+ "hywarp-service",
+ "hywarp-setup",
+ "rpassword",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hywarp-auth"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "data-encoding",
+ "getrandom 0.4.3",
+ "hmac",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.1",
+ "subtle",
+]
+
+[[package]]
+name = "hywarp-config"
+version = "0.1.0"
+dependencies = [
+ "dotenvy",
+ "tempfile",
+]
+
+[[package]]
+name = "hywarp-db"
+version = "0.1.0"
+dependencies = [
+ "hywarp-config",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hywarp-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "data-encoding",
+ "http-body-util",
+ "hyper-rustls",
+ "hyper-util",
+ "hywarp-auth",
+ "hywarp-config",
+ "hywarp-db",
+ "hywarp-links",
+ "hywarp-setup",
+ "hywarp-web",
+ "lettre",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "hywarp-links"
+version = "0.1.0"
+
+[[package]]
+name = "hywarp-service"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hywarp-setup"
+version = "0.1.0"
+dependencies = [
+ "hywarp-auth",
+ "hywarp-config",
+ "hywarp-db",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hywarp-web"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1031,108 +1138,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "hywarp"
-version = "0.1.0"
-dependencies = [
- "clap",
- "hywarp-auth",
- "hywarp-config",
- "hywarp-db",
- "hywarp-http",
- "hywarp-service",
- "hywarp-setup",
- "rpassword",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "hywarp-auth"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "data-encoding",
- "getrandom 0.4.3",
- "hmac",
- "serde_json",
- "sha1",
- "sha2 0.11.1",
- "subtle",
-]
-
-[[package]]
-name = "hywarp-config"
-version = "0.1.0"
-dependencies = [
- "dotenvy",
- "tempfile",
-]
-
-[[package]]
-name = "hywarp-db"
-version = "0.1.0"
-dependencies = [
- "hywarp-config",
- "sqlx",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "hywarp-http"
-version = "0.1.0"
-dependencies = [
- "axum",
- "data-encoding",
- "http-body-util",
- "hyper-rustls",
- "hyper-util",
- "lettre",
- "hywarp-auth",
- "hywarp-config",
- "hywarp-db",
- "hywarp-setup",
- "hywarp-web",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "tempfile",
- "tokio",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "hywarp-service"
-version = "0.1.0"
-dependencies = [
- "rustix",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "hywarp-setup"
-version = "0.1.0"
-dependencies = [
- "hywarp-auth",
- "hywarp-config",
- "hywarp-db",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "hywarp-web"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "sha2 0.11.1",
 ]
 
 [[package]]
@@ -1645,7 +1650,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx-core",
- "sqlx-mysql",
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",

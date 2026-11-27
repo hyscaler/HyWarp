@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Workspaces, short links and the public redirect (docs/API.md,
+//! docs/adr/0011-organizations.md).
+//!
+//! Every handler finds the caller's role in the workspace first. A
+//! workspace the caller is not a member of answers `404`, as if it did not
+//! exist; site admins are no exception.
+
+use axum::Json;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hywarp_db::{DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole};
+use hywarp_setup::FieldErrors;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::users::Page;
+use crate::{ApiError, App, Authed, Body, Ready};
+
+/// Longest title, in characters.
+const TITLE_MAX: usize = 200;
+
+/// Generated slugs tried before giving up. With 32^7 slugs a second try is
+/// already rare.
+const ATTEMPTS: usize = 3;
+
+fn workspace_json(workspace: &Workspace) -> Value {
+    json!({
+        "id": workspace.id,
+        "kind": workspace.kind.as_str(),
+        "name": workspace.name,
+        "slug": workspace.slug,
+        "role": workspace.role.as_str(),
+        "created_at": workspace.created_at,
+    })
+}
+
+fn link_json(ready: &Ready, link: &Link) -> Value {
+    json!({
+        "id": link.id,
+        "workspace_id": link.workspace_id,
+        "slug": link.slug,
+        "short_url": format!("{}/{}", ready.config.server.public_url.as_str(), link.slug),
+        "target_url": link.target_url,
+        "title": link.title,
+        "created_at": link.created_at,
+        "updated_at": link.updated_at,
+        "created_by": link.created_by,
+        "updated_by": link.updated_by,
+        "deleted_at": link.deleted_at,
+        "deleted_by": link.deleted_by,
+    })
+}
+
+fn version_json(version: &LinkVersion) -> Value {
+    json!({
+        "version": version.version,
+        "change": version.change_type,
+        "changed_at": version.changed_at,
+        "changed_by": version.changed_by,
+        "slug": version.slug,
+        "target_url": version.target_url,
+        "title": version.title,
+    })
+}
+
+fn page_json(ready: &Ready, links: &[Link], total: i64, number: i64, per_page: i64) -> Response {
+    let items: Vec<Value> = links.iter().map(|link| link_json(ready, link)).collect();
+    Json(json!({
+        "items": items,
+        "total": total,
+        "page": number,
+        "per_page": per_page,
+    }))
+    .into_response()
+}
+
+/// The caller's role in a workspace; `404` when they are not a member.
+async fn role_in(authed: &Authed, workspace_id: i64) -> Result<WorkspaceRole, ApiError> {
+    authed
+        .ready
+        .db
+        .workspace_role(workspace_id, authed.user.id)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// A link and the caller's role in its workspace; `404` when there is no
+/// such link, or it is in a workspace they are not a member of, or its
+/// state is not `deleted`.
+async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Link, WorkspaceRole), ApiError> {
+    let link = authed
+        .ready
+        .db
+        .link(id)
+        .await?
+        .filter(|link| link.deleted_at.is_some() == deleted)
+        .ok_or_else(ApiError::not_found)?;
+    let role = role_in(authed, link.workspace_id).await?;
+    Ok((link, role))
+}
+
+/// `403` unless the caller may change `link` in `role`.
+fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), ApiError> {
+    if role.can_change(link.created_by, authed.user.id) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(
+            "You can change only the links you created.",
+        ))
+    }
+}
+
+async fn record(authed: &Authed, action: &str, id: i64) {
+    let target = format!("link:{id}");
+    crate::audit::record(
+        &authed.ready,
+        authed.now,
+        Some(&authed.user),
+        action,
+        Some(&target),
+        &authed.ip.0,
+    )
+    .await;
+}
+
+/// A link's fields as sent, checked; `None` for a field not sent.
+struct Checked {
+    slug: Option<String>,
+    target_url: Option<String>,
+    title: Option<String>,
+}
+
+/// Checks the fields sent. An empty slug counts as not sent: one is
+/// generated, or the slug stays as it is.
+fn check(
+    ready: &Ready,
+    slug: Option<&str>,
+    target_url: Option<&str>,
+    title: Option<&str>,
+) -> Result<Checked, ApiError> {
+    let mut errors = FieldErrors::new();
+    let own = hywarp_links::public_host(ready.config.server.public_url.as_str());
+    let slug = slug
+        .filter(|slug| !slug.trim().is_empty())
+        .and_then(|slug| {
+            hywarp_links::check_slug(slug)
+                .map_err(|err| errors.insert("slug", err))
+                .ok()
+        });
+    let target_url = target_url.and_then(|target| {
+        hywarp_links::check_target(target, own)
+            .map_err(|err| errors.insert("target_url", err))
+            .ok()
+    });
+    let title = title.and_then(|title| {
+        let title = title.trim();
+        if title.chars().count() > TITLE_MAX {
+            errors.insert("title", format!("must be at most {TITLE_MAX} characters"));
+            None
+        } else {
+            Some(title.to_string())
+        }
+    });
+    if errors.is_empty() {
+        Ok(Checked {
+            slug,
+            target_url,
+            title,
+        })
+    } else {
+        Err(ApiError::invalid(errors))
+    }
+}
+
+/// `GET /api/v1/workspaces`: the caller's workspaces and their role in
+/// each, the personal one first.
+pub(crate) async fn workspaces(authed: Authed) -> Result<Response, ApiError> {
+    let workspaces = authed.ready.db.workspaces(authed.user.id).await?;
+    let items: Vec<Value> = workspaces.iter().map(workspace_json).collect();
+    Ok(Json(json!({ "items": items })).into_response())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListQuery {
+    page: Option<i64>,
+    per_page: Option<i64>,
+    q: Option<String>,
+}
+
+/// `GET /api/v1/workspaces/{id}/links?q=&page=&per_page=`: live links,
+/// newest first, for every member.
+pub(crate) async fn list(
+    authed: Authed,
+    Path(workspace_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> Result<Response, ApiError> {
+    role_in(&authed, workspace_id).await?;
+    let (per_page, number) = Page {
+        page: query.page,
+        per_page: query.per_page,
+    }
+    .resolve();
+    let (links, total) = authed
+        .ready
+        .db
+        .list_links(
+            workspace_id,
+            query.q.as_deref(),
+            per_page,
+            (number - 1) * per_page,
+        )
+        .await?;
+    Ok(page_json(&authed.ready, &links, total, number, per_page))
+}
+
+/// `GET /api/v1/workspaces/{id}/links/deleted`: deleted links, for admins
+/// and owners of the workspace.
+pub(crate) async fn deleted(
+    authed: Authed,
+    Path(workspace_id): Path<i64>,
+    Query(page): Query<Page>,
+) -> Result<Response, ApiError> {
+    let role = role_in(&authed, workspace_id).await?;
+    if !role.can_change_any() {
+        return Err(ApiError::forbidden(
+            "Only admins and owners see deleted links.",
+        ));
+    }
+    let (per_page, number) = page.resolve();
+    let (links, total) = authed
+        .ready
+        .db
+        .list_deleted_links(workspace_id, per_page, (number - 1) * per_page)
+        .await?;
+    Ok(page_json(&authed.ready, &links, total, number, per_page))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Create {
+    target_url: String,
+    slug: Option<String>,
+    title: Option<String>,
+}
+
+/// `POST /api/v1/workspaces/{id}/links`: a new link, with the slug sent or
+/// a generated one. Not for viewers.
+pub(crate) async fn create(
+    State(app): State<App>,
+    authed: Authed,
+    Path(workspace_id): Path<i64>,
+    Body(body): Body<Create>,
+) -> Result<Response, ApiError> {
+    let role = role_in(&authed, workspace_id).await?;
+    if !role.can_create() {
+        return Err(ApiError::forbidden("Viewers cannot create links."));
+    }
+    let Checked {
+        slug,
+        target_url,
+        title,
+    } = check(
+        &authed.ready,
+        body.slug.as_deref(),
+        Some(&body.target_url),
+        body.title.as_deref(),
+    )?;
+    let target_url = target_url.unwrap_or_default();
+    let title = title.unwrap_or_default();
+    let link = insert(&app, &authed, workspace_id, slug, &target_url, &title).await?;
+    record(&authed, "link.created", link.id).await;
+    tracing::info!(
+        by = authed.user.id,
+        link_id = link.id,
+        workspace_id,
+        "link created"
+    );
+    Ok((StatusCode::CREATED, Json(link_json(&authed.ready, &link))).into_response())
+}
+
+/// Inserts a link with `slug`, or with a generated slug that is free.
+async fn insert(
+    app: &App,
+    authed: &Authed,
+    workspace_id: i64,
+    slug: Option<String>,
+    target_url: &str,
+    title: &str,
+) -> Result<Link, ApiError> {
+    for _ in 0..ATTEMPTS {
+        let candidate = match &slug {
+            Some(slug) => slug.clone(),
+            None => hywarp_links::generate_slug(&app.random()?),
+        };
+        let created = authed
+            .ready
+            .db
+            .create_link(&NewLink {
+                workspace_id,
+                slug: &candidate,
+                target_url,
+                title,
+                change: authed.change(),
+            })
+            .await;
+        match created {
+            Ok(link) => return Ok(link),
+            Err(DbError::Conflict) if slug.is_some() => {
+                return Err(ApiError::field("slug", "is taken, choose another"));
+            }
+            Err(DbError::Conflict) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(ApiError::internal("no free generated slug"))
+}
+
+/// `GET /api/v1/links/{id}`: a live link, for every member.
+pub(crate) async fn get_one(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (link, _) = find(&authed, id, false).await?;
+    Ok(Json(link_json(&authed.ready, &link)).into_response())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Update {
+    slug: Option<String>,
+    target_url: Option<String>,
+    title: Option<String>,
+}
+
+/// `PATCH /api/v1/links/{id}`: by its creator, or an admin or owner. An
+/// empty slug leaves the slug as it is.
+pub(crate) async fn update(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Body(body): Body<Update>,
+) -> Result<Response, ApiError> {
+    let (link, role) = find(&authed, id, false).await?;
+    may_change(&authed, &link, role)?;
+    let Checked {
+        slug,
+        target_url,
+        title,
+    } = check(
+        &authed.ready,
+        body.slug.as_deref(),
+        body.target_url.as_deref(),
+        body.title.as_deref(),
+    )?;
+    let patch = LinkPatch {
+        slug: slug.as_deref(),
+        target_url: target_url.as_deref(),
+        title: title.as_deref(),
+    };
+    match authed
+        .ready
+        .db
+        .update_link(id, &patch, &authed.change())
+        .await
+    {
+        Ok(Some(link)) => {
+            record(&authed, "link.updated", id).await;
+            tracing::info!(by = authed.user.id, link_id = id, "link updated");
+            Ok(Json(link_json(&authed.ready, &link)).into_response())
+        }
+        // Deleted in the meantime.
+        Ok(None) => Err(ApiError::not_found()),
+        Err(DbError::Conflict) => Err(ApiError::field("slug", "is taken, choose another")),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `DELETE /api/v1/links/{id}`: a soft delete, by its creator, or an admin
+/// or owner. The slug is free again until the link is restored.
+pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (link, role) = find(&authed, id, false).await?;
+    may_change(&authed, &link, role)?;
+    if !authed.ready.db.delete_link(id, &authed.change()).await? {
+        return Err(ApiError::not_found());
+    }
+    record(&authed, "link.deleted", id).await;
+    tracing::info!(by = authed.user.id, link_id = id, "link deleted");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/v1/links/{id}/restore`: by its creator, or an admin or
+/// owner.
+pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (link, role) = find(&authed, id, true).await?;
+    may_change(&authed, &link, role)?;
+    match authed.ready.db.restore_link(id, &authed.change()).await {
+        Ok(Some(link)) => {
+            record(&authed, "link.restored", id).await;
+            tracing::info!(by = authed.user.id, link_id = id, "link restored");
+            Ok(Json(link_json(&authed.ready, &link)).into_response())
+        }
+        // Restored in the meantime.
+        Ok(None) => Err(ApiError::not_found()),
+        Err(DbError::Conflict) => Err(ApiError::conflict(
+            "Another link has taken its slug since. Change that one first.",
+        )),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `GET /api/v1/links/{id}/history`: every version of a link, live or
+/// deleted, for every member.
+pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let link = authed
+        .ready
+        .db
+        .link(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    role_in(&authed, link.workspace_id).await?;
+    let versions = authed.ready.db.link_history(id).await?;
+    let items: Vec<Value> = versions.iter().map(version_json).collect();
+    Ok(Json(json!({ "items": items })).into_response())
+}
+
+/// Every path outside the API: a short link's redirect, or the frontend.
+/// Only a `GET` or `HEAD` of a single path segment that could be a slug
+/// reaches the database; reserved names and files never do.
+pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> Response {
+    let slug = matches!(*req.method(), Method::GET | Method::HEAD)
+        .then(|| req.uri().path().strip_prefix('/'))
+        .flatten()
+        .filter(|slug| hywarp_links::check_slug(slug).is_ok())
+        .map(str::to_string);
+    let Some(slug) = slug else {
+        return crate::assets::serve(req).await;
+    };
+    let Ok(ready) = app.ready_state().await else {
+        // Setup mode: no links yet.
+        return crate::assets::serve(req).await;
+    };
+    match ready.db.link_target(&slug).await {
+        Ok(Some(target)) => redirect(&target),
+        Ok(None) => crate::assets::serve(req).await,
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// `302` to `target`, never cached, so a changed target takes effect at
+/// once.
+fn redirect(target: &str) -> Response {
+    match HeaderValue::from_str(target) {
+        Ok(location) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, location),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+        )
+            .into_response(),
+        Err(err) => ApiError::internal(format!("stored target is not a header value: {err}"))
+            .into_response(),
+    }
+}

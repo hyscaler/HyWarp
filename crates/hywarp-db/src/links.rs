@@ -1,0 +1,551 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Workspaces, memberships and short links (docs/adr/0011-organizations.md).
+//!
+//! Every query on links names the workspace or link it reads, and callers
+//! check the user's [`WorkspaceRole`] there before acting: nothing here
+//! answers across workspaces except [`Db::link_target`], which serves the
+//! public redirect.
+
+use crate::{Change, Db, DbError};
+
+/// What a workspace is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceKind {
+    /// One user's own links, made with their account.
+    Personal,
+    /// A team's shared links.
+    Organization,
+}
+
+impl WorkspaceKind {
+    /// The stored name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkspaceKind::Personal => "personal",
+            WorkspaceKind::Organization => "organization",
+        }
+    }
+}
+
+/// A member's role in a workspace. The owner of a personal workspace is
+/// its [`Owner`](WorkspaceRole::Owner).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WorkspaceRole {
+    /// Reads links and their statistics.
+    Viewer,
+    /// Creates links, and changes the ones they created.
+    Member,
+    /// Changes every link, and manages members.
+    Admin,
+    /// Everything an admin can, and the workspace itself.
+    Owner,
+}
+
+impl WorkspaceRole {
+    /// The stored name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkspaceRole::Owner => "owner",
+            WorkspaceRole::Admin => "admin",
+            WorkspaceRole::Member => "member",
+            WorkspaceRole::Viewer => "viewer",
+        }
+    }
+
+    /// The role with this stored name.
+    pub fn parse(name: &str) -> Option<WorkspaceRole> {
+        match name {
+            "owner" => Some(WorkspaceRole::Owner),
+            "admin" => Some(WorkspaceRole::Admin),
+            "member" => Some(WorkspaceRole::Member),
+            "viewer" => Some(WorkspaceRole::Viewer),
+            _ => None,
+        }
+    }
+
+    /// Whether this role creates links.
+    pub fn can_create(self) -> bool {
+        self >= WorkspaceRole::Member
+    }
+
+    /// Whether this role changes every link, whoever created it.
+    pub fn can_change_any(self) -> bool {
+        self >= WorkspaceRole::Admin
+    }
+
+    /// Whether `user_id` in this role may change a link `created_by` made:
+    /// an admin or owner always, a member only their own, a viewer never.
+    pub fn can_change(self, created_by: Option<i64>, user_id: i64) -> bool {
+        self.can_change_any() || (self.can_create() && created_by == Some(user_id))
+    }
+}
+
+/// A workspace, as one of its members sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    /// Its ID.
+    pub id: i64,
+    /// Personal or an organization.
+    pub kind: WorkspaceKind,
+    /// Display name.
+    pub name: String,
+    /// An organization's address; `None` for a personal workspace.
+    pub slug: Option<String>,
+    /// The member's role in it.
+    pub role: WorkspaceRole,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct WorkspaceRow {
+    id: i64,
+    kind: String,
+    name: String,
+    slug: Option<String>,
+    role: String,
+    created_at: i64,
+}
+
+impl From<WorkspaceRow> for Workspace {
+    fn from(row: WorkspaceRow) -> Workspace {
+        Workspace {
+            id: row.id,
+            // The CHECK constraints allow nothing else.
+            kind: if row.kind == "personal" {
+                WorkspaceKind::Personal
+            } else {
+                WorkspaceKind::Organization
+            },
+            name: row.name,
+            slug: row.slug,
+            role: WorkspaceRole::parse(&row.role).unwrap_or(WorkspaceRole::Viewer),
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// A short link, live or deleted.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Link {
+    /// Its ID.
+    pub id: i64,
+    /// The workspace it belongs to.
+    pub workspace_id: i64,
+    /// The path it answers at.
+    pub slug: String,
+    /// Where it redirects.
+    pub target_url: String,
+    /// What it is, for people; may be empty.
+    pub title: String,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Unix seconds of the last change.
+    pub updated_at: i64,
+    /// Who created it.
+    pub created_by: Option<i64>,
+    /// Who changed it last.
+    pub updated_by: Option<i64>,
+    /// Unix seconds it was deleted at; `None` while live.
+    pub deleted_at: Option<i64>,
+    /// Who deleted it.
+    pub deleted_by: Option<i64>,
+}
+
+/// What creating a link needs, already checked.
+#[derive(Clone, Debug)]
+pub struct NewLink<'a> {
+    /// Its workspace.
+    pub workspace_id: i64,
+    /// Its slug.
+    pub slug: &'a str,
+    /// Where it redirects.
+    pub target_url: &'a str,
+    /// Its title.
+    pub title: &'a str,
+    /// When, and by whom.
+    pub change: Change,
+}
+
+/// Changes to a link; `None` leaves a field as it is.
+#[derive(Clone, Debug, Default)]
+pub struct LinkPatch<'a> {
+    /// New slug.
+    pub slug: Option<&'a str>,
+    /// New target.
+    pub target_url: Option<&'a str>,
+    /// New title.
+    pub title: Option<&'a str>,
+}
+
+/// One version of a link: its state after a change (ADR 0009).
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct LinkVersion {
+    /// 1 for the creation, then one more per change.
+    pub version: i64,
+    /// `created`, `updated`, `deleted` or `restored`.
+    pub change_type: String,
+    /// Unix seconds.
+    pub changed_at: i64,
+    /// Who changed it.
+    pub changed_by: Option<i64>,
+    /// Slug then.
+    pub slug: String,
+    /// Target then.
+    pub target_url: String,
+    /// Title then.
+    pub title: String,
+}
+
+/// The columns of a [`Link`].
+macro_rules! link_columns {
+    () => {
+        "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
+         updated_by, deleted_at, deleted_by"
+    };
+}
+
+/// A search as a `LIKE` pattern: lower-cased, its own `%`, `_` and `!`
+/// escaped with `!`, and wrapped in `%`. No search matches everything.
+fn like_pattern(search: Option<&str>) -> String {
+    let search = search.map(str::trim).unwrap_or_default().to_lowercase();
+    let mut pattern = String::from("%");
+    for c in search.chars() {
+        if matches!(c, '%' | '_' | '!') {
+            pattern.push('!');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
+impl Db {
+    /// Creates the personal workspace of a user, with them as its owner,
+    /// inside the transaction that creates them.
+    pub(crate) async fn create_personal_workspace(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO workspaces (kind, name, personal_user_id, created_at, updated_at, \
+             created_by, updated_by) VALUES ('personal', 'Personal', $1, $2, $3, $4, $5)",
+        ))
+        .bind(user_id)
+        .bind(change.at)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(change.by)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(self.sql(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, created_at, updated_at, \
+             created_by, updated_by) SELECT id, personal_user_id, 'owner', $1, $2, $3, $4 \
+             FROM workspaces WHERE personal_user_id = $5",
+        ))
+        .bind(change.at)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(change.by)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+    }
+
+    /// The live workspaces `user_id` belongs to, with their role: the
+    /// personal one first, then organizations by name.
+    pub async fn workspaces(&self, user_id: i64) -> Result<Vec<Workspace>, DbError> {
+        sqlx::query_as::<_, WorkspaceRow>(self.sql(
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at FROM workspaces w \
+             JOIN workspace_members m ON m.workspace_id = w.id \
+             WHERE m.user_id = $1 AND w.deleted_at IS NULL \
+             ORDER BY CASE WHEN w.kind = 'personal' THEN 0 ELSE 1 END, w.name, w.id",
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .map(|rows| rows.into_iter().map(Workspace::from).collect())
+        .map_err(DbError::from)
+    }
+
+    /// `user_id`'s role in a live workspace; `None` when they are not a
+    /// member or it does not exist.
+    pub async fn workspace_role(
+        &self,
+        workspace_id: i64,
+        user_id: i64,
+    ) -> Result<Option<WorkspaceRole>, DbError> {
+        sqlx::query_scalar::<_, String>(self.sql(
+            "SELECT m.role FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id \
+             WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL",
+        ))
+        .bind(workspace_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|role| role.as_deref().and_then(WorkspaceRole::parse))
+        .map_err(DbError::from)
+    }
+
+    /// Creates a link; [`DbError::Conflict`] when a live link has the slug.
+    pub async fn create_link(&self, new: &NewLink<'_>) -> Result<Link, DbError> {
+        let created = async {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query(self.sql(
+                "INSERT INTO links (workspace_id, slug, target_url, title, created_at, updated_at, \
+                 created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            ))
+            .bind(new.workspace_id)
+            .bind(new.slug)
+            .bind(new.target_url)
+            .bind(new.title)
+            .bind(new.change.at)
+            .bind(new.change.at)
+            .bind(new.change.by)
+            .bind(new.change.by)
+            .execute(&mut *tx)
+            .await?;
+            // Read back by the unique slug, as users are.
+            let link = sqlx::query_as::<_, Link>(self.sql(concat!(
+                "SELECT ",
+                link_columns!(),
+                " FROM links WHERE slug = $1 AND deleted_at IS NULL",
+            )))
+            .bind(new.slug)
+            .fetch_one(&mut *tx)
+            .await?;
+            self.keep_link_version(&mut tx, link.id, "created", &new.change)
+                .await?;
+            tx.commit().await.map(|()| link)
+        };
+        created.await.map_err(DbError::from)
+    }
+
+    /// A link by ID, live or deleted.
+    pub async fn link(&self, id: i64) -> Result<Option<Link>, DbError> {
+        sqlx::query_as::<_, Link>(self.sql(concat!(
+            "SELECT ",
+            link_columns!(),
+            " FROM links WHERE id = $1",
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Where the live link with this slug goes, when its workspace is live
+    /// too: the public redirect.
+    pub async fn link_target(&self, slug: &str) -> Result<Option<String>, DbError> {
+        sqlx::query_scalar(self.sql(
+            "SELECT l.target_url FROM links l JOIN workspaces w ON w.id = l.workspace_id \
+             WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
+        ))
+        .bind(slug)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// A page of a workspace's live links, newest first, matching `search`
+    /// in the slug, target or title without regard to case, and their
+    /// total.
+    pub async fn list_links(
+        &self,
+        workspace_id: i64,
+        search: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Link>, i64), DbError> {
+        let pattern = like_pattern(search);
+        let rows = sqlx::query_as::<_, Link>(self.sql(concat!(
+            "SELECT ",
+            link_columns!(),
+            " FROM links WHERE workspace_id = $1 AND deleted_at IS NULL \
+             AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
+             OR LOWER(title) LIKE $4 ESCAPE '!') ORDER BY id DESC LIMIT $5 OFFSET $6",
+        )))
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await;
+        let total = sqlx::query_scalar(self.sql(
+            "SELECT COUNT(*) FROM links WHERE workspace_id = $1 AND deleted_at IS NULL \
+             AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
+             OR LOWER(title) LIKE $4 ESCAPE '!')",
+        ))
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::from);
+        rows.map_err(DbError::from)
+            .and_then(|rows| total.map(|total| (rows, total)))
+    }
+
+    /// A page of a workspace's deleted links, most recently deleted first,
+    /// and their total.
+    pub async fn list_deleted_links(
+        &self,
+        workspace_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Link>, i64), DbError> {
+        let rows = sqlx::query_as::<_, Link>(self.sql(concat!(
+            "SELECT ",
+            link_columns!(),
+            " FROM links WHERE workspace_id = $1 AND deleted_at IS NOT NULL \
+             ORDER BY deleted_at DESC, id DESC LIMIT $2 OFFSET $3",
+        )))
+        .bind(workspace_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await;
+        let total =
+            sqlx::query_scalar(self.sql(
+                "SELECT COUNT(*) FROM links WHERE workspace_id = $1 AND deleted_at IS NOT NULL",
+            ))
+            .bind(workspace_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(DbError::from);
+        rows.map_err(DbError::from)
+            .and_then(|rows| total.map(|total| (rows, total)))
+    }
+
+    /// Applies `patch` to a live link; `None` when there is none,
+    /// [`DbError::Conflict`] when another live link has the new slug.
+    pub async fn update_link(
+        &self,
+        id: i64,
+        patch: &LinkPatch<'_>,
+        change: &Change,
+    ) -> Result<Option<Link>, DbError> {
+        let updated = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE links SET slug = COALESCE($1, slug), target_url = COALESCE($2, target_url), \
+                 title = COALESCE($3, title), updated_at = $4, updated_by = $5 \
+                 WHERE id = $6 AND deleted_at IS NULL",
+            ))
+            .bind(patch.slug)
+            .bind(patch.target_url)
+            .bind(patch.title)
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            self.keep_link_version(&mut tx, id, "updated", change)
+                .await?;
+            tx.commit().await.map(|()| done.rows_affected() > 0)
+        };
+        match updated.await.map_err(DbError::from) {
+            Ok(true) => self.link(id).await,
+            Ok(false) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Deletes a live link softly; `false` when there is none.
+    pub async fn delete_link(&self, id: i64, change: &Change) -> Result<bool, DbError> {
+        let deleted = async {
+            let mut tx = self.pool.begin().await?;
+            self.keep_link_version(&mut tx, id, "deleted", change)
+                .await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE links SET deleted_at = $1, deleted_by = $2, deleted_id = id \
+                 WHERE id = $3 AND deleted_at IS NULL",
+            ))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await.map(|()| done.rows_affected() > 0)
+        };
+        deleted.await.map_err(DbError::from)
+    }
+
+    /// Restores a deleted link; `None` when there is no such deleted link,
+    /// [`DbError::Conflict`] when a live link has taken its slug since.
+    pub async fn restore_link(&self, id: i64, change: &Change) -> Result<Option<Link>, DbError> {
+        let restored = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE links SET deleted_at = NULL, deleted_by = NULL, deleted_id = 0, \
+                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL",
+            ))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            // A link that was not deleted is not restored, and gets no
+            // version.
+            let restored = done.rows_affected() > 0;
+            if restored {
+                self.keep_link_version(&mut tx, id, "restored", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| restored)
+        };
+        match restored.await.map_err(DbError::from) {
+            Ok(true) => self.link(id).await,
+            Ok(false) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Every version of a link, deleted or not, oldest first.
+    pub async fn link_history(&self, id: i64) -> Result<Vec<LinkVersion>, DbError> {
+        sqlx::query_as::<_, LinkVersion>(self.sql(
+            "SELECT version, change_type, changed_at, changed_by, slug, target_url, title \
+             FROM links_history WHERE link_id = $1 ORDER BY version",
+        ))
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Keeps the live link's state after `change` as its next version.
+    /// Inserts nothing when there is no such live link.
+    async fn keep_link_version(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        id: i64,
+        kind: &str,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO links_history (link_id, version, change_type, changed_at, changed_by, \
+             workspace_id, slug, target_url, title) \
+             SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM links_history WHERE link_id = $1), \
+             $2, $3, $4, workspace_id, slug, target_url, title FROM links \
+             WHERE id = $5 AND deleted_at IS NULL",
+        ))
+        .bind(id)
+        .bind(kind)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests;

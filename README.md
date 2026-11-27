@@ -4,7 +4,7 @@ An open source, self-hosted URL shortener written in Rust. HyWarp ships as one b
 
 ## Status
 
-Early development. The foundation below is in place; the short links themselves and organizations are being built next (see [PROGRESS.md](PROGRESS.md)).
+Early development. Short links, their redirects and personal workspaces work through the API; the dashboard pages for them and organizations are being built next (see [PROGRESS.md](PROGRESS.md)).
 
 ## Planned
 
@@ -59,6 +59,7 @@ Rust 1.99 or newer and Node 24 are needed. AGENTS.md lists every command and the
 | `crates/hywarp-http` | axum routes: setup API, auth, users, health, security headers, embedded assets |
 | `crates/hywarp-setup` | Wizard steps shared by the browser and terminal |
 | `crates/hywarp-db` | Portable queries and migrations for every supported engine |
+| `crates/hywarp-links` | Short link rules: slugs, target URLs and generated slugs, with no I/O |
 | `crates/hywarp-auth` | Passwords, tokens, TOTP |
 | `crates/hywarp-config` | `.env` loading and writing |
 | `crates/hywarp-service` | Lock, pid, signals, stop requests, logs: the service pattern |

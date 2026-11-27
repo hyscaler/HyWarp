@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use crate::testkit::{self, TestDb};
+use crate::{NewUser, Role, User};
+
+const NOW: i64 = 1_700_000_000;
+
+fn by(user: &User, at: i64) -> Change {
+    Change {
+        at,
+        by: Some(user.id),
+    }
+}
+
+async fn user(db: &Db, email: &str) -> User {
+    db.create_user(&NewUser {
+        email,
+        name: "Ada",
+        role: Role::Member,
+        password_hash: "hash",
+        change: Change { at: NOW, by: None },
+        email_verified: true,
+    })
+    .await
+    .unwrap()
+}
+
+fn label(test: &TestDb) -> String {
+    format!("{:?}", test.db.backend().kind())
+}
+
+async fn personal(db: &Db, user: &User) -> Workspace {
+    let mut workspaces = db.workspaces(user.id).await.unwrap();
+    assert_eq!(workspaces.len(), 1);
+    workspaces.remove(0)
+}
+
+fn new_link<'a>(
+    workspace: &Workspace,
+    slug: &'a str,
+    target: &'a str,
+    change: Change,
+) -> NewLink<'a> {
+    NewLink {
+        workspace_id: workspace.id,
+        slug,
+        target_url: target,
+        title: "",
+        change,
+    }
+}
+
+/// An organization with `user` in `role`, made by hand: nothing creates
+/// organizations yet.
+async fn organization(db: &Db, user: &User, role: &'static str) -> i64 {
+    let insert: &'static str = format!(
+        "INSERT INTO workspaces (kind, name, slug, created_at, updated_at) \
+         VALUES ('organization', 'Acme {role}', 'acme-{role}', {NOW}, {NOW})"
+    )
+    .leak();
+    db.execute_raw_for_tests(insert).await;
+    let member: &'static str = format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, created_at, updated_at) \
+         SELECT id, {}, '{role}', {NOW}, {NOW} FROM workspaces WHERE slug = 'acme-{role}'",
+        user.id
+    )
+    .leak();
+    db.execute_raw_for_tests(member).await;
+    db.workspaces(user.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.slug.as_deref() == Some(&format!("acme-{role}")))
+        .unwrap()
+        .id
+}
+
+#[test]
+fn roles() {
+    use WorkspaceRole::*;
+    for role in [Owner, Admin, Member, Viewer] {
+        assert_eq!(WorkspaceRole::parse(role.as_str()), Some(role));
+    }
+    assert_eq!(WorkspaceRole::parse("root"), None);
+    assert_eq!(WorkspaceKind::Personal.as_str(), "personal");
+    assert_eq!(WorkspaceKind::Organization.as_str(), "organization");
+    let (me, other) = (1, 2);
+    // Who may create, change any link, and change a link `me` made or
+    // `other` made.
+    let table = [
+        (Owner, true, true, true, true),
+        (Admin, true, true, true, true),
+        (Member, true, false, true, false),
+        (Viewer, false, false, false, false),
+    ];
+    for (role, create, any, mine, theirs) in table {
+        assert_eq!(role.can_create(), create, "{role:?}");
+        assert_eq!(role.can_change_any(), any, "{role:?}");
+        assert_eq!(role.can_change(Some(me), me), mine, "{role:?}");
+        assert_eq!(role.can_change(Some(other), me), theirs, "{role:?}");
+        // A link with no recorded creator is changed by admins only.
+        assert_eq!(role.can_change(None, me), any, "{role:?}");
+    }
+}
+
+#[test]
+fn search_patterns() {
+    assert_eq!(like_pattern(None), "%%");
+    assert_eq!(like_pattern(Some("  ")), "%%");
+    assert_eq!(like_pattern(Some(" Ab ")), "%ab%");
+    assert_eq!(like_pattern(Some("5%_!")), "%5!%!_!!%");
+}
+
+#[tokio::test]
+async fn workspaces() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let mine = personal(db, &ada).await;
+        assert_eq!(
+            mine,
+            Workspace {
+                id: mine.id,
+                kind: WorkspaceKind::Personal,
+                name: "Personal".into(),
+                slug: None,
+                role: WorkspaceRole::Owner,
+                created_at: NOW,
+            },
+            "{which}"
+        );
+        assert_ne!(personal(db, &bob).await.id, mine.id, "{which}");
+        assert_eq!(
+            db.workspace_role(mine.id, ada.id).await.unwrap(),
+            Some(WorkspaceRole::Owner)
+        );
+        assert_eq!(db.workspace_role(mine.id, bob.id).await.unwrap(), None);
+        assert_eq!(db.workspace_role(-1, ada.id).await.unwrap(), None);
+
+        // Organizations follow the personal workspace, by name.
+        let viewer = organization(db, &ada, "viewer").await;
+        let admin = organization(db, &ada, "admin").await;
+        let all = db.workspaces(ada.id).await.unwrap();
+        let order: Vec<(i64, WorkspaceKind, WorkspaceRole)> =
+            all.iter().map(|w| (w.id, w.kind, w.role)).collect();
+        assert_eq!(
+            order,
+            [
+                (mine.id, WorkspaceKind::Personal, WorkspaceRole::Owner),
+                (admin, WorkspaceKind::Organization, WorkspaceRole::Admin),
+                (viewer, WorkspaceKind::Organization, WorkspaceRole::Viewer),
+            ],
+            "{which}"
+        );
+        assert_eq!(
+            db.workspace_role(viewer, ada.id).await.unwrap(),
+            Some(WorkspaceRole::Viewer)
+        );
+        // A deleted workspace is gone for its members.
+        db.execute_raw_for_tests(
+            "UPDATE workspaces SET deleted_at = 1, deleted_id = id WHERE slug = 'acme-viewer'",
+        )
+        .await;
+        assert_eq!(db.workspace_role(viewer, ada.id).await.unwrap(), None);
+        assert_eq!(db.workspaces(ada.id).await.unwrap().len(), 2, "{which}");
+    }
+}
+
+#[tokio::test]
+async fn links() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let (mine, theirs) = (personal(db, &ada).await, personal(db, &bob).await);
+
+        let launch = db
+            .create_link(&NewLink {
+                title: "Launch post",
+                ..new_link(&mine, "Launch", "https://example.com/launch", by(&ada, NOW))
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            launch,
+            Link {
+                id: launch.id,
+                workspace_id: mine.id,
+                slug: "Launch".into(),
+                target_url: "https://example.com/launch".into(),
+                title: "Launch post".into(),
+                created_at: NOW,
+                updated_at: NOW,
+                created_by: Some(ada.id),
+                updated_by: Some(ada.id),
+                deleted_at: None,
+                deleted_by: None,
+            },
+            "{which}"
+        );
+        // Slugs are one address space, case-sensitive.
+        assert_eq!(
+            db.create_link(&new_link(
+                &theirs,
+                "Launch",
+                "https://b.example",
+                by(&bob, NOW)
+            ))
+            .await,
+            Err(DbError::Conflict),
+            "{which}"
+        );
+        let lower = db
+            .create_link(&new_link(
+                &theirs,
+                "launch",
+                "https://b.example/100%_off",
+                by(&bob, NOW),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(db.link(launch.id).await.unwrap(), Some(launch.clone()));
+        assert_eq!(db.link(-1).await.unwrap(), None);
+        assert_eq!(
+            db.link_target("Launch").await.unwrap().as_deref(),
+            Some("https://example.com/launch"),
+            "{which}"
+        );
+        assert_eq!(db.link_target("LAUNCH").await.unwrap(), None, "{which}");
+
+        // Lists: newest first, searched without regard to case, paged.
+        for n in 0..3 {
+            let slug: &'static str = format!("s{n}").leak();
+            db.create_link(&new_link(
+                &mine,
+                slug,
+                "https://example.com/x",
+                by(&ada, NOW + n),
+            ))
+            .await
+            .unwrap();
+        }
+        let (page, total) = db.list_links(mine.id, None, 2, 0).await.unwrap();
+        let slugs: Vec<&str> = page.iter().map(|l| l.slug.as_str()).collect();
+        assert_eq!((slugs, total), (vec!["s2", "s1"], 4), "{which}");
+        let (page, _) = db.list_links(mine.id, None, 2, 2).await.unwrap();
+        assert_eq!(
+            page.iter().map(|l| l.slug.as_str()).collect::<Vec<_>>(),
+            ["s0", "Launch"]
+        );
+        for search in ["LAUNCH", "example.com/LAUNCH", "launch POST"] {
+            let (found, total) = db.list_links(mine.id, Some(search), 10, 0).await.unwrap();
+            assert_eq!(
+                (found, total),
+                (vec![launch.clone()], 1),
+                "{which} {search}"
+            );
+        }
+        // The search's own wildcards are taken literally.
+        let (found, total) = db.list_links(theirs.id, Some("%_"), 10, 0).await.unwrap();
+        assert_eq!((found, total), (vec![lower.clone()], 1), "{which}");
+        let (found, total) = db.list_links(mine.id, Some("%_"), 10, 0).await.unwrap();
+        assert_eq!((found.len(), total), (0, 0), "{which}");
+
+        // Updates.
+        let patch = LinkPatch {
+            slug: Some("go"),
+            target_url: Some("https://example.com/new"),
+            title: Some(""),
+        };
+        let updated = db
+            .update_link(launch.id, &patch, &by(&bob, NOW + 10))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                updated.slug.as_str(),
+                updated.target_url.as_str(),
+                updated.title.as_str()
+            ),
+            ("go", "https://example.com/new", ""),
+        );
+        assert_eq!(
+            (updated.updated_at, updated.updated_by),
+            (NOW + 10, Some(bob.id))
+        );
+        assert_eq!(
+            (updated.created_at, updated.created_by),
+            (NOW, Some(ada.id))
+        );
+        assert_eq!(db.link_target("Launch").await.unwrap(), None);
+        let unchanged = db
+            .update_link(launch.id, &LinkPatch::default(), &by(&ada, NOW + 11))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged.slug, "go");
+        assert_eq!(
+            db.update_link(
+                launch.id,
+                &LinkPatch {
+                    slug: Some("launch"),
+                    ..LinkPatch::default()
+                },
+                &by(&ada, NOW)
+            )
+            .await,
+            Err(DbError::Conflict),
+            "{which}"
+        );
+        assert_eq!(
+            db.update_link(-1, &patch, &by(&ada, NOW)).await.unwrap(),
+            None
+        );
+
+        // Deletes and restores.
+        assert!(
+            db.delete_link(launch.id, &by(&ada, NOW + 20))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.delete_link(launch.id, &by(&ada, NOW + 21))
+                .await
+                .unwrap()
+        );
+        assert_eq!(db.link_target("go").await.unwrap(), None);
+        let deleted = db.link(launch.id).await.unwrap().unwrap();
+        assert_eq!(
+            (deleted.deleted_at, deleted.deleted_by),
+            (Some(NOW + 20), Some(ada.id))
+        );
+        assert_eq!(
+            db.update_link(launch.id, &patch, &by(&ada, NOW))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(db.list_links(mine.id, None, 10, 0).await.unwrap().1, 3);
+        let (gone, total) = db.list_deleted_links(mine.id, 10, 0).await.unwrap();
+        assert_eq!((gone, total), (vec![deleted.clone()], 1), "{which}");
+        assert_eq!(db.list_deleted_links(theirs.id, 10, 0).await.unwrap().1, 0);
+
+        let restored = db
+            .restore_link(launch.id, &by(&bob, NOW + 30))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (restored.deleted_at, restored.updated_by),
+            (None, Some(bob.id))
+        );
+        assert_eq!(
+            db.link_target("go").await.unwrap().as_deref(),
+            Some("https://example.com/new")
+        );
+        assert_eq!(
+            db.restore_link(launch.id, &by(&ada, NOW)).await.unwrap(),
+            None
+        );
+        // A restore whose slug was taken in the meantime.
+        assert!(
+            db.delete_link(launch.id, &by(&ada, NOW + 40))
+                .await
+                .unwrap()
+        );
+        db.create_link(&new_link(
+            &theirs,
+            "go",
+            "https://b.example/go",
+            by(&bob, NOW + 41),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            db.restore_link(launch.id, &by(&ada, NOW + 42)).await,
+            Err(DbError::Conflict),
+            "{which}"
+        );
+
+        // Every change kept a version.
+        let history = db.link_history(launch.id).await.unwrap();
+        let kinds: Vec<(i64, &str, &str)> = history
+            .iter()
+            .map(|v| (v.version, v.change_type.as_str(), v.slug.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (1, "created", "Launch"),
+                (2, "updated", "go"),
+                (3, "updated", "go"),
+                (4, "deleted", "go"),
+                (5, "restored", "go"),
+                (6, "deleted", "go"),
+            ],
+            "{which}"
+        );
+        assert_eq!(history[1].changed_by, Some(bob.id));
+        assert_eq!(history[0].title, "Launch post");
+        assert_eq!(history[1].target_url, "https://example.com/new");
+        assert_eq!(history[1].changed_at, NOW + 10);
+        assert!(db.link_history(-1).await.unwrap().is_empty());
+
+        // A deleted workspace's links no longer redirect.
+        db.execute_raw_for_tests("UPDATE workspaces SET deleted_at = 1")
+            .await;
+        assert_eq!(db.link_target("s0").await.unwrap(), None, "{which}");
+    }
+}
+
+#[tokio::test]
+async fn every_method_reports_failure() {
+    let t = testkit::sqlite().await;
+    let db = &t.db;
+    let ada = user(db, "ada@example.com").await;
+    let mine = personal(db, &ada).await;
+    db.close().await;
+    let failed = |result: Result<(), DbError>| {
+        assert!(matches!(result, Err(DbError::Failed(_))), "{result:?}");
+    };
+    let change = by(&ada, NOW);
+    failed(db.workspaces(ada.id).await.map(drop));
+    failed(db.workspace_role(mine.id, ada.id).await.map(drop));
+    failed(
+        db.create_link(&new_link(&mine, "a", "https://e.com", change))
+            .await
+            .map(drop),
+    );
+    failed(db.link(1).await.map(drop));
+    failed(db.link_target("a").await.map(drop));
+    failed(db.list_links(mine.id, None, 1, 0).await.map(drop));
+    failed(db.list_deleted_links(mine.id, 1, 0).await.map(drop));
+    failed(
+        db.update_link(1, &LinkPatch::default(), &change)
+            .await
+            .map(drop),
+    );
+    failed(db.delete_link(1, &change).await.map(drop));
+    failed(db.restore_link(1, &change).await.map(drop));
+    failed(db.link_history(1).await.map(drop));
+}
+
+/// A trigger that makes `event` fail.
+fn fault(event: &str) -> &'static str {
+    format!("CREATE TRIGGER f {event} BEGIN SELECT RAISE(ABORT, 'fault'); END").leak()
+}
+
+/// A user and their workspace are created together or not at all.
+#[tokio::test]
+async fn a_user_without_their_workspace_is_not_created() {
+    for event in [
+        "BEFORE INSERT ON workspaces",
+        "BEFORE INSERT ON workspace_members",
+    ] {
+        let t = testkit::sqlite().await;
+        t.db.execute_raw_for_tests(fault(event)).await;
+        let created =
+            t.db.create_user(&NewUser {
+                email: "a@example.com",
+                name: "A",
+                role: Role::Member,
+                password_hash: "h",
+                change: Change { at: NOW, by: None },
+                email_verified: true,
+            })
+            .await;
+        assert!(matches!(created, Err(DbError::Failed(_))), "{event}");
+        assert_eq!(t.db.count_users().await.unwrap(), 0, "{event}");
+    }
+}
+
+/// Each step of each write can fail; the write then fails as a whole and
+/// changes nothing.
+#[tokio::test]
+async fn link_writes_fail_as_a_whole() {
+    let poison = "CREATE TRIGGER f AFTER INSERT ON links BEGIN \
+                  UPDATE links SET created_at = 'poison' WHERE id = NEW.id; END";
+    // The step, its trigger, and which writes it fails: 0 create, 1 update,
+    // 2 delete, 3 restore. Every write keeps a version.
+    let steps: [(&str, &'static str, &[usize]); 6] = [
+        ("insert", fault("BEFORE INSERT ON links"), &[0]),
+        ("read back", poison, &[0]),
+        (
+            "version",
+            fault("BEFORE INSERT ON links_history"),
+            &[0, 1, 2, 3],
+        ),
+        ("update", fault("BEFORE UPDATE OF slug ON links"), &[1]),
+        (
+            "delete",
+            fault("BEFORE UPDATE OF deleted_at ON links WHEN NEW.deleted_at IS NOT NULL"),
+            &[2],
+        ),
+        (
+            "restore",
+            fault("BEFORE UPDATE OF deleted_at ON links WHEN NEW.deleted_at IS NULL"),
+            &[3],
+        ),
+    ];
+    for (step, trigger, failing) in steps {
+        let t = testkit::sqlite().await;
+        let db = &t.db;
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+        let change = by(&ada, NOW);
+        let live = db
+            .create_link(&new_link(&mine, "live", "https://e.com", change))
+            .await
+            .unwrap();
+        let gone = db
+            .create_link(&new_link(&mine, "gone", "https://e.com", change))
+            .await
+            .unwrap();
+        assert!(db.delete_link(gone.id, &change).await.unwrap());
+        db.execute_raw_for_tests(trigger).await;
+        let patch = LinkPatch {
+            slug: Some("renamed"),
+            ..LinkPatch::default()
+        };
+        let results = [
+            db.create_link(&new_link(&mine, "new", "https://e.com", change))
+                .await
+                .map(drop),
+            db.update_link(live.id, &patch, &change).await.map(drop),
+            db.delete_link(live.id, &change).await.map(drop),
+            db.restore_link(gone.id, &change).await.map(drop),
+        ];
+        let failed: Vec<usize> = (0..4).filter(|n| results[*n].is_err()).collect();
+        assert_eq!(failed, failing, "{step}: {results:?}");
+        let now_live = db.link(live.id).await.unwrap().unwrap();
+        if failing.contains(&0) {
+            assert_eq!(db.link_target("new").await.unwrap(), None, "{step}");
+        }
+        if failing.contains(&1) {
+            assert_eq!(now_live.slug, "live", "{step}");
+        }
+        if failing.contains(&2) {
+            assert_eq!(now_live.deleted_at, None, "{step}");
+        }
+        if failing.contains(&3) {
+            assert!(
+                db.link(gone.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .deleted_at
+                    .is_some(),
+                "{step}"
+            );
+        }
+    }
+}

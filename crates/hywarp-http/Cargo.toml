@@ -19,6 +19,7 @@ lettre.workspace = true
 hywarp-auth.workspace = true
 hywarp-config.workspace = true
 hywarp-db.workspace = true
+hywarp-links.workspace = true
 hywarp-setup.workspace = true
 hywarp-web.workspace = true
 serde.workspace = true

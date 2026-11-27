@@ -19,8 +19,8 @@ const MAX_PER_PAGE: i64 = 100;
 
 #[derive(Deserialize)]
 pub(crate) struct Page {
-    page: Option<i64>,
-    per_page: Option<i64>,
+    pub(crate) page: Option<i64>,
+    pub(crate) per_page: Option<i64>,
 }
 
 impl Page {

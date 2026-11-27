@@ -7,10 +7,11 @@ The workspace is a stack: each crate depends only on the ones below it.
 | Crate | Depends on | Job |
 | --- | --- | --- |
 | `hywarp` | all | `main.rs` gathers arguments, environment, folder and terminal; `lib.rs` runs the commands, so every command is testable in process |
-| `hywarp-http` | setup, db, auth, config, web | Router, extractors, handlers, middleware |
+| `hywarp-http` | setup, db, links, auth, config, web | Router, extractors, handlers, middleware |
 | `hywarp-setup` | db, auth, config | The wizard's checks and `install`, shared by the browser and terminal wizards |
 | `hywarp-db` | config | `Db`: every query and both migration sets |
 | `hywarp-auth` | | Argon2id, tokens, TOTP; no I/O |
+| `hywarp-links` | | Short link rules: slugs, reserved names, target URLs, generated slugs; no I/O |
 | `hywarp-config` | | `.env` loading, validation and atomic writing |
 | `hywarp-service` | | Lock, pid and stop files, signals, spawning, log rotation and tailing |
 | `hywarp-web` | | `build.rs` embeds `frontend/dist`, gzipped, with ETags |
@@ -42,6 +43,7 @@ Install migrates the chosen database, creates the admin, writes `.env` last and 
 TCP -> access_log -> security_headers -> body limit (64 KiB) -> router
         /healthz, /readyz
         /api/v1/...      -> extractors -> handler -> Db
+        GET /{slug}      -> 302 to a live link's target
         anything else    -> embedded frontend (index.html for app routes)
 ```
 
