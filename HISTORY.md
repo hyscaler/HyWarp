@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Click statistics
+
+- Each `GET` redirect counts a click in the background, per link, UTC day, referrer host and bot flag (migration 0008, [ADR 0013](docs/adr/0013-click-statistics.md)). No address, user agent or full referrer is kept; at most 25 hosts per link and day, the rest counted under no host. `HEAD` and non-redirects are not counted. A failure to count is logged and counted in `hywarp_clicks_lost_total`, never shown to the visitor
+- The counter table is an exception to ADR 0009 (no soft delete, history or authors): it aggregates events, and a deleted link keeps its counts
+- `GET /api/v1/links/{id}/stats`, readable by every member of the workspace; links carry `clicks`. The dashboard has a click column and a statistics dialog with a per-day chart drawn without a chart library
+- `hywarp_links` gained `referrer_host`, `is_bot` and `day_label`, with a fuzz target `clicks`
+
 ## 2026-11-28: Link creation limit and a short-link domain
 
 - Link creation is limited per user per hour (`LINK_CREATE_PER_HOUR`, default 120), by session and API token together, with the sign-in limiter given a configurable window; over the limit answers `429` with `Retry-After`

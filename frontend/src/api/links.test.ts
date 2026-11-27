@@ -15,7 +15,10 @@ describe('linksApi', () => {
       noContent(),
       jsonResponse(page),
       jsonResponse({ id: 1 }),
-      jsonResponse({ items: [] })
+      jsonResponse({ items: [] }),
+      jsonResponse({ total: 0 }),
+      jsonResponse({ total: 0 }),
+      jsonResponse({ total: 0 })
     )
     await workspacesApi.list()
     await linksApi.list(4, { q: ' Launch post ', page: 2.7, perPage: 500 })
@@ -26,6 +29,9 @@ describe('linksApi', () => {
     await linksApi.deleted(4, 1, 10)
     await linksApi.restore(1)
     await linksApi.history(1)
+    await linksApi.stats(1, 30)
+    await linksApi.stats(1, 0.4)
+    await linksApi.stats(1, 99999)
 
     const calls = fetch.mock.calls.map((_, i) => callOf(fetch, i))
     expect(calls.map((c) => [c.init.method, c.url])).toEqual([
@@ -38,6 +44,9 @@ describe('linksApi', () => {
       ['GET', '/api/v1/workspaces/4/links/deleted?page=1&per_page=10'],
       ['POST', '/api/v1/links/1/restore'],
       ['GET', '/api/v1/links/1/history'],
+      ['GET', '/api/v1/links/1/stats?days=30'],
+      ['GET', '/api/v1/links/1/stats?days=1'],
+      ['GET', '/api/v1/links/1/stats?days=366'],
     ])
     expect(calls[3]?.body).toEqual({ target_url: 'https://e.com', slug: 'go' })
     expect(calls[4]?.body).toEqual({ title: 'New' })

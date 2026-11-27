@@ -17,6 +17,7 @@ use super::*;
 
 mod api;
 mod audit;
+mod clicks;
 mod email;
 mod faults;
 mod history;

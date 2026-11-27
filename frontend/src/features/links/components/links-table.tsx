@@ -37,9 +37,10 @@ type Props = {
   onEdit: (link: ShortLink) => void
   onDelete: (link: ShortLink) => void
   onHistory: (link: ShortLink) => void
+  onStats: (link: ShortLink) => void
 }
 
-const COLUMNS = 5
+const COLUMNS = 6
 
 function copy(link: ShortLink) {
   navigator.clipboard.writeText(link.short_url).then(
@@ -58,6 +59,7 @@ export function LinksTable({
   onEdit,
   onDelete,
   onHistory,
+  onStats,
 }: Props) {
   const me = useCurrentUser()
   const totalPages = page
@@ -109,6 +111,9 @@ export function LinksTable({
               <ExternalLink className='size-3 shrink-0' />
             </a>
           </TableCell>
+          <TableCell className='text-end tabular-nums'>
+            {link.clicks.toLocaleString()}
+          </TableCell>
           <TableCell className='text-nowrap'>
             {formatTimestamp(link.created_at)}
           </TableCell>
@@ -132,6 +137,9 @@ export function LinksTable({
                   onClick={() => onEdit(link)}
                 >
                   Edit
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onStats(link)}>
+                  Statistics
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onHistory(link)}>
                   History
@@ -160,6 +168,7 @@ export function LinksTable({
             <TableRow>
               <TableHead>Short link</TableHead>
               <TableHead>Destination</TableHead>
+              <TableHead className='text-end'>Clicks</TableHead>
               <TableHead>Created</TableHead>
               <TableHead>Changed</TableHead>
               <TableHead>

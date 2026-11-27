@@ -12,6 +12,7 @@ import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
 import { LinkDialog } from './components/link-dialog'
 import { LinkHistoryDialog } from './components/link-history-dialog'
+import { LinkStatsDialog } from './components/link-stats-dialog'
 import { LinksTable } from './components/links-table'
 import { WorkspaceSelect } from './components/workspace-select'
 
@@ -23,6 +24,7 @@ type DialogState =
   | { kind: 'edit'; link: ShortLink }
   | { kind: 'delete'; link: ShortLink }
   | { kind: 'history'; link: ShortLink }
+  | { kind: 'stats'; link: ShortLink }
   | null
 
 export function Links() {
@@ -111,6 +113,7 @@ export function Links() {
               onEdit={(link) => setDialog({ kind: 'edit', link })}
               onDelete={(link) => setDialog({ kind: 'delete', link })}
               onHistory={(link) => setDialog({ kind: 'history', link })}
+              onStats={(link) => setDialog({ kind: 'stats', link })}
             />
             <DeletedLinks
               key={workspace.id}
@@ -136,6 +139,9 @@ export function Links() {
       )}
       {dialog?.kind === 'history' && (
         <LinkHistoryDialog link={dialog.link} onClose={close} />
+      )}
+      {dialog?.kind === 'stats' && (
+        <LinkStatsDialog link={dialog.link} onClose={close} />
       )}
     </>
   )

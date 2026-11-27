@@ -199,6 +199,7 @@ async fn links() {
                 updated_by: Some(ada.id),
                 deleted_at: None,
                 deleted_by: None,
+                clicks: 0,
             },
             "{which}"
         );
@@ -226,8 +227,8 @@ async fn links() {
         assert_eq!(db.link(launch.id).await.unwrap(), Some(launch.clone()));
         assert_eq!(db.link(-1).await.unwrap(), None);
         assert_eq!(
-            db.link_target("Launch").await.unwrap().as_deref(),
-            Some("https://example.com/launch"),
+            db.link_target("Launch").await.unwrap(),
+            Some((launch.id, "https://example.com/launch".into())),
             "{which}"
         );
         assert_eq!(db.link_target("LAUNCH").await.unwrap(), None, "{which}");
@@ -356,8 +357,11 @@ async fn links() {
             (None, Some(bob.id))
         );
         assert_eq!(
-            db.link_target("go").await.unwrap().as_deref(),
-            Some("https://example.com/new")
+            db.link_target("go")
+                .await
+                .unwrap()
+                .map(|(_, target)| target),
+            Some("https://example.com/new".into())
         );
         assert_eq!(
             db.restore_link(launch.id, &by(&ada, NOW)).await.unwrap(),

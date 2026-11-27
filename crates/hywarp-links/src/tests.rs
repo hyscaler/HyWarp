@@ -195,3 +195,115 @@ fn public_hosts() {
     assert_eq!(public_host("https://hywarp.example/"), "hywarp.example");
     assert_eq!(public_host("hywarp.example"), "hywarp.example");
 }
+
+#[test]
+fn referrer_hosts() {
+    let long_label = format!("{}.com", "a".repeat(63));
+    for (referrer, host) in [
+        ("https://News.Example.com/a/b?c=d#e", "news.example.com"),
+        (" HTTP://example.org:8080/x ", "example.org"),
+        ("https://sub.example.co.uk./", "sub.example.co.uk"),
+        ("https://localhost/", "localhost"),
+        ("https://xn--bcher-kva.example/", "xn--bcher-kva.example"),
+        (&format!("https://{long_label}"), &long_label),
+    ] {
+        assert_eq!(
+            referrer_host(referrer, "hyw.example").as_deref(),
+            Some(host)
+        );
+    }
+    let long = format!(
+        "{}.{}.{}.{}",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61)
+    );
+    assert_eq!(long.len(), HOST_MAX);
+    assert_eq!(
+        referrer_host(&format!("https://{long}"), "hyw.example"),
+        Some(long.clone())
+    );
+    for bad in [
+        "",
+        "example.com",
+        "ftp://example.com/",
+        "android-app://com.example",
+        "https://",
+        "https://user:pw@example.com/",
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://10.0.0.1:80/",
+        "https://example.123/",
+        "https://exa mple.com/",
+        "https://ex\u{e4}mple.com/",
+        "https://-a.com/",
+        "https://a-.com/",
+        "https://a..com/",
+        "https://.com/",
+        "https://a_b.com/",
+        &format!("https://{}.com", "a".repeat(64)),
+        &format!("https://{long}x"),
+        "https://HYW.example/dashboard",
+        "https://hyw.example:8443/dashboard",
+        "https://hyw.example./",
+    ] {
+        assert_eq!(referrer_host(bad, "hyw.example"), None, "{bad}");
+    }
+}
+
+#[test]
+fn bots() {
+    for bot in [
+        "",
+        "   ",
+        "Googlebot/2.1 (+http://www.google.com/bot.html)",
+        "curl/8.5.0",
+        "Wget/1.21",
+        "python-requests/2.31",
+        "Go-http-client/1.1",
+        "Slackbot-LinkExpanding 1.0",
+        "facebookexternalhit/1.1",
+        "Mozilla/5.0 (compatible; bingbot/2.0)",
+        "Mozilla/5.0 HeadlessChrome/120",
+        "Java/17.0.2",
+        "Pingdom monitor",
+        "WebSpider",
+        "Yahoo! Slurp",
+        "Mozilla/5.0 WebCrawler",
+        "LinkPreviewFetcher",
+    ] {
+        assert!(is_bot(bot), "{bot}");
+    }
+    for human in [
+        "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+    ] {
+        assert!(!is_bot(human), "{human}");
+    }
+    // Only the start of a long agent is read.
+    assert!(!is_bot(&format!("{}bot", "a".repeat(512))));
+    assert!(is_bot(&format!("{}bot", "a".repeat(509))));
+}
+
+#[test]
+fn days() {
+    for (day, label) in [
+        (0, "1970-01-01"),
+        (59, "1970-03-01"),
+        (19_675, "2023-11-14"),
+        (11_016, "2000-02-29"),
+        (-1, "1969-12-31"),
+        (-719_468, "0000-03-01"),
+        (2_932_896, "9999-12-31"),
+    ] {
+        assert_eq!(day_label(day), label);
+    }
+    assert_eq!(day_of(1_700_000_000), 19_675);
+    assert_eq!(day_of(86_399), 0);
+    assert_eq!(day_of(86_400), 1);
+    assert_eq!(day_of(-1), -1);
+    // Never a panic at the extremes.
+    let _ = day_label(i64::MAX);
+    let _ = day_label(i64::MIN);
+}

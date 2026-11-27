@@ -570,6 +570,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/links/{id}/restore", post(links::restore))
         .route("/links/{id}/history", get(links::history))
+        .route("/links/{id}/stats", get(links::stats))
         .fallback(api_not_found);
     let api = api.route_layer(middleware::from_fn_with_state(app.clone(), metrics::track));
     let routes = Router::new()

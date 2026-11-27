@@ -169,5 +169,98 @@ pub fn public_host(public_url: &str) -> &str {
     host_of(rest.split('/').next().unwrap_or_default())
 }
 
+/// Longest host name, in bytes (RFC 1035).
+pub const HOST_MAX: usize = 253;
+
+/// The host a click came from, taken from a `Referer` header: only the host
+/// is kept, lower-cased, never the path, query, port or credentials. `None`
+/// when the header is not an `http` or `https` URL with a plain DNS host
+/// name (an IP address, a name with odd characters, one over
+/// [`HOST_MAX`]) or when it names `own_host`, since a click from the
+/// dashboard says nothing about where people found the link.
+pub fn referrer_host(referrer: &str, own_host: &str) -> Option<String> {
+    let (_, rest) = referrer.trim().split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return None;
+    }
+    let host = host_of(authority).to_ascii_lowercase();
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    // A numeric last label is an IPv4 address (or nothing a name can be).
+    let numeric = host
+        .rsplit('.')
+        .next()
+        .is_some_and(|last| last.chars().all(|c| c.is_ascii_digit()));
+    if host.len() > HOST_MAX
+        || numeric
+        || !host.split('.').all(label)
+        || host.eq_ignore_ascii_case(host_of(own_host))
+    {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+/// Whether a `User-Agent` looks like a program rather than a person: no
+/// agent at all, or one naming a crawler, a link preview fetcher or a
+/// command line client. A guess for the statistics, never a security
+/// decision; the agent itself is not kept.
+pub fn is_bot(user_agent: &str) -> bool {
+    const MARKERS: [&str; 14] = [
+        "bot",
+        "crawl",
+        "spider",
+        "slurp",
+        "preview",
+        "fetch",
+        "curl",
+        "wget",
+        "python",
+        "go-http-client",
+        "java/",
+        "headless",
+        "monitor",
+        "facebookexternalhit",
+    ];
+    let agent: String = user_agent.chars().take(512).collect();
+    let agent = agent.trim().to_ascii_lowercase();
+    agent.is_empty() || MARKERS.iter().any(|marker| agent.contains(marker))
+}
+
+/// A day number (days since 1970-01-01, UTC) as `YYYY-MM-DD`.
+pub fn day_label(day: i64) -> String {
+    // Howard Hinnant's civil-from-days, on days counted from 0000-03-01.
+    let z = day.saturating_add(719_468);
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day_of_month = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era
+        .saturating_add(era.saturating_mul(400))
+        .saturating_add(i64::from(month <= 2));
+    format!("{year:04}-{month:02}-{day_of_month:02}")
+}
+
+/// The day number of a Unix time.
+pub fn day_of(unix_seconds: i64) -> i64 {
+    unix_seconds.div_euclid(86_400)
+}
+
 #[cfg(test)]
 mod tests;

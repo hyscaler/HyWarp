@@ -7,13 +7,17 @@
 //! workspace the caller is not a member of answers `404`, as if it did not
 //! exist; site admins are no exception.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hywarp_config::PublicUrl;
-use hywarp_db::{DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole};
+use hywarp_db::{
+    Click, DayClicks, DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole,
+};
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,6 +57,7 @@ fn link_json(ready: &Ready, link: &Link) -> Value {
         "updated_by": link.updated_by,
         "deleted_at": link.deleted_at,
         "deleted_by": link.deleted_by,
+        "clicks": link.clicks,
     })
 }
 
@@ -434,6 +439,74 @@ pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Respo
     Ok(Json(json!({ "items": items })).into_response())
 }
 
+/// Days of statistics answered when none are asked for.
+const STATS_DAYS: i64 = 30;
+
+/// Most days of statistics one request may ask for.
+const STATS_DAYS_MAX: i64 = 366;
+
+/// Referrer hosts listed in the statistics.
+const TOP_REFERRERS: i64 = 10;
+
+#[derive(Deserialize)]
+pub(crate) struct StatsQuery {
+    days: Option<i64>,
+}
+
+/// `GET /api/v1/links/{id}/stats?days=`: a link's clicks, live or deleted,
+/// for every member: the total, and per UTC day and top referrer hosts
+/// over the last `days` days (30 by default, at most 366), today included.
+pub(crate) async fn stats(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Query(query): Query<StatsQuery>,
+) -> Result<Response, ApiError> {
+    let link = authed
+        .ready
+        .db
+        .link(id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    role_in(&authed, link.workspace_id).await?;
+    let days = query.days.unwrap_or(STATS_DAYS).clamp(1, STATS_DAYS_MAX);
+    let to = hywarp_links::day_of(authed.now);
+    let from = to - (days - 1);
+    let counted: HashMap<i64, DayClicks> = authed
+        .ready
+        .db
+        .clicks_per_day(id, from, to)
+        .await?
+        .into_iter()
+        .map(|row| (row.day, row))
+        .collect();
+    let referrers = authed
+        .ready
+        .db
+        .top_referrers(id, from, to, TOP_REFERRERS)
+        .await?;
+    let series: Vec<Value> = (from..=to)
+        .map(|day| {
+            let (clicks, bots) = counted.get(&day).map_or((0, 0), |c| (c.clicks, c.bots));
+            json!({ "day": hywarp_links::day_label(day), "clicks": clicks, "bots": bots })
+        })
+        .collect();
+    let referrers: Vec<Value> = referrers
+        .iter()
+        .map(|r| json!({ "host": r.host, "clicks": r.clicks }))
+        .collect();
+    Ok(Json(json!({
+        "link_id": id,
+        "total": link.clicks,
+        "from": hywarp_links::day_label(from),
+        "to": hywarp_links::day_label(to),
+        "range_clicks": counted.values().map(|c| c.clicks).sum::<i64>(),
+        "range_bots": counted.values().map(|c| c.bots).sum::<i64>(),
+        "series": series,
+        "referrers": referrers,
+    }))
+    .into_response())
+}
+
 /// Every path outside the API: a short link's redirect, or the frontend.
 /// Only a `GET` or `HEAD` of a single path segment that could be a slug
 /// reaches the database; reserved names and files never do.
@@ -460,7 +533,14 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
         return other(req).await;
     };
     match ready.db.link_target(&slug).await {
-        Ok(Some(target)) => redirect(&target),
+        Ok(Some((link_id, target))) => {
+            app.inner.metrics.lock().await.redirected();
+            // A `HEAD` asks what a `GET` would answer; nobody was sent.
+            if req.method() == Method::GET {
+                count_click(&app, ready, link_id, req.headers());
+            }
+            redirect(&target)
+        }
         Ok(None) => other(req).await,
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -507,6 +587,35 @@ pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: N
     }
     req.extensions_mut().insert(OnShortHost);
     next.run(req).await
+}
+
+/// Counts a click in the background, so the redirect never waits for it.
+/// Only the referrer's host and whether the visitor looks like a program
+/// are kept (docs/adr/0013-click-statistics.md).
+fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap) {
+    let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    let own = hywarp_links::public_host(ready.config.server.public_url.as_str());
+    let host = text(header::REFERER)
+        .and_then(|referrer| hywarp_links::referrer_host(referrer, own))
+        .unwrap_or_default();
+    let bot = text(header::USER_AGENT).is_none_or(hywarp_links::is_bot);
+    let (app, at) = (app.clone(), app.now());
+    tokio::spawn(async move { record_click(&app, &ready, link_id, at, &host, bot).await });
+}
+
+/// Records a click. A failure is logged and counted, not answered: the
+/// visitor has been redirected already.
+async fn record_click(app: &App, ready: &Ready, link_id: i64, at: i64, host: &str, bot: bool) {
+    let click = Click {
+        link_id,
+        at,
+        referrer_host: host,
+        bot,
+    };
+    if let Err(err) = ready.db.record_click(&click).await {
+        tracing::warn!(%err, link_id, "click not recorded");
+        app.inner.metrics.lock().await.click_lost();
+    }
 }
 
 /// `302` to `target`, never cached, so a changed target takes effect at
