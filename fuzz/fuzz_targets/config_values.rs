@@ -9,12 +9,14 @@ fuzz_target!(|text: &str| {
     let home = std::path::Path::new("/srv/hywarp");
     if let Ok(database) = hywarp_config::Database::parse(text, home) {
         let masked = database.masked();
-        if let Some((_, rest)) = text.split_once("://") {
-            if let Some((credentials, _)) = rest.rsplit_once('@') {
-                if let Some((_, password)) = credentials.split_once(':') {
-                    if password != "***" {
-                        assert!(!masked.contains(&format!(":{password}@")), "{masked}");
-                    }
+        // With credentials, only the scheme, user and host stay: the
+        // password is gone whatever it contains. SQLite URLs are a path
+        // under the installation and carry no password.
+        let server = database.kind() != hywarp_config::DatabaseKind::Sqlite;
+        if let Some((scheme, rest)) = text.split_once("://").filter(|_| server) {
+            if let Some((credentials, host)) = rest.rsplit_once('@') {
+                if let Some((user, _)) = credentials.split_once(':') {
+                    assert_eq!(masked, format!("{scheme}://{user}:***@{host}"));
                 }
             }
         }

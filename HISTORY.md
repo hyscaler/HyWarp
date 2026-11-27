@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Database URL masking
+
+- `Database::masked` showed a password typed with a raw `/`, `?` or `#` (for example `postgres://app:pa/ss@db/app`), because it cut the authority at the first `/` before looking for credentials. Everything up to the last `@` now counts as credentials. Found by the `config_values` fuzz target, whose check is now exact: with a password, the masked URL is `scheme://user:***@host`. The bug came from the template
+
 ## 2026-11-28: Organizations
 
 - Organizations as decided in [ADR 0011](docs/adr/0011-organizations.md), with the details in [ADR 0012](docs/adr/0012-organization-details.md): created from the dashboard or at sign-up (the creator is Owner, a taken slug is a field error, never a join), renamed, deleted softly and restored by Owners, with history

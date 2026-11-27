@@ -253,6 +253,11 @@ fn masking() {
         ("postgres://app@db/app", "postgres://app@db/app"),
         ("postgres://db", "postgres://db"),
         ("postgres://a:b@db", "postgres://a:***@db"),
+        // A password typed with a raw `/`, `?` or `#` is still hidden: found
+        // by the config_values fuzz target.
+        ("postgres://app:pa/ss@db/app", "postgres://app:***@db/app"),
+        ("postgres://app:p?w#d@db", "postgres://app:***@db"),
+        ("postgres://http:/@/x", "postgres://http:***@/x"),
         ("sqlite://x.db", "sqlite:///srv/x.db"),
     ];
     for (url, masked) in cases {

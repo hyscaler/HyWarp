@@ -125,24 +125,19 @@ impl Database {
     }
 
     /// The URL with any password replaced by `***`, safe to show.
+    /// Everything up to the last `@` counts as credentials, so a password
+    /// typed with a raw `/`, `?` or `#` is hidden too.
     pub fn masked(&self) -> String {
         let url = self.url.expose();
         let Some((scheme, rest)) = url.split_once("://") else {
             return url.to_string();
         };
-        let (authority, tail) = rest
-            .split_once('/')
-            .map_or((rest, None), |(a, t)| (a, Some(t)));
-        let authority = match authority.rsplit_once('@') {
-            Some((userinfo, host)) => match userinfo.split_once(':') {
-                Some((user, _)) => format!("{user}:***@{host}"),
-                None => format!("{userinfo}@{host}"),
-            },
-            None => authority.to_string(),
-        };
-        match tail {
-            Some(tail) => format!("{scheme}://{authority}/{tail}"),
-            None => format!("{scheme}://{authority}"),
+        match rest
+            .rsplit_once('@')
+            .and_then(|(userinfo, host)| Some((userinfo.split_once(':')?.0, host)))
+        {
+            Some((user, host)) => format!("{scheme}://{user}:***@{host}"),
+            None => url.to_string(),
         }
     }
 }
