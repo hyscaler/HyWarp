@@ -1,6 +1,6 @@
 # 0011: Personal workspaces and organizations
 
-- Status: Accepted (design); not yet built
+- Status: Accepted; built, with the details in [ADR 0012](0012-organization-details.md)
 - Date: 2026-11-27
 
 ## Context

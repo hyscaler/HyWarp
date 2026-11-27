@@ -99,7 +99,7 @@ pub struct Workspace {
 }
 
 #[derive(sqlx::FromRow)]
-struct WorkspaceRow {
+pub(crate) struct WorkspaceRow {
     id: i64,
     kind: String,
     name: String,
@@ -241,19 +241,15 @@ impl Db {
         .bind(change.by)
         .execute(&mut **tx)
         .await?;
-        sqlx::query(self.sql(
-            "INSERT INTO workspace_members (workspace_id, user_id, role, created_at, updated_at, \
-             created_by, updated_by) SELECT id, personal_user_id, 'owner', $1, $2, $3, $4 \
-             FROM workspaces WHERE personal_user_id = $5",
-        ))
-        .bind(change.at)
-        .bind(change.at)
-        .bind(change.by)
-        .bind(change.by)
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await
-        .map(drop)
+        let id: i64 =
+            sqlx::query_scalar(self.sql("SELECT id FROM workspaces WHERE personal_user_id = $1"))
+                .bind(user_id)
+                .fetch_one(&mut **tx)
+                .await?;
+        self.keep_workspace_version(tx, id, "created", change)
+            .await?;
+        self.add_member_in(tx, id, user_id, WorkspaceRole::Owner, change)
+            .await
     }
 
     /// The live workspaces `user_id` belongs to, with their role: the
@@ -262,7 +258,7 @@ impl Db {
         sqlx::query_as::<_, WorkspaceRow>(self.sql(
             "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at FROM workspaces w \
              JOIN workspace_members m ON m.workspace_id = w.id \
-             WHERE m.user_id = $1 AND w.deleted_at IS NULL \
+             WHERE m.user_id = $1 AND m.deleted_at IS NULL AND w.deleted_at IS NULL \
              ORDER BY CASE WHEN w.kind = 'personal' THEN 0 ELSE 1 END, w.name, w.id",
         ))
         .bind(user_id)
@@ -281,7 +277,8 @@ impl Db {
     ) -> Result<Option<WorkspaceRole>, DbError> {
         sqlx::query_scalar::<_, String>(self.sql(
             "SELECT m.role FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id \
-             WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL",
+             WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.deleted_at IS NULL \
+             AND w.deleted_at IS NULL",
         ))
         .bind(workspace_id)
         .bind(user_id)

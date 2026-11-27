@@ -22,6 +22,7 @@ mod faults;
 mod history;
 mod links;
 mod metrics;
+mod organizations;
 mod policy;
 mod setup_flow;
 mod sign_up;
@@ -209,7 +210,24 @@ impl World {
     }
 
     async fn build(extra: &[(&str, &str)], policy: TotpPolicy) -> World {
-        let t = testkit::sqlite().await;
+        World::build_on(testkit::sqlite().await, extra, policy).await
+    }
+
+    /// A world on every engine available, with `extra` settings.
+    pub(crate) async fn every_engine(extra: &[(&str, &str)]) -> Vec<World> {
+        let mut worlds = Vec::new();
+        for t in testkit::all().await {
+            worlds.push(World::build_on(t, extra, TotpPolicy::Optional).await);
+        }
+        worlds
+    }
+
+    /// Which engine this world runs on, for assertion messages.
+    pub(crate) fn engine(&self) -> String {
+        format!("{:?}", self.t.db.backend().kind())
+    }
+
+    async fn build_on(t: TestDb, extra: &[(&str, &str)], policy: TotpPolicy) -> World {
         let mut env = HashMap::from([(
             "DATABASE_URL".to_string(),
             t.database.url().expose().to_string(),

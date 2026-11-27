@@ -3,24 +3,32 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
 
-/** Switches between the user's workspaces. */
+/** The entry that opens the organization dialog instead of picking a workspace. */
+const CREATE = 'create-organization'
+
+/** Switches between the user's workspaces, or starts a new organization. */
 export function WorkspaceSelect({
   workspaces,
   value,
   onChange,
+  onCreate,
 }: {
   workspaces: Workspace[]
   value: number
   onChange: (id: number) => void
+  onCreate: () => void
 }) {
   return (
     <Select
       value={String(value)}
-      onValueChange={(next) => onChange(Number(next))}
+      onValueChange={(next) =>
+        next === CREATE ? onCreate() : onChange(Number(next))
+      }
     >
       <SelectTrigger className='w-56' aria-label='Workspace'>
         <SelectValue />
@@ -34,6 +42,8 @@ export function WorkspaceSelect({
             </span>
           </SelectItem>
         ))}
+        <SelectSeparator />
+        <SelectItem value={CREATE}>Create organization...</SelectItem>
       </SelectContent>
     </Select>
   )

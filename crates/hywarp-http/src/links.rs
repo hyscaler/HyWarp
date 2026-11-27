@@ -26,7 +26,7 @@ const TITLE_MAX: usize = 200;
 /// already rare.
 const ATTEMPTS: usize = 3;
 
-fn workspace_json(workspace: &Workspace) -> Value {
+pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
     json!({
         "id": workspace.id,
         "kind": workspace.kind.as_str(),

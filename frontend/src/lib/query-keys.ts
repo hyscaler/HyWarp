@@ -14,6 +14,14 @@ export const queryKeys = {
   audit: (page: number, perPage: number) =>
     ['audit', { page, perPage }] as const,
   workspaces: ['workspaces'] as const,
+  organizations: ['organizations'] as const,
+  organization: (id: number) => ['organizations', id] as const,
+  organizationMembers: (id: number) =>
+    ['organizations', id, 'members'] as const,
+  organizationInvitations: (id: number) =>
+    ['organizations', id, 'invitations'] as const,
+  deletedOrganizations: ['organizations', 'deleted'] as const,
+  invitation: (token: string) => ['invitations', token] as const,
   links: ['links'] as const,
   linksPage: (workspaceId: number, q: string, page: number, perPage: number) =>
     ['links', workspaceId, { q, page, perPage }] as const,

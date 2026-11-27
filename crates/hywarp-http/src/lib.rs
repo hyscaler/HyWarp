@@ -36,6 +36,7 @@ mod error;
 mod limiter;
 mod links;
 mod metrics;
+mod organizations;
 mod setup;
 mod sso;
 mod tokens;
@@ -567,6 +568,35 @@ pub fn router(app: App) -> Router {
         )
         .route("/links/{id}/restore", post(links::restore))
         .route("/links/{id}/history", get(links::history))
+        .route("/organizations", post(organizations::create))
+        .route("/organizations/deleted", get(organizations::deleted))
+        .route(
+            "/organizations/{id}",
+            get(organizations::get_one)
+                .patch(organizations::update)
+                .delete(organizations::delete),
+        )
+        .route("/organizations/{id}/restore", post(organizations::restore))
+        .route("/organizations/{id}/history", get(organizations::history))
+        .route("/organizations/{id}/members", get(organizations::members))
+        .route(
+            "/organizations/{id}/members/history",
+            get(organizations::member_history),
+        )
+        .route(
+            "/organizations/{id}/members/{user_id}",
+            patch(organizations::set_role).delete(organizations::remove),
+        )
+        .route(
+            "/organizations/{id}/invitations",
+            get(organizations::invitations).post(organizations::invite),
+        )
+        .route(
+            "/organizations/{id}/invitations/{invitation_id}",
+            delete(organizations::revoke),
+        )
+        .route("/invitations/lookup", post(organizations::lookup))
+        .route("/invitations/accept", post(organizations::accept))
         .fallback(api_not_found);
     let api = api.route_layer(middleware::from_fn_with_state(app.clone(), metrics::track));
     let routes = Router::new()

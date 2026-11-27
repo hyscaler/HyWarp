@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "hywarp-links"
-description = "Short link rules: slugs, target URLs and generated slugs; no I/O"
+description = "Short link rules: slugs, target URLs, generated slugs and organization slugs; no I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

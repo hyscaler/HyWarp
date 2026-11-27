@@ -1,0 +1,870 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Organizations, their members and invitations
+//! (docs/adr/0011-organizations.md, docs/adr/0012-organization-details.md).
+//!
+//! Nothing here checks who asks: callers check the user's
+//! [`WorkspaceRole`] first. What the database itself guarantees is kept
+//! here: a slug is unique among live workspaces, a user has at most one
+//! live membership of a workspace, an invitation is used once, and an
+//! organization never loses its last Owner through a role change or a
+//! removal.
+
+use crate::links::WorkspaceRow;
+use crate::{Change, Db, DbError, Workspace, WorkspaceKind, WorkspaceRole};
+
+/// What creating an organization needs, already checked.
+#[derive(Clone, Copy, Debug)]
+pub struct NewOrganization<'a> {
+    /// Display name.
+    pub name: &'a str,
+    /// Its slug.
+    pub slug: &'a str,
+}
+
+/// Changes to an organization; `None` leaves a field as it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OrganizationPatch<'a> {
+    /// New name.
+    pub name: Option<&'a str>,
+    /// New slug.
+    pub slug: Option<&'a str>,
+}
+
+/// A soft-deleted organization, as one of its Owners sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeletedWorkspace {
+    /// The organization as it was.
+    pub workspace: Workspace,
+    /// Unix seconds.
+    pub deleted_at: i64,
+    /// Who deleted it.
+    pub deleted_by: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct DeletedWorkspaceRow {
+    #[sqlx(flatten)]
+    workspace: WorkspaceRow,
+    deleted_at: i64,
+    deleted_by: Option<i64>,
+}
+
+impl From<DeletedWorkspaceRow> for DeletedWorkspace {
+    fn from(row: DeletedWorkspaceRow) -> DeletedWorkspace {
+        DeletedWorkspace {
+            workspace: row.workspace.into(),
+            deleted_at: row.deleted_at,
+            deleted_by: row.deleted_by,
+        }
+    }
+}
+
+/// One version of a workspace: its state after a change (ADR 0009).
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct WorkspaceVersion {
+    /// 1 for the creation, then one more per change.
+    pub version: i64,
+    /// `created`, `updated`, `deleted` or `restored`.
+    pub change_type: String,
+    /// Unix seconds.
+    pub changed_at: i64,
+    /// Who changed it.
+    pub changed_by: Option<i64>,
+    /// Name then.
+    pub name: String,
+    /// Slug then.
+    pub slug: Option<String>,
+}
+
+/// A live member of a workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// The user.
+    pub user_id: i64,
+    /// Their email.
+    pub email: String,
+    /// Their name.
+    pub name: String,
+    /// Their role.
+    pub role: WorkspaceRole,
+    /// Unix seconds they joined.
+    pub created_at: i64,
+    /// Unix seconds of the last change.
+    pub updated_at: i64,
+    /// Who added them.
+    pub created_by: Option<i64>,
+    /// Who changed the membership last.
+    pub updated_by: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MemberRow {
+    user_id: i64,
+    email: String,
+    name: String,
+    role: String,
+    created_at: i64,
+    updated_at: i64,
+    created_by: Option<i64>,
+    updated_by: Option<i64>,
+}
+
+impl From<MemberRow> for Member {
+    fn from(row: MemberRow) -> Member {
+        Member {
+            user_id: row.user_id,
+            email: row.email,
+            name: row.name,
+            // The CHECK constraint allows nothing else.
+            role: WorkspaceRole::parse(&row.role).unwrap_or(WorkspaceRole::Viewer),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            created_by: row.created_by,
+            updated_by: row.updated_by,
+        }
+    }
+}
+
+/// One version of a membership.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct MemberVersion {
+    /// 1 for joining, then one more per change.
+    pub version: i64,
+    /// `created`, `updated` or `deleted`.
+    pub change_type: String,
+    /// Unix seconds.
+    pub changed_at: i64,
+    /// Who changed it.
+    pub changed_by: Option<i64>,
+    /// The member.
+    pub user_id: i64,
+    /// Their role then.
+    pub role: String,
+}
+
+/// An invitation that is not revoked, to a live organization. Its token
+/// is never read back: only its hash is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invitation {
+    /// Its ID.
+    pub id: i64,
+    /// The organization.
+    pub workspace_id: i64,
+    /// The organization's name.
+    pub workspace_name: String,
+    /// The organization's slug.
+    pub workspace_slug: Option<String>,
+    /// Who is invited, lower-cased.
+    pub email: String,
+    /// The role they get.
+    pub role: WorkspaceRole,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Who invited.
+    pub created_by: Option<i64>,
+    /// Unix seconds it stops working at.
+    pub expires_at: i64,
+    /// Unix seconds it was accepted at; `None` until then.
+    pub accepted_at: Option<i64>,
+}
+
+impl Invitation {
+    /// Whether it can still be accepted at `now`.
+    pub fn is_pending(&self, now: i64) -> bool {
+        self.accepted_at.is_none() && self.expires_at > now
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct InvitationRow {
+    id: i64,
+    workspace_id: i64,
+    workspace_name: String,
+    workspace_slug: Option<String>,
+    email: String,
+    role: String,
+    created_at: i64,
+    created_by: Option<i64>,
+    expires_at: i64,
+    accepted_at: Option<i64>,
+}
+
+impl From<InvitationRow> for Invitation {
+    fn from(row: InvitationRow) -> Invitation {
+        Invitation {
+            id: row.id,
+            workspace_id: row.workspace_id,
+            workspace_name: row.workspace_name,
+            workspace_slug: row.workspace_slug,
+            email: row.email,
+            // The CHECK constraint allows nothing else.
+            role: WorkspaceRole::parse(&row.role).unwrap_or(WorkspaceRole::Viewer),
+            created_at: row.created_at,
+            created_by: row.created_by,
+            expires_at: row.expires_at,
+            accepted_at: row.accepted_at,
+        }
+    }
+}
+
+/// What making an invitation needs, already checked.
+#[derive(Clone, Debug)]
+pub struct NewInvitation<'a> {
+    /// The organization.
+    pub workspace_id: i64,
+    /// Who is invited; stored lower-cased.
+    pub email: &'a str,
+    /// The role they get.
+    pub role: WorkspaceRole,
+    /// SHA-256 of the token.
+    pub token_hash: &'a str,
+    /// Unix seconds it stops working at.
+    pub expires_at: i64,
+    /// When, and by whom.
+    pub change: Change,
+}
+
+/// The columns of a [`MemberRow`], for `concat!`.
+macro_rules! member_select {
+    () => {
+        "SELECT m.user_id, u.email, u.name, m.role, m.created_at, m.updated_at, m.created_by, \
+         m.updated_by FROM workspace_members m JOIN users u ON u.id = m.user_id \
+         WHERE m.deleted_at IS NULL AND u.deleted_at IS NULL"
+    };
+}
+
+/// The columns of an [`InvitationRow`], for `concat!`: invitations that
+/// are not revoked, to live organizations.
+macro_rules! invitation_select {
+    () => {
+        "SELECT i.id, i.workspace_id, w.name AS workspace_name, w.slug AS workspace_slug, \
+         i.email, i.role, i.created_at, i.created_by, i.expires_at, i.accepted_at \
+         FROM invitations i JOIN workspaces w ON w.id = i.workspace_id \
+         WHERE i.deleted_at IS NULL AND w.deleted_at IS NULL"
+    };
+}
+
+/// How many live Owners with live accounts a workspace has, as a subquery
+/// whose only parameter is the workspace.
+macro_rules! owners {
+    ($n:literal) => {
+        concat!(
+            "(SELECT COUNT(*) FROM workspace_members o JOIN users u ON u.id = o.user_id \
+             WHERE o.workspace_id = $",
+            $n,
+            " AND o.role = 'owner' AND o.deleted_at IS NULL AND u.deleted_at IS NULL)"
+        )
+    };
+}
+
+impl Db {
+    /// Creates an organization with `owner` as its Owner;
+    /// [`DbError::Conflict`] when a live workspace has the slug.
+    pub async fn create_organization(
+        &self,
+        new: &NewOrganization<'_>,
+        owner: i64,
+        change: &Change,
+    ) -> Result<Workspace, DbError> {
+        let created = async {
+            let mut tx = self.pool.begin().await?;
+            let id = self
+                .create_organization_in(&mut tx, new, owner, change)
+                .await?;
+            tx.commit().await.map(|()| id)
+        };
+        created
+            .await
+            .map(|id| Workspace {
+                id,
+                kind: WorkspaceKind::Organization,
+                name: new.name.to_string(),
+                slug: Some(new.slug.to_string()),
+                role: WorkspaceRole::Owner,
+                created_at: change.at,
+            })
+            .map_err(DbError::from)
+    }
+
+    /// Creates an organization inside a write: its ID.
+    pub(crate) async fn create_organization_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        new: &NewOrganization<'_>,
+        owner: i64,
+        change: &Change,
+    ) -> Result<i64, sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO workspaces (kind, name, slug, created_at, updated_at, created_by, \
+             updated_by) VALUES ('organization', $1, $2, $3, $4, $5, $6)",
+        ))
+        .bind(new.name)
+        .bind(new.slug)
+        .bind(change.at)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(change.by)
+        .execute(&mut **tx)
+        .await?;
+        let id: i64 = sqlx::query_scalar(
+            self.sql("SELECT id FROM workspaces WHERE slug = $1 AND deleted_at IS NULL"),
+        )
+        .bind(new.slug)
+        .fetch_one(&mut **tx)
+        .await?;
+        self.keep_workspace_version(tx, id, "created", change)
+            .await?;
+        self.add_member_in(tx, id, owner, WorkspaceRole::Owner, change)
+            .await
+            .map(|()| id)
+    }
+
+    /// A live workspace `user_id` is a live member of, with their role.
+    pub async fn workspace(&self, id: i64, user_id: i64) -> Result<Option<Workspace>, DbError> {
+        sqlx::query_as::<_, WorkspaceRow>(self.sql(
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at FROM workspaces w \
+             JOIN workspace_members m ON m.workspace_id = w.id \
+             WHERE w.id = $1 AND m.user_id = $2 AND m.deleted_at IS NULL AND w.deleted_at IS NULL",
+        ))
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| row.map(Workspace::from))
+        .map_err(DbError::from)
+    }
+
+    /// Whether a live workspace has this slug.
+    pub async fn organization_slug_taken(&self, slug: &str) -> Result<bool, DbError> {
+        sqlx::query_scalar::<_, i64>(
+            self.sql("SELECT COUNT(*) FROM workspaces WHERE slug = $1 AND deleted_at IS NULL"),
+        )
+        .bind(slug)
+        .fetch_one(&self.pool)
+        .await
+        .map(|count| count > 0)
+        .map_err(DbError::from)
+    }
+
+    /// Applies `patch` to a live organization; `false` when there is none,
+    /// [`DbError::Conflict`] when a live workspace has the new slug.
+    pub async fn update_organization(
+        &self,
+        id: i64,
+        patch: &OrganizationPatch<'_>,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let updated = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE workspaces SET name = COALESCE($1, name), slug = COALESCE($2, slug), \
+                 updated_at = $3, updated_by = $4 \
+                 WHERE id = $5 AND kind = 'organization' AND deleted_at IS NULL",
+            ))
+            .bind(patch.name)
+            .bind(patch.slug)
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            // A personal workspace is not updated, and gets no version.
+            let updated = done.rows_affected() > 0;
+            if updated {
+                self.keep_workspace_version(&mut tx, id, "updated", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| updated)
+        };
+        updated.await.map_err(DbError::from)
+    }
+
+    /// Deletes a live organization softly: its links stop redirecting and
+    /// its slug is free. `false` when there is none.
+    pub async fn delete_organization(&self, id: i64, change: &Change) -> Result<bool, DbError> {
+        let deleted = async {
+            let mut tx = self.pool.begin().await?;
+            self.keep_workspace_version(&mut tx, id, "deleted", change)
+                .await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE workspaces SET deleted_at = $1, deleted_by = $2, deleted_id = id \
+                 WHERE id = $3 AND kind = 'organization' AND deleted_at IS NULL",
+            ))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            // Nothing deleted: dropping the write takes the version back.
+            if done.rows_affected() > 0 {
+                tx.commit().await.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        };
+        deleted.await.map_err(DbError::from)
+    }
+
+    /// The deleted organizations `user_id` is a live Owner of, most
+    /// recently deleted first.
+    pub async fn deleted_organizations(
+        &self,
+        user_id: i64,
+    ) -> Result<Vec<DeletedWorkspace>, DbError> {
+        sqlx::query_as::<_, DeletedWorkspaceRow>(self.sql(
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.deleted_at, \
+             w.deleted_by FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
+             WHERE m.user_id = $1 AND m.role = 'owner' AND m.deleted_at IS NULL \
+             AND w.deleted_at IS NOT NULL ORDER BY w.deleted_at DESC, w.id DESC",
+        ))
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .map(|rows| rows.into_iter().map(DeletedWorkspace::from).collect())
+        .map_err(DbError::from)
+    }
+
+    /// Restores a deleted organization; `false` when there is no such
+    /// deleted organization, [`DbError::Conflict`] when a live workspace
+    /// has taken its slug since.
+    pub async fn restore_organization(&self, id: i64, change: &Change) -> Result<bool, DbError> {
+        let restored = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE workspaces SET deleted_at = NULL, deleted_by = NULL, deleted_id = 0, \
+                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL",
+            ))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            // A workspace that was not deleted is not restored, and gets no
+            // version.
+            let restored = done.rows_affected() > 0;
+            if restored {
+                self.keep_workspace_version(&mut tx, id, "restored", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| restored)
+        };
+        restored.await.map_err(DbError::from)
+    }
+
+    /// Every version of a workspace, oldest first.
+    pub async fn workspace_history(&self, id: i64) -> Result<Vec<WorkspaceVersion>, DbError> {
+        sqlx::query_as::<_, WorkspaceVersion>(self.sql(
+            "SELECT version, change_type, changed_at, changed_by, name, slug \
+             FROM workspaces_history WHERE workspace_id = $1 ORDER BY version",
+        ))
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Keeps the live workspace's state after `change` as its next
+    /// version. Inserts nothing when there is no such live workspace.
+    pub(crate) async fn keep_workspace_version(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        id: i64,
+        kind: &str,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO workspaces_history (workspace_id, version, change_type, changed_at, \
+             changed_by, kind, name, slug) \
+             SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM workspaces_history \
+             WHERE workspace_id = $1), $2, $3, $4, kind, name, slug FROM workspaces \
+             WHERE id = $5 AND deleted_at IS NULL",
+        ))
+        .bind(id)
+        .bind(kind)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+    }
+
+    /// The live members of a workspace with live accounts, by role from
+    /// Owner down, then by name.
+    pub async fn members(&self, workspace_id: i64) -> Result<Vec<Member>, DbError> {
+        sqlx::query_as::<_, MemberRow>(self.sql(concat!(
+            member_select!(),
+            " AND m.workspace_id = $1 ORDER BY CASE m.role WHEN 'owner' THEN 0 \
+             WHEN 'admin' THEN 1 WHEN 'member' THEN 2 ELSE 3 END, u.name, u.id",
+        )))
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await
+        .map(|rows| rows.into_iter().map(Member::from).collect())
+        .map_err(DbError::from)
+    }
+
+    /// A live member of a workspace, with a live account.
+    pub async fn member(&self, workspace_id: i64, user_id: i64) -> Result<Option<Member>, DbError> {
+        sqlx::query_as::<_, MemberRow>(self.sql(concat!(
+            member_select!(),
+            " AND m.workspace_id = $1 AND m.user_id = $2",
+        )))
+        .bind(workspace_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| row.map(Member::from))
+        .map_err(DbError::from)
+    }
+
+    /// Gives a live member `role`; `false` when there is no such member,
+    /// or they are the last Owner and `role` is not Owner.
+    pub async fn set_member_role(
+        &self,
+        workspace_id: i64,
+        user_id: i64,
+        role: WorkspaceRole,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let set = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(concat!(
+                "UPDATE workspace_members SET role = $1, updated_at = $2, updated_by = $3 \
+                 WHERE workspace_id = $4 AND user_id = $5 AND deleted_at IS NULL \
+                 AND (role <> 'owner' OR $6 = 'owner' OR ",
+                owners!(7),
+                " > 1)",
+            )))
+            .bind(role.as_str())
+            .bind(change.at)
+            .bind(change.by)
+            .bind(workspace_id)
+            .bind(user_id)
+            .bind(role.as_str())
+            .bind(workspace_id)
+            .execute(&mut *tx)
+            .await?;
+            let set = done.rows_affected() > 0;
+            if set {
+                self.keep_member_version(&mut tx, workspace_id, user_id, "updated", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| set)
+        };
+        set.await.map_err(DbError::from)
+    }
+
+    /// Removes a live member softly; `false` when there is no such member,
+    /// or they are the last Owner. Their links stay with the workspace.
+    pub async fn remove_member(
+        &self,
+        workspace_id: i64,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let removed = async {
+            let mut tx = self.pool.begin().await?;
+            self.keep_member_version(&mut tx, workspace_id, user_id, "deleted", change)
+                .await?;
+            let done = sqlx::query(self.sql(concat!(
+                "UPDATE workspace_members SET deleted_at = $1, deleted_by = $2, deleted_id = id \
+                 WHERE workspace_id = $3 AND user_id = $4 AND deleted_at IS NULL \
+                 AND (role <> 'owner' OR ",
+                owners!(5),
+                " > 1)",
+            )))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(workspace_id)
+            .bind(user_id)
+            .bind(workspace_id)
+            .execute(&mut *tx)
+            .await?;
+            // Nothing removed: dropping the write takes the version back.
+            if done.rows_affected() > 0 {
+                tx.commit().await.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        };
+        removed.await.map_err(DbError::from)
+    }
+
+    /// Every version of every membership of a workspace, oldest first.
+    pub async fn member_history(&self, workspace_id: i64) -> Result<Vec<MemberVersion>, DbError> {
+        sqlx::query_as::<_, MemberVersion>(self.sql(
+            "SELECT version, change_type, changed_at, changed_by, user_id, role \
+             FROM workspace_members_history WHERE workspace_id = $1 ORDER BY id",
+        ))
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Adds a live member inside a write, and keeps its first version.
+    pub(crate) async fn add_member_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        workspace_id: i64,
+        user_id: i64,
+        role: WorkspaceRole,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, created_at, updated_at, \
+             created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        ))
+        .bind(workspace_id)
+        .bind(user_id)
+        .bind(role.as_str())
+        .bind(change.at)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(change.by)
+        .execute(&mut **tx)
+        .await?;
+        self.keep_member_version(tx, workspace_id, user_id, "created", change)
+            .await
+    }
+
+    /// Keeps the live membership's state after `change` as its next
+    /// version. Inserts nothing when there is no such live membership.
+    async fn keep_member_version(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        workspace_id: i64,
+        user_id: i64,
+        kind: &str,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO workspace_members_history (member_id, version, change_type, changed_at, \
+             changed_by, workspace_id, user_id, role) \
+             SELECT m.id, (SELECT COALESCE(MAX(h.version), 0) + 1 FROM workspace_members_history h \
+             WHERE h.member_id = m.id), $1, $2, $3, m.workspace_id, m.user_id, m.role \
+             FROM workspace_members m \
+             WHERE m.workspace_id = $4 AND m.user_id = $5 AND m.deleted_at IS NULL",
+        ))
+        .bind(kind)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(workspace_id)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+    }
+
+    /// Makes an invitation and answers it as listed.
+    pub async fn create_invitation(&self, new: &NewInvitation<'_>) -> Result<Invitation, DbError> {
+        let email = new.email.trim().to_lowercase();
+        let created = async {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query(self.sql(
+                "INSERT INTO invitations (workspace_id, email, role, token_hash, expires_at, \
+                 created_at, updated_at, created_by, updated_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            ))
+            .bind(new.workspace_id)
+            .bind(&email)
+            .bind(new.role.as_str())
+            .bind(new.token_hash)
+            .bind(new.expires_at)
+            .bind(new.change.at)
+            .bind(new.change.at)
+            .bind(new.change.by)
+            .bind(new.change.by)
+            .execute(&mut *tx)
+            .await?;
+            let row = sqlx::query_as::<_, InvitationRow>(
+                self.sql(concat!(invitation_select!(), " AND i.token_hash = $1",)),
+            )
+            .bind(new.token_hash)
+            .fetch_one(&mut *tx)
+            .await?;
+            self.keep_invitation_version(&mut tx, row.id, "created", &new.change)
+                .await?;
+            tx.commit().await.map(|()| Invitation::from(row))
+        };
+        created.await.map_err(DbError::from)
+    }
+
+    /// Whether `email` has an invitation to the workspace that can still
+    /// be accepted at `now`.
+    pub async fn invited(&self, workspace_id: i64, email: &str, now: i64) -> Result<bool, DbError> {
+        sqlx::query_scalar::<_, i64>(self.sql(
+            "SELECT COUNT(*) FROM invitations WHERE workspace_id = $1 AND email = $2 \
+             AND accepted_at IS NULL AND deleted_at IS NULL AND expires_at > $3",
+        ))
+        .bind(workspace_id)
+        .bind(email.trim().to_lowercase())
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await
+        .map(|count| count > 0)
+        .map_err(DbError::from)
+    }
+
+    /// A workspace's invitations not accepted or revoked, expired ones
+    /// too, newest first.
+    pub async fn invitations(&self, workspace_id: i64) -> Result<Vec<Invitation>, DbError> {
+        sqlx::query_as::<_, InvitationRow>(self.sql(concat!(
+            invitation_select!(),
+            " AND i.workspace_id = $1 AND i.accepted_at IS NULL ORDER BY i.id DESC",
+        )))
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await
+        .map(|rows| rows.into_iter().map(Invitation::from).collect())
+        .map_err(DbError::from)
+    }
+
+    /// An invitation by ID, unless revoked or its organization deleted.
+    pub async fn invitation(&self, id: i64) -> Result<Option<Invitation>, DbError> {
+        sqlx::query_as::<_, InvitationRow>(
+            self.sql(concat!(invitation_select!(), " AND i.id = $1")),
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| row.map(Invitation::from))
+        .map_err(DbError::from)
+    }
+
+    /// An invitation by the hash of its token, unless revoked or its
+    /// organization deleted.
+    pub async fn invitation_by_token(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<Invitation>, DbError> {
+        sqlx::query_as::<_, InvitationRow>(
+            self.sql(concat!(invitation_select!(), " AND i.token_hash = $1")),
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| row.map(Invitation::from))
+        .map_err(DbError::from)
+    }
+
+    /// Revokes an invitation not accepted yet; `false` when there is none.
+    pub async fn revoke_invitation(&self, id: i64, change: &Change) -> Result<bool, DbError> {
+        let revoked = async {
+            let mut tx = self.pool.begin().await?;
+            self.keep_invitation_version(&mut tx, id, "revoked", change)
+                .await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE invitations SET deleted_at = $1, deleted_by = $2, deleted_id = id \
+                 WHERE id = $3 AND accepted_at IS NULL AND deleted_at IS NULL",
+            ))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            // Nothing revoked: dropping the write takes the version back.
+            if done.rows_affected() > 0 {
+                tx.commit().await.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        };
+        revoked.await.map_err(DbError::from)
+    }
+
+    /// Uses `invitation` for `user_id`, who joins with its role; `false`
+    /// when it is accepted, revoked or expired by `change.at`, its
+    /// organization deleted, or it was sent to another email. [`DbError::Conflict`] when they are a member
+    /// already.
+    pub async fn accept_invitation(
+        &self,
+        invitation: &Invitation,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let accepted = async {
+            let mut tx = self.pool.begin().await?;
+            let accepted = self
+                .accept_invitation_in(&mut tx, invitation, user_id, change)
+                .await?;
+            if accepted {
+                tx.commit().await.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        };
+        accepted.await.map_err(DbError::from)
+    }
+
+    /// Uses an invitation inside a write: `false` when it cannot be used.
+    pub(crate) async fn accept_invitation_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        invitation: &Invitation,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(self.sql(
+            "UPDATE invitations SET accepted_at = $1, accepted_by = $2, updated_at = $3, \
+             updated_by = $4 WHERE id = $5 AND accepted_at IS NULL AND deleted_at IS NULL \
+             AND expires_at > $6 \
+             AND workspace_id IN (SELECT id FROM workspaces WHERE deleted_at IS NULL) \
+             AND email = (SELECT email FROM users WHERE id = $7)",
+        ))
+        .bind(change.at)
+        .bind(user_id)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(invitation.id)
+        .bind(change.at)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Ok(false);
+        }
+        self.keep_invitation_version(tx, invitation.id, "accepted", change)
+            .await?;
+        self.add_member_in(
+            tx,
+            invitation.workspace_id,
+            user_id,
+            invitation.role,
+            change,
+        )
+        .await
+        .map(|()| true)
+    }
+
+    /// Keeps the invitation's state after `change` as its next version,
+    /// never its token. Inserts nothing when it is revoked.
+    async fn keep_invitation_version(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        id: i64,
+        kind: &str,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO invitations_history (invitation_id, version, change_type, changed_at, \
+             changed_by, workspace_id, email, role) \
+             SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM invitations_history \
+             WHERE invitation_id = $1), $2, $3, $4, workspace_id, email, role FROM invitations \
+             WHERE id = $5 AND deleted_at IS NULL",
+        ))
+        .bind(id)
+        .bind(kind)
+        .bind(change.at)
+        .bind(change.by)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests;

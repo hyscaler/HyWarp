@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as InstallationRouteRouteImport } from './routes/installation/route'
 import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
+import { Route as authInviteRouteImport } from './routes/(auth)/invite'
 import { Route as authOtpRouteImport } from './routes/(auth)/otp'
 import { Route as authResetPasswordRouteImport } from './routes/(auth)/reset-password'
 import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
@@ -33,6 +34,8 @@ import { Route as InstallationStep4RouteImport } from './routes/installation/ste
 import { Route as InstallationStep5RouteImport } from './routes/installation/step-5'
 import { Route as AuthenticatedAuditIndexRouteImport } from './routes/_authenticated/audit/index'
 import { Route as AuthenticatedLinksIndexRouteImport } from './routes/_authenticated/links/index'
+import { Route as AuthenticatedOrganizationsIndexRouteImport } from './routes/_authenticated/organizations/index'
+import { Route as AuthenticatedOrganizationsIdRouteImport } from './routes/_authenticated/organizations/$id'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAccountRouteImport } from './routes/_authenticated/settings/account'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
@@ -57,6 +60,11 @@ const InstallationRouteRoute = InstallationRouteRouteImport.update({
 const authForgotPasswordRoute = authForgotPasswordRouteImport.update({
   id: '/(auth)/forgot-password',
   path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authInviteRoute = authInviteRouteImport.update({
+  id: '/(auth)/invite',
+  path: '/invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const authOtpRoute = authOtpRouteImport.update({
@@ -160,6 +168,18 @@ const AuthenticatedLinksIndexRoute = AuthenticatedLinksIndexRouteImport.update({
   path: '/links/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOrganizationsIndexRoute =
+  AuthenticatedOrganizationsIndexRouteImport.update({
+    id: '/organizations/',
+    path: '/organizations/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedOrganizationsIdRoute =
+  AuthenticatedOrganizationsIdRouteImport.update({
+    id: '/organizations/$id',
+    path: '/organizations/$id',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSettingsIndexRoute =
   AuthenticatedSettingsIndexRouteImport.update({
     id: '/',
@@ -201,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/installation': typeof InstallationRouteRouteWithChildren
   '/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/forgot-password': typeof authForgotPasswordRoute
+  '/invite': typeof authInviteRoute
   '/otp': typeof authOtpRoute
   '/reset-password': typeof authResetPasswordRoute
   '/sign-in': typeof authSignInRoute
@@ -218,11 +239,13 @@ export interface FileRoutesByFullPath {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation/': typeof InstallationIndexRoute
+  '/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit/': typeof AuthenticatedAuditIndexRoute
   '/links/': typeof AuthenticatedLinksIndexRoute
+  '/organizations/': typeof AuthenticatedOrganizationsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
@@ -230,6 +253,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/forgot-password': typeof authForgotPasswordRoute
+  '/invite': typeof authInviteRoute
   '/otp': typeof authOtpRoute
   '/reset-password': typeof authResetPasswordRoute
   '/sign-in': typeof authSignInRoute
@@ -247,11 +271,13 @@ export interface FileRoutesByTo {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation': typeof InstallationIndexRoute
+  '/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit': typeof AuthenticatedAuditIndexRoute
   '/links': typeof AuthenticatedLinksIndexRoute
+  '/organizations': typeof AuthenticatedOrganizationsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
@@ -263,6 +289,7 @@ export interface FileRoutesById {
   '/installation': typeof InstallationRouteRouteWithChildren
   '/_authenticated/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/(auth)/forgot-password': typeof authForgotPasswordRoute
+  '/(auth)/invite': typeof authInviteRoute
   '/(auth)/otp': typeof authOtpRoute
   '/(auth)/reset-password': typeof authResetPasswordRoute
   '/(auth)/sign-in': typeof authSignInRoute
@@ -280,11 +307,13 @@ export interface FileRoutesById {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation/': typeof InstallationIndexRoute
+  '/_authenticated/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/_authenticated/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/_authenticated/audit/': typeof AuthenticatedAuditIndexRoute
   '/_authenticated/links/': typeof AuthenticatedLinksIndexRoute
+  '/_authenticated/organizations/': typeof AuthenticatedOrganizationsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
@@ -296,6 +325,7 @@ export interface FileRouteTypes {
     | '/installation'
     | '/settings'
     | '/forgot-password'
+    | '/invite'
     | '/otp'
     | '/reset-password'
     | '/sign-in'
@@ -313,11 +343,13 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation/'
+    | '/organizations/$id'
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/tokens'
     | '/audit/'
     | '/links/'
+    | '/organizations/'
     | '/settings/'
     | '/tokens/'
     | '/users/'
@@ -325,6 +357,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/forgot-password'
+    | '/invite'
     | '/otp'
     | '/reset-password'
     | '/sign-in'
@@ -342,11 +375,13 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation'
+    | '/organizations/$id'
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/tokens'
     | '/audit'
     | '/links'
+    | '/organizations'
     | '/settings'
     | '/tokens'
     | '/users'
@@ -357,6 +392,7 @@ export interface FileRouteTypes {
     | '/installation'
     | '/_authenticated/settings'
     | '/(auth)/forgot-password'
+    | '/(auth)/invite'
     | '/(auth)/otp'
     | '/(auth)/reset-password'
     | '/(auth)/sign-in'
@@ -374,11 +410,13 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation/'
+    | '/_authenticated/organizations/$id'
     | '/_authenticated/settings/account'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/tokens'
     | '/_authenticated/audit/'
     | '/_authenticated/links/'
+    | '/_authenticated/organizations/'
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
     | '/_authenticated/users/'
@@ -389,6 +427,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   InstallationRouteRoute: typeof InstallationRouteRouteWithChildren
   authForgotPasswordRoute: typeof authForgotPasswordRoute
+  authInviteRoute: typeof authInviteRoute
   authOtpRoute: typeof authOtpRoute
   authResetPasswordRoute: typeof authResetPasswordRoute
   authSignInRoute: typeof authSignInRoute
@@ -429,6 +468,13 @@ declare module '@tanstack/react-router' {
       path: '/forgot-password'
       fullPath: '/forgot-password'
       preLoaderRoute: typeof authForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/invite': {
+      id: '/(auth)/invite'
+      path: '/invite'
+      fullPath: '/invite'
+      preLoaderRoute: typeof authInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/(auth)/otp': {
@@ -571,6 +617,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLinksIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/organizations/': {
+      id: '/_authenticated/organizations/'
+      path: '/organizations'
+      fullPath: '/organizations/'
+      preLoaderRoute: typeof AuthenticatedOrganizationsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/organizations/$id': {
+      id: '/_authenticated/organizations/$id'
+      path: '/organizations/$id'
+      fullPath: '/organizations/$id'
+      preLoaderRoute: typeof AuthenticatedOrganizationsIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings/': {
       id: '/_authenticated/settings/'
       path: '/'
@@ -639,8 +699,10 @@ const AuthenticatedSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedOrganizationsIdRoute: typeof AuthenticatedOrganizationsIdRoute
   AuthenticatedAuditIndexRoute: typeof AuthenticatedAuditIndexRoute
   AuthenticatedLinksIndexRoute: typeof AuthenticatedLinksIndexRoute
+  AuthenticatedOrganizationsIndexRoute: typeof AuthenticatedOrganizationsIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
 }
@@ -648,8 +710,10 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedOrganizationsIdRoute: AuthenticatedOrganizationsIdRoute,
   AuthenticatedAuditIndexRoute: AuthenticatedAuditIndexRoute,
   AuthenticatedLinksIndexRoute: AuthenticatedLinksIndexRoute,
+  AuthenticatedOrganizationsIndexRoute: AuthenticatedOrganizationsIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
 }
@@ -683,6 +747,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   InstallationRouteRoute: InstallationRouteRouteWithChildren,
   authForgotPasswordRoute: authForgotPasswordRoute,
+  authInviteRoute: authInviteRoute,
   authOtpRoute: authOtpRoute,
   authResetPasswordRoute: authResetPasswordRoute,
   authSignInRoute: authSignInRoute,
