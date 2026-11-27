@@ -73,3 +73,6 @@ impl Limiter {
         self.failures.remove(key);
     }
 }
+
+#[cfg(test)]
+mod tests;

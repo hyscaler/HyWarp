@@ -10,7 +10,9 @@
 use axum::Json;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hywarp_config::PublicUrl;
 use hywarp_db::{DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole};
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
@@ -42,7 +44,7 @@ fn link_json(ready: &Ready, link: &Link) -> Value {
         "id": link.id,
         "workspace_id": link.workspace_id,
         "slug": link.slug,
-        "short_url": format!("{}/{}", ready.config.server.public_url.as_str(), link.slug),
+        "short_url": format!("{}/{}", ready.config.server.link_base(), link.slug),
         "target_url": link.target_url,
         "title": link.title,
         "created_at": link.created_at,
@@ -142,7 +144,11 @@ fn check(
     title: Option<&str>,
 ) -> Result<Checked, ApiError> {
     let mut errors = FieldErrors::new();
-    let own = hywarp_links::public_host(ready.config.server.public_url.as_str());
+    let server = &ready.config.server;
+    let own: Vec<&str> = std::iter::once(server.public_url.as_str())
+        .chain(server.short_url.as_ref().map(PublicUrl::as_str))
+        .map(hywarp_links::public_host)
+        .collect();
     let slug = slug
         .filter(|slug| !slug.trim().is_empty())
         .and_then(|slug| {
@@ -151,7 +157,7 @@ fn check(
                 .ok()
         });
     let target_url = target_url.and_then(|target| {
-        hywarp_links::check_target(target, own)
+        hywarp_links::check_target(target, &own)
             .map_err(|err| errors.insert("target_url", err))
             .ok()
     });
@@ -432,23 +438,75 @@ pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Respo
 /// Only a `GET` or `HEAD` of a single path segment that could be a slug
 /// reaches the database; reserved names and files never do.
 pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> Response {
+    let on_short_host = req.extensions().get::<OnShortHost>().is_some();
     let slug = matches!(*req.method(), Method::GET | Method::HEAD)
         .then(|| req.uri().path().strip_prefix('/'))
         .flatten()
         .filter(|slug| hywarp_links::check_slug(slug).is_ok())
         .map(str::to_string);
+    // The short host has no frontend: what is not a redirect is not found.
+    let other = |req: Request| async move {
+        if on_short_host {
+            ApiError::not_found().into_response()
+        } else {
+            crate::assets::serve(req).await
+        }
+    };
     let Some(slug) = slug else {
-        return crate::assets::serve(req).await;
+        return other(req).await;
     };
     let Ok(ready) = app.ready_state().await else {
         // Setup mode: no links yet.
-        return crate::assets::serve(req).await;
+        return other(req).await;
     };
     match ready.db.link_target(&slug).await {
         Ok(Some(target)) => redirect(&target),
-        Ok(None) => crate::assets::serve(req).await,
+        Ok(None) => other(req).await,
         Err(err) => ApiError::from(err).into_response(),
     }
+}
+
+/// Marks a request that came in on the short host and may only redirect.
+#[derive(Clone, Copy)]
+struct OnShortHost;
+
+/// On the short host (`SHORT_URL`, ADR 0014) only `/healthz` and a single
+/// path segment that could be a slug get through, `GET` or `HEAD`; the
+/// dashboard, the API and every asset answer `404` there, so no cookie and
+/// no application lives on that domain. Other hosts pass untouched.
+pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: Next) -> Response {
+    let short = match app.ready_state().await {
+        Ok(ready) => ready
+            .config
+            .server
+            .short_url
+            .as_ref()
+            .map(|url| url.host().to_string()),
+        Err(_) => None,
+    };
+    let Some(short) = short else {
+        return next.run(req).await;
+    };
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| req.uri().authority().map(|authority| authority.as_str()))
+        .map(hywarp_links::public_host);
+    if !host.is_some_and(|host| host.eq_ignore_ascii_case(&short)) {
+        return next.run(req).await;
+    }
+    let path = req.uri().path();
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let health = path == "/healthz";
+    let slug = path
+        .strip_prefix('/')
+        .is_some_and(|slug| hywarp_links::check_slug(slug).is_ok());
+    if !read || !(health || slug) {
+        return ApiError::not_found().into_response();
+    }
+    req.extensions_mut().insert(OnShortHost);
+    next.run(req).await
 }
 
 /// `302` to `target`, never cached, so a changed target takes effect at

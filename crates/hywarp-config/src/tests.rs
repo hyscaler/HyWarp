@@ -509,3 +509,65 @@ fn single_sign_on_settings() {
         "OIDC_CREATE_USERS must be true or false"
     );
 }
+
+#[test]
+fn public_url_hosts() {
+    for (url, host) in [
+        ("https://app.example.com", "app.example.com"),
+        ("http://127.0.0.1:8080/", "127.0.0.1"),
+        ("http://[::1]:8080", "::1"),
+        ("https://App.Example.com.:8443", "App.Example.com"),
+    ] {
+        assert_eq!(PublicUrl::parse(url).unwrap().host(), host, "{url}");
+    }
+}
+
+#[test]
+fn short_url() {
+    let dir = home();
+    let load = |pairs: &[(&str, &str)]| {
+        let mut all = vec![("DATABASE_URL", "sqlite://a.db")];
+        all.extend_from_slice(pairs);
+        load(dir.path(), &env(&all))
+    };
+    let config = load(&[]).unwrap().unwrap();
+    assert_eq!(config.server.short_url, None);
+    assert_eq!(config.server.link_base(), "http://127.0.0.1:8080");
+
+    let config = load(&[("SHORT_URL", "https://s.example/")])
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.server.link_base(), "https://s.example");
+    assert_eq!(config.server.public_url.as_str(), "http://127.0.0.1:8080");
+
+    // A host of its own: another port, scheme or case of the same host is
+    // not one.
+    for same in [
+        "http://127.0.0.1:9000",
+        "https://127.0.0.1",
+        "http://127.0.0.1.:1",
+    ] {
+        assert_eq!(
+            load(&[("SHORT_URL", same)]).unwrap_err().to_string(),
+            "SHORT_URL must have a different host than PUBLIC_URL (ports do not tell hosts apart)",
+            "{same}"
+        );
+    }
+    assert!(
+        load(&[
+            ("PUBLIC_URL", "https://App.Example.com"),
+            ("SHORT_URL", "https://app.example.com:444"),
+        ])
+        .is_err()
+    );
+    assert_eq!(
+        load(&[("SHORT_URL", "s.example")]).unwrap_err().to_string(),
+        "SHORT_URL must start with http:// or https://"
+    );
+    assert_eq!(
+        load(&[("SHORT_URL", "https://s.example/a")])
+            .unwrap_err()
+            .to_string(),
+        "SHORT_URL must be a scheme, a host and an optional port, with no path"
+    );
+}

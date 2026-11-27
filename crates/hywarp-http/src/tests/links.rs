@@ -661,6 +661,104 @@ async fn generated_slugs_need_randomness() {
     assert_eq!(own.status, StatusCode::CREATED);
 }
 
+/// With `SHORT_URL`, links are addressed there and the short host answers
+/// redirects and `/healthz` only (ADR 0014).
+#[tokio::test]
+async fn the_short_host_only_redirects() {
+    let world = World::with_env(&[("SHORT_URL", "https://s.example")]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let made = create(
+        &mut ada,
+        mine,
+        json!({"slug": "go", "target_url": "https://example.com/go"}),
+    )
+    .await;
+    assert_eq!(made.json()["short_url"], "https://s.example/go");
+
+    // Targets may not point at either host.
+    for target in ["https://s.example/x", "http://127.0.0.1:8080/x"] {
+        let answer = create(&mut ada, mine, json!({"target_url": target})).await;
+        let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            json["errors"]["target_url"], "must not point at this service",
+            "{target}"
+        );
+    }
+
+    let on = |host: &'static str| [("host", host)];
+    // Case, a port and a trailing dot do not matter.
+    for host in ["s.example", "S.EXAMPLE:443", "s.example."] {
+        for method in [Method::GET, Method::HEAD] {
+            let answer = world
+                .client()
+                .call_with(method, "/go", None, &on(host))
+                .await;
+            assert_eq!(answer.status, StatusCode::FOUND, "{host}");
+            assert_eq!(answer.header(header::LOCATION), "https://example.com/go");
+        }
+    }
+    // HTTP/2 sends the host as the URI's authority.
+    let answer = world
+        .client()
+        .call(Method::GET, "http://s.example/go", None)
+        .await;
+    assert_eq!(answer.status, StatusCode::FOUND);
+
+    let health = world
+        .client()
+        .call_with(Method::GET, "/healthz", None, &on("s.example"))
+        .await;
+    assert_eq!(health.status, StatusCode::OK);
+
+    // Nothing else is there: no frontend, API, assets or metrics, and no
+    // other method.
+    for (method, path) in [
+        (Method::GET, "/"),
+        (Method::GET, "/unknown"),
+        (Method::GET, "/Go"),
+        (Method::GET, "/sign-in"),
+        (Method::GET, "/readyz"),
+        (Method::GET, "/metrics"),
+        (Method::GET, "/api/v1/auth/session"),
+        (Method::GET, "/assets/app.js"),
+        (Method::GET, "/go/more"),
+        (Method::POST, "/go"),
+        (Method::POST, "/api/v1/auth/login"),
+        (Method::DELETE, "/healthz"),
+    ] {
+        let answer = world
+            .client()
+            .call_with(method.clone(), path, None, &on("s.example"))
+            .await;
+        problem(&answer, StatusCode::NOT_FOUND);
+        assert!(
+            answer.header(header::SET_COOKIE).is_empty(),
+            "{method} {path}"
+        );
+    }
+
+    // The dashboard host, and any host that is not the short one, work as
+    // before, redirects included.
+    for host in ["127.0.0.1:8080", "other.example"] {
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/go", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::FOUND, "{host}");
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{host}");
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/api/v1/auth/session", None, &on(host))
+            .await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{host}");
+    }
+}
+
 #[tokio::test]
 async fn no_redirects_before_setup() {
     let dir = tempfile::tempdir().unwrap();

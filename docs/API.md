@@ -57,7 +57,7 @@ interface Link {
   id: number
   workspace_id: number
   slug: string
-  // PUBLIC_URL and the slug
+  // SHORT_URL (PUBLIC_URL when unset) and the slug
   short_url: string
   target_url: string
   title: string
@@ -172,3 +172,5 @@ Rules:
 ## Redirects
 
 `GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
+
+With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer; everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.

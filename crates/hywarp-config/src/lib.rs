@@ -177,6 +177,20 @@ impl PublicUrl {
         &self.0
     }
 
+    /// The host, without scheme, port or brackets, as written (compare it
+    /// without regard to case).
+    pub fn host(&self) -> &str {
+        let rest = self
+            .0
+            .split_once("://")
+            .map_or(self.0.as_str(), |(_, rest)| rest);
+        match rest.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => rest.split(':').next().unwrap_or_default(),
+        }
+        .trim_end_matches('.')
+    }
+
     /// Whether browsers reach the application over HTTPS, so cookies get
     /// `Secure` and responses get HSTS.
     pub fn is_https(&self) -> bool {
@@ -196,6 +210,16 @@ pub struct Server {
     /// `PUBLIC_URL`: the address users type. Default
     /// `http://<BIND_HOST>:<PORT>`.
     pub public_url: PublicUrl,
+    /// `SHORT_URL`: a separate address for short links (ADR 0014). Its host
+    /// differs from `PUBLIC_URL`'s. Unset: short links live at `PUBLIC_URL`.
+    pub short_url: Option<PublicUrl>,
+}
+
+impl Server {
+    /// Where short links are addressed: `SHORT_URL`, else `PUBLIC_URL`.
+    pub fn link_base(&self) -> &str {
+        self.short_url.as_ref().unwrap_or(&self.public_url).as_str()
+    }
 }
 
 /// How log lines are written.
@@ -430,6 +454,19 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         Some(url) => PublicUrl::parse(url).map_err(invalid("PUBLIC_URL"))?,
         None => PublicUrl(default_public_url(bind_host, port)),
     };
+    let short_url = match get("SHORT_URL") {
+        Some(url) => {
+            let short = PublicUrl::parse(url).map_err(invalid("SHORT_URL"))?;
+            if short.host().eq_ignore_ascii_case(public_url.host()) {
+                return Err(invalid("SHORT_URL")(
+                    "must have a different host than PUBLIC_URL (ports do not tell hosts apart)"
+                        .into(),
+                ));
+            }
+            Some(short)
+        }
+        None => None,
+    };
     let log_format = match get("LOG_FORMAT") {
         None | Some("json") => LogFormat::Json,
         Some("text") => LogFormat::Text,
@@ -501,6 +538,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
             port,
             behind_proxy,
             public_url,
+            short_url,
         },
         log_format,
         log_level: get("LOG_LEVEL").unwrap_or("info").to_string(),

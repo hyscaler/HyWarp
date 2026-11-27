@@ -101,13 +101,13 @@ pub fn generate_slug(bytes: &[u8; GENERATED_LEN]) -> String {
 /// A target URL: `http` or `https`, a host, and anything after it, at most
 /// [`TARGET_MAX`] bytes, with no spaces or control characters. Credentials
 /// in the URL (`https://bank.example@evil.example`) are refused, since they
-/// only serve to disguise where a link goes, and so is a link to `own_host`,
-/// which would chain short links and hide the real destination. The host
+/// only serve to disguise where a link goes, and so is a link to one of
+/// `own_hosts`, which would chain short links and hide the real destination. The host
 /// must be ASCII (an international name in its `xn--` form); other
 /// characters after it are percent-encoded, so the answer is always a valid
 /// `Location` header. The scheme is answered in lower case and the rest as
 /// given.
-pub fn check_target(target: &str, own_host: &str) -> Result<String, String> {
+pub fn check_target(target: &str, own_hosts: &[&str]) -> Result<String, String> {
     let target = target.trim();
     if target.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("must not contain spaces".into());
@@ -128,7 +128,10 @@ pub fn check_target(target: &str, own_host: &str) -> Result<String, String> {
     if host.is_empty() || !authority.chars().all(allowed) {
         return Err("must have a valid host (an international name in its xn-- form)".into());
     }
-    if host.eq_ignore_ascii_case(host_of(own_host)) {
+    if own_hosts
+        .iter()
+        .any(|own| host.eq_ignore_ascii_case(host_of(own)))
+    {
         return Err("must not point at this service".into());
     }
     let mut url = format!("{}://", scheme.to_ascii_lowercase());

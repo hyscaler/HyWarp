@@ -79,7 +79,7 @@ fn generated_slugs() {
 #[test]
 fn targets() {
     let own = "hywarp.example";
-    let ok = |url: &str| check_target(url, own).unwrap();
+    let ok = |url: &str| check_target(url, &[own]).unwrap();
     assert_eq!(ok(" https://example.com "), "https://example.com");
     assert_eq!(
         ok("HTTP://Example.com:8080/a/b?c=d#e"),
@@ -103,7 +103,7 @@ fn targets() {
         TARGET_MAX
     );
 
-    let err = |url: &str| check_target(url, own).unwrap_err();
+    let err = |url: &str| check_target(url, &[own]).unwrap_err();
     assert_eq!(
         err(&format!("https://e.com/{}", "a".repeat(TARGET_MAX))),
         "must be at most 2048 characters"
@@ -164,9 +164,27 @@ fn targets() {
     }
     // An address on IPv6, as this service's own host.
     assert_eq!(
-        check_target("http://[::1]:8080/a", "[::1]:8080").unwrap_err(),
+        check_target("http://[::1]:8080/a", &["[::1]:8080"]).unwrap_err(),
         "must not point at this service"
     );
+}
+
+#[test]
+fn targets_may_not_point_at_any_own_host() {
+    let own = ["hywarp.example", "s.example:8443"];
+    for url in [
+        "https://hywarp.example/a",
+        "https://S.Example/a",
+        "http://s.example.:80/a",
+    ] {
+        assert_eq!(
+            check_target(url, &own).unwrap_err(),
+            "must not point at this service",
+            "{url}"
+        );
+    }
+    assert!(check_target("https://other.example/a", &own).is_ok());
+    assert!(check_target("https://s.example/a", &[]).is_ok());
 }
 
 #[test]

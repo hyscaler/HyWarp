@@ -582,6 +582,10 @@ pub fn router(app: App) -> Router {
         .nest("/api/v1", api)
         .route("/api/{*rest}", axum::routing::any(api_not_found))
         .fallback(links::redirect_or_asset)
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            links::short_host,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(
             app.clone(),
