@@ -2,7 +2,8 @@
 
 //! The rules of a short link, with no I/O so every one is tested and fuzzed
 //! directly: what a slug may be, which target URLs are accepted, and how a
-//! slug is generated from random bytes.
+//! slug is generated from random bytes; and what an organization's slug
+//! may be.
 
 /// Longest slug, in characters.
 pub const SLUG_MAX: usize = 64;
@@ -84,6 +85,53 @@ pub fn check_slug(slug: &str) -> Result<String, String> {
     } else {
         Ok(slug.to_string())
     }
+}
+
+/// Shortest organization slug, in characters.
+pub const ORGANIZATION_SLUG_MIN: usize = 3;
+
+/// Longest organization slug, in characters.
+pub const ORGANIZATION_SLUG_MAX: usize = 40;
+
+/// An organization's slug as typed: lower-cased and trimmed,
+/// [`ORGANIZATION_SLUG_MIN`] to [`ORGANIZATION_SLUG_MAX`] lower-case
+/// letters, digits or `-`, starting and ending with a letter or digit, and
+/// not [reserved](RESERVED), so it can name a path one day.
+pub fn check_organization_slug(slug: &str) -> Result<String, String> {
+    let slug = slug.trim().to_ascii_lowercase();
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let length = slug.chars().count();
+    if !(ORGANIZATION_SLUG_MIN..=ORGANIZATION_SLUG_MAX).contains(&length)
+        || !slug.chars().all(allowed)
+        || slug.starts_with('-')
+        || slug.ends_with('-')
+    {
+        Err(format!(
+            "must be {ORGANIZATION_SLUG_MIN} to {ORGANIZATION_SLUG_MAX} lower-case letters, \
+             digits or dashes, starting and ending with a letter or digit"
+        ))
+    } else if is_reserved(&slug) {
+        Err("is reserved, choose another".into())
+    } else {
+        Ok(slug)
+    }
+}
+
+/// A slug made from an organization's name: its ASCII letters and digits
+/// lower-cased, every other run of characters one `-`, at most
+/// [`ORGANIZATION_SLUG_MAX`] characters. It may still fail
+/// [`check_organization_slug`], for a name with too few letters or digits.
+pub fn organization_slug_from(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.chars().take(ORGANIZATION_SLUG_MAX).collect();
+    slug.trim_end_matches('-').to_string()
 }
 
 /// A slug made from random bytes, one character per byte.

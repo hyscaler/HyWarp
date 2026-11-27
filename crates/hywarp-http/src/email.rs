@@ -28,7 +28,7 @@ const FORGOT_PER_IP: usize = 10;
 /// Reset requests per email per window.
 const FORGOT_PER_EMAIL: usize = 3;
 
-const BAD_LINK: &str = "This link is invalid, used or expired. Ask for a new one.";
+pub(crate) const BAD_LINK: &str = "This link is invalid, used or expired. Ask for a new one.";
 
 fn fail(err: impl std::fmt::Display) -> String {
     err.to_string()
@@ -58,7 +58,7 @@ pub(crate) async fn send(mail: &Mail, to: &str, subject: &str, body: String) -> 
 }
 
 /// Sends in the background; a failure is logged.
-fn send_later(mail: Mail, to: String, subject: &'static str, body: String) {
+pub(crate) fn send_later(mail: Mail, to: String, subject: &'static str, body: String) {
     tokio::spawn(async move {
         if let Err(err) = send(&mail, &to, subject, body).await {
             tracing::warn!(%err, subject, "email not sent");
@@ -195,13 +195,21 @@ pub(crate) async fn sign_up(
     ready: &Ready,
     mail: Mail,
     new: &hywarp_db::NewUser<'_>,
+    organization: Option<&crate::organizations::Checked>,
+    ip: &str,
 ) -> Result<Response, ApiError> {
     let created = ready
         .db
-        .create_user(&hywarp_db::NewUser {
-            email_verified: false,
-            ..new.clone()
-        })
+        .create_user_joining(
+            &hywarp_db::NewUser {
+                email_verified: false,
+                ..new.clone()
+            },
+            organization
+                .map(crate::organizations::Checked::organization)
+                .as_ref(),
+            None,
+        )
         .await;
     let public_url = ready.config.server.public_url.as_str();
     let app_name = crate::APP_NAME;
@@ -213,10 +221,12 @@ pub(crate) async fn sign_up(
                  {public_url}/verify-email?token={token}\n\n\
                  The link works for two days. If you did not sign up, ignore this email.\n"
             );
+            crate::organizations::record_sign_up(ready, new.change.at, &user, None, ip).await?;
             tracing::info!(user_id = user.id, "signed up, confirmation sent");
             send_later(mail, user.email, "Confirm your email", body);
         }
         Err(hywarp_db::DbError::Conflict) => {
+            crate::organizations::blame_slug(ready, new.email, organization).await?;
             let body = format!(
                 "Someone, hopefully you, tried to sign up to {app_name} with this email, \
                  which already has an account.\n\n\

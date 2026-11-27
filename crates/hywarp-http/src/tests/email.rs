@@ -13,7 +13,7 @@ use super::*;
 
 /// A plain SMTP server on a free port: its `smtp://` URL and the messages
 /// it receives (the DATA, headers and body).
-async fn smtp_server() -> (String, mpsc::UnboundedReceiver<String>) {
+pub(crate) async fn smtp_server() -> (String, mpsc::UnboundedReceiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("smtp://{}", listener.local_addr().unwrap());
     let (sent, received) = mpsc::unbounded_channel();
@@ -55,7 +55,7 @@ async fn smtp_server() -> (String, mpsc::UnboundedReceiver<String>) {
     (url, received)
 }
 
-async fn next_mail(received: &mut mpsc::UnboundedReceiver<String>) -> String {
+pub(crate) async fn next_mail(received: &mut mpsc::UnboundedReceiver<String>) -> String {
     tokio::time::timeout(Duration::from_secs(10), received.recv())
         .await
         .unwrap()
@@ -63,7 +63,7 @@ async fn next_mail(received: &mut mpsc::UnboundedReceiver<String>) -> String {
 }
 
 /// The token in a link of `mail`.
-fn token_in(mail: &str, path: &str) -> String {
+pub(crate) fn token_in(mail: &str, path: &str) -> String {
     // Quoted-printable may wrap the line; join it first.
     let joined = mail.replace("=\n", "").replace("=3D", "=");
     let (_, rest) = joined.split_once(&format!("{path}?token=")).unwrap();

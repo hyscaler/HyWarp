@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { getRouteApi } from '@tanstack/react-router'
-import { Plus, Search } from 'lucide-react'
+import { getRouteApi, Link } from '@tanstack/react-router'
+import { Plus, Search, Settings } from 'lucide-react'
 import type { ShortLink } from '@/api/types'
 import { canChangeAnyLink, canCreateLinks } from '@/lib/permissions'
 import { useLinks, useWorkspaces } from '@/hooks/use-links'
@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { OrganizationDialog } from '@/features/organizations/components/organization-dialog'
 import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
 import { LinkDialog } from './components/link-dialog'
@@ -21,6 +22,7 @@ const PER_PAGE = 20
 
 type DialogState =
   | { kind: 'create' }
+  | { kind: 'organization' }
   | { kind: 'edit'; link: ShortLink }
   | { kind: 'delete'; link: ShortLink }
   | { kind: 'history'; link: ShortLink }
@@ -54,7 +56,7 @@ export function Links() {
             </p>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
-            {workspace && items.length > 1 && (
+            {workspace && (
               <WorkspaceSelect
                 workspaces={items}
                 value={workspace.id}
@@ -62,7 +64,18 @@ export function Links() {
                   setQuery('')
                   navigate({ search: { workspace: id } })
                 }}
+                onCreate={() => setDialog({ kind: 'organization' })}
               />
+            )}
+            {workspace?.kind === 'organization' && (
+              <Button asChild variant='outline'>
+                <Link
+                  to='/organizations/$id'
+                  params={{ id: String(workspace.id) }}
+                >
+                  <Settings /> Organization
+                </Link>
+              </Button>
             )}
             {workspace && canCreateLinks(workspace.role) && (
               <Button onClick={() => setDialog({ kind: 'create' })}>
@@ -124,6 +137,9 @@ export function Links() {
         )}
       </Main>
 
+      {dialog?.kind === 'organization' && (
+        <OrganizationDialog onClose={close} />
+      )}
       {workspace && dialog?.kind === 'create' && (
         <LinkDialog workspaceId={workspace.id} onClose={close} />
       )}

@@ -22,6 +22,7 @@ describe('isPublicPath', () => {
       '/',
       '/sign-in',
       '/otp',
+      '/invite',
       '/401',
       '/403',
       '/404',

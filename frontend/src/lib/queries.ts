@@ -64,5 +64,6 @@ export function clearSession(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: queryKeys.session })
   queryClient.removeQueries({ queryKey: queryKeys.users })
   queryClient.removeQueries({ queryKey: queryKeys.workspaces })
+  queryClient.removeQueries({ queryKey: queryKeys.organizations })
   queryClient.removeQueries({ queryKey: queryKeys.links })
 }

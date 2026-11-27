@@ -53,6 +53,29 @@ interface Workspace {
   created_at: number
 }
 
+// A member of an organization, with their account's email and name
+interface Member {
+  user_id: number
+  email: string
+  name: string
+  role: WorkspaceRole
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+}
+
+// An invitation not accepted or revoked yet; expired ones are listed too
+interface Invitation {
+  id: number
+  workspace_id: number
+  email: string
+  role: WorkspaceRole
+  created_at: number
+  created_by: number | null
+  expires_at: number
+}
+
 interface Link {
   id: number
   workspace_id: number
@@ -117,7 +140,7 @@ A `422` from setup carries per-field messages: `{"type": "about:blank", "title":
 | POST | `/api/v1/auth/password/forgot` | `{"email"}` | `202` whether or not the email has an account; one that has gets a link valid for an hour. 3 per email and 10 per address in 15 minutes: `429`. Without SMTP: `404` |
 | POST | `/api/v1/auth/password/reset` | `{"token", "password"}` | `204`: the password is set, the email counts as confirmed, and every session ends. A used, expired or unknown link: `400`; a weak password: `422` |
 | POST | `/api/v1/auth/verify` | `{"token"}` | `204`: the email is confirmed and the user can sign in. A used, expired or unknown link: `400` |
-| POST | `/api/v1/auth/sign-up` | `{"name", "email", "password"}` | `201` and `Session` for a new member, signed in; with SMTP configured, `202` and `{"verification_required": true}` instead, for a taken email too (that address gets a note, a new one a confirmation link), and the member signs in after confirming. Invalid: `422`; email taken: `409`; more than 5 tries per address in 15 minutes: `429` |
+| POST | `/api/v1/auth/sign-up` | `{"name", "email", "password", "organization_name"?, "organization_slug"?, "invitation"?}` | `201` and `Session` for a new member, signed in; with SMTP configured, `202` and `{"verification_required": true}` instead, for a taken email too (that address gets a note, a new one a confirmation link), and the member signs in after confirming. With `organization_name` an organization is created with the new member as its Owner (the slug is made from the name when not sent); a slug already taken is `422` on `organization_slug` (or `organization_name` when the slug was made from it), never a join. With `invitation` (the token of an invitation sent to this email) the account starts confirmed, joins that organization and is signed in: `201` also with SMTP. An invitation that is used, expired or unknown: `400`; for another email: `422` on `email`. Invalid: `422`; email taken: `409`; more than 5 tries per address in 15 minutes: `429` |
 
 ## The signed-in user
 
@@ -147,7 +170,7 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `invitation.created`, `invitation.revoked` |
 
 ## Workspaces and links
 
@@ -171,6 +194,34 @@ Rules:
 - Slugs: 1 to 64 letters, digits, `-` or `_`, case-sensitive, unique among live links across all workspaces. Names the application uses itself (`dashboard`, `api`, `sign-in` and others, `crates/hywarp-links`) are refused as reserved, without regard to case
 - Targets: `http://` or `https://`, at most 2048 characters once encoded, no spaces, no user name or password, an ASCII host (an international name in its `xn--` form), and not this service's own host. Other non-ASCII characters are percent-encoded
 - Titles: at most 200 characters, may be empty
+
+## Organizations
+
+An organization is a workspace with members ([ADR 0011](adr/0011-organizations.md), [ADR 0012](adr/0012-organization-details.md)). Every route checks the caller's membership and role on the server; a personal workspace, a deleted organization (except where stated) or one the caller is not a member of answers `404`, for site admins too. API tokens act as their owner.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| POST | `/api/v1/organizations` | `{"name", "slug"?}` | `201 Workspace`, the caller its Owner. Without a slug one is made from the name. Invalid or a slug taken: `422` with `errors` on `name` or `slug` |
+| GET | `/api/v1/organizations/deleted` | | `{"items": [Workspace & {"deleted_at", "deleted_by"}]}`: deleted organizations the caller is an Owner of, most recently deleted first |
+| GET | `/api/v1/organizations/{id}` | | `Workspace`. Every member |
+| PATCH | `/api/v1/organizations/{id}` | any of `{"name", "slug"}` | `Workspace`. Owners; others `403`. A slug taken: `422` |
+| DELETE | `/api/v1/organizations/{id}` | | `204`, a soft delete: its links stop redirecting, its slug is free, and it leaves every member's workspace list until restored. Owners |
+| POST | `/api/v1/organizations/{id}/restore` | | `Workspace`. Owners of the deleted organization; not deleted: `404`; its slug was taken since: `409` |
+| GET | `/api/v1/organizations/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "name", "slug"}]}`, oldest first. Admins and owners |
+| GET | `/api/v1/organizations/{id}/members` | | `{"items": Member[]}`, by role from Owner down, then by name. Every member |
+| PATCH | `/api/v1/organizations/{id}/members/{user_id}` | `{"role"}` | `Member`. Admins and owners. Only an Owner grants Owner or changes an Owner; the last Owner cannot be demoted: `409` |
+| DELETE | `/api/v1/organizations/{id}/members/{user_id}` | | `204`, a soft removal: their links stay with the organization. Admins and owners remove others (only Owners remove an Owner); every member may remove themselves (leave). The last Owner cannot leave: `409` |
+| GET | `/api/v1/organizations/{id}/members/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "user_id", "role"}]}`, every membership's versions, oldest first. Admins and owners |
+| GET | `/api/v1/organizations/{id}/invitations` | | `{"items": Invitation[]}`, newest first. Admins and owners |
+| POST | `/api/v1/organizations/{id}/invitations` | `{"email", "role"}` | `201 Invitation`, and an email with a link to `/invite?token=...`, valid for 7 days. Admins and owners, for a role no higher than their own (only Owners invite Owners: `403`). Already a member or invited (and not expired): `409`; invalid: `422`; more than 20 per inviter in 15 minutes: `429`. Without SMTP: `409`, since the link only ever travels by email |
+| DELETE | `/api/v1/organizations/{id}/invitations/{invitation_id}` | | `204`; the link stops working. Admins and owners (an Owner invitation: Owners only) |
+| POST | `/api/v1/invitations/lookup` | `{"token"}` | `{"organization": {"name", "slug"}, "email", "role", "expires_at", "registered"}` without signing in, so the invite page can offer sign-in (`registered: true`) or sign-up. Used, revoked, expired or unknown: `400` |
+| POST | `/api/v1/invitations/accept` | `{"token"}` | `Workspace` of the organization joined. Signed in, with a confirmed email equal to the invited one: otherwise `403` (the invitation stays usable). Used, revoked, expired or unknown: `400`; already a member: `409` |
+
+Rules:
+
+- Organization names: 1 to 100 characters. Slugs: 3 to 40 lower-case letters, digits or `-`, starting and ending with a letter or digit, unique among live workspaces, and not one of the reserved names of link slugs. Sent slugs are lower-cased
+- Invitations are single use, bound to the invited email, and stored only as the SHA-256 of their token; the token is never shown to the inviter
 
 ## Redirects
 

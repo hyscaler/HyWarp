@@ -560,6 +560,21 @@ impl Db {
     /// Creates a user and their personal workspace;
     /// [`DbError::Conflict`] when a live user has the email.
     pub async fn create_user(&self, new: &NewUser<'_>) -> Result<User, DbError> {
+        self.create_user_joining(new, None, None).await
+    }
+
+    /// Creates a user and their personal workspace, and with them, as one
+    /// write, an organization they own and the membership an invitation
+    /// gives (docs/adr/0012-organization-details.md).
+    /// [`DbError::Conflict`] when a live user has the email or a live
+    /// workspace the organization's slug; [`DbError::Failed`] when the
+    /// invitation cannot be used.
+    pub async fn create_user_joining(
+        &self,
+        new: &NewUser<'_>,
+        organization: Option<&NewOrganization<'_>>,
+        invitation: Option<&Invitation>,
+    ) -> Result<User, DbError> {
         let email = new.email.trim().to_lowercase();
         let created = async {
             let mut tx = self.pool.begin().await?;
@@ -597,6 +612,23 @@ impl Db {
                 .await?;
             self.create_personal_workspace(&mut tx, row.id, &new.change)
                 .await?;
+            // What they make themselves is theirs.
+            let theirs = Change {
+                at: new.change.at,
+                by: Some(row.id),
+            };
+            if let Some(organization) = organization {
+                self.create_organization_in(&mut tx, organization, row.id, &theirs)
+                    .await?;
+            }
+            if let Some(invitation) = invitation {
+                let accepted = self
+                    .accept_invitation_in(&mut tx, invitation, row.id, &theirs)
+                    .await?;
+                if !accepted {
+                    return Err(sqlx::Error::RowNotFound);
+                }
+            }
             tx.commit().await.map(|()| User::from(row))
         };
         created.await.map_err(DbError::from)
@@ -1219,6 +1251,12 @@ mod clicks;
 pub use clicks::{Click, DayClicks, HostClicks, MAX_HOSTS_PER_DAY};
 mod links;
 pub use links::{Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceKind, WorkspaceRole};
+
+mod organizations;
+pub use organizations::{
+    DeletedWorkspace, Invitation, Member, MemberVersion, NewInvitation, NewOrganization,
+    OrganizationPatch, WorkspaceVersion,
+};
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;

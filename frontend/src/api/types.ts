@@ -108,6 +108,78 @@ export interface Workspace {
   created_at: number
 }
 
+/** An organization the signed-in user owned and deleted. */
+export interface DeletedWorkspace extends Workspace {
+  deleted_at: number
+  deleted_by: number | null
+}
+
+/** A member of an organization, with their account's email and name. */
+export interface Member {
+  user_id: number
+  email: string
+  name: string
+  role: WorkspaceRole
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+}
+
+/** An invitation not accepted or revoked yet; expired ones are listed too. */
+export interface Invitation {
+  id: number
+  workspace_id: number
+  email: string
+  role: WorkspaceRole
+  created_at: number
+  created_by: number | null
+  expires_at: number
+}
+
+/** What a public invite page shows for an invitation token. */
+export interface InvitationLookup {
+  organization: { name: string; slug: string }
+  email: string
+  role: WorkspaceRole
+  expires_at: number
+  /** The invited email has an account: sign in instead of signing up. */
+  registered: boolean
+}
+
+/** An organization's state after one change. */
+export interface OrganizationVersion {
+  version: number
+  change: 'created' | 'updated' | 'deleted' | 'restored'
+  changed_at: number
+  changed_by: number | null
+  name: string
+  slug: string
+}
+
+/** A membership's state after one change. */
+export interface MembershipVersion {
+  version: number
+  change: 'created' | 'updated' | 'deleted' | 'restored'
+  changed_at: number
+  changed_by: number | null
+  user_id: number
+  role: WorkspaceRole
+}
+
+/** A new organization; without a slug the server makes one from the name. */
+export interface CreateOrganizationInput {
+  name: string
+  slug?: string
+}
+
+export type UpdateOrganizationInput = Partial<CreateOrganizationInput>
+
+export interface InviteInput {
+  email: string
+  role: WorkspaceRole
+}
+
 export interface ShortLink {
   id: number
   workspace_id: number

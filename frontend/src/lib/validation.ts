@@ -81,17 +81,69 @@ export function toDatabaseInput(
     : { kind: values.kind, url: values.url }
 }
 
+const accountFields = {
+  name: nameSchema,
+  email: emailSchema,
+  password: passwordSchema,
+  confirm_password: z.string(),
+}
+
+const passwordsMatch = (v: { password: string; confirm_password: string }) =>
+  v.password === v.confirm_password
+
+const passwordsDiffer = {
+  path: ['confirm_password'],
+  message: 'The passwords do not match.',
+}
+
 export const setupAdminSchema = z
+  .object(accountFields)
+  .refine(passwordsMatch, passwordsDiffer)
+
+/** Mirrors the organization rules of docs/API.md: the server has the last word. */
+export const ORGANIZATION_NAME_MAX = 100
+export const ORGANIZATION_SLUG_MIN = 3
+export const ORGANIZATION_SLUG_MAX = 40
+
+/** An optional slug: empty, or an address the server accepts once lower-cased. */
+const organizationSlugSchema = z
+  .string()
+  .trim()
+  .refine(
+    (slug) =>
+      slug === '' ||
+      (slug.length >= ORGANIZATION_SLUG_MIN &&
+        slug.length <= ORGANIZATION_SLUG_MAX &&
+        /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/.test(slug)),
+    `Use ${ORGANIZATION_SLUG_MIN} to ${ORGANIZATION_SLUG_MAX} letters, digits or dashes, not starting or ending with a dash.`
+  )
+
+const organizationNameSchema = z
+  .string()
+  .trim()
+  .max(
+    ORGANIZATION_NAME_MAX,
+    `Use at most ${ORGANIZATION_NAME_MAX} characters.`
+  )
+
+export const organizationSchema = z.object({
+  name: organizationNameSchema.min(1, 'Enter a name.'),
+  slug: organizationSlugSchema,
+})
+
+/** The sign-up form: an account, and optionally an organization to own. */
+export const signUpSchema = z
   .object({
-    name: nameSchema,
-    email: emailSchema,
-    password: passwordSchema,
-    confirm_password: z.string(),
+    ...accountFields,
+    organization_name: organizationNameSchema,
+    organization_slug: organizationSlugSchema,
   })
-  .refine((v) => v.password === v.confirm_password, {
-    path: ['confirm_password'],
-    message: 'The passwords do not match.',
-  })
+  .refine(passwordsMatch, passwordsDiffer)
+
+export const inviteSchema = z.object({
+  email: emailSchema,
+  role: z.enum(['owner', 'admin', 'member', 'viewer']),
+})
 
 export const profileSchema = z.object({ name: nameSchema })
 
@@ -151,4 +203,7 @@ export type SetupAdminValues = z.infer<typeof setupAdminSchema>
 export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
 export type CreateUserValues = z.infer<typeof createUserSchema>
 export type EditUserValues = z.infer<typeof editUserSchema>
+export type OrganizationValues = z.infer<typeof organizationSchema>
+export type SignUpValues = z.infer<typeof signUpSchema>
+export type InviteValues = z.infer<typeof inviteSchema>
 export type LinkValues = z.infer<typeof linkSchema>

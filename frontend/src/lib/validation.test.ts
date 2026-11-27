@@ -4,7 +4,9 @@ import {
   changePasswordSchema,
   createUserSchema,
   editUserSchema,
+  inviteSchema,
   linkSchema,
+  organizationSchema,
   PASSWORD_MAX,
   passwordSchema,
   profileSchema,
@@ -12,6 +14,7 @@ import {
   setupDatabaseSchema,
   setupServerSchema,
   signInSchema,
+  signUpSchema,
   toDatabaseInput,
   totpDisableSchema,
   totpFormSchema,
@@ -206,6 +209,79 @@ describe('user schemas', () => {
       editUserSchema.safeParse({ name: 'B', role: 'admin', disabled: true })
         .success
     ).toBe(true)
+  })
+})
+
+describe('organization schemas', () => {
+  const pw = 'correct horse battery'
+  const account = {
+    name: 'Ada',
+    email: 'a@example.com',
+    password: pw,
+    confirm_password: pw,
+  }
+
+  it('takes a name and an optional slug', () => {
+    expect(organizationSchema.parse({ name: ' Acme ', slug: '' })).toEqual({
+      name: 'Acme',
+      slug: '',
+    })
+    expect(organizationSchema.parse({ name: 'A', slug: ' Acme-1 ' }).slug).toBe(
+      'Acme-1'
+    )
+    expect(
+      firstMessage(organizationSchema.safeParse({ name: ' ', slug: '' }))
+    ).toBe('Enter a name.')
+    expect(
+      firstMessage(
+        organizationSchema.safeParse({ name: 'x'.repeat(101), slug: '' })
+      )
+    ).toBe('Use at most 100 characters.')
+  })
+
+  it('checks the slug rules', () => {
+    for (const slug of ['ab', 'a'.repeat(41), '-abc', 'abc-', 'a_bc', 'a bc']) {
+      expect(organizationSchema.safeParse({ name: 'A', slug }).success).toBe(
+        false
+      )
+    }
+    for (const slug of ['abc', 'a'.repeat(40), 'a-b-c', '1a2']) {
+      expect(organizationSchema.safeParse({ name: 'A', slug }).success).toBe(
+        true
+      )
+    }
+  })
+
+  it('validates sign-up with an optional organization', () => {
+    const empty = { organization_name: '', organization_slug: '' }
+    expect(signUpSchema.safeParse({ ...account, ...empty }).success).toBe(true)
+    expect(
+      signUpSchema.safeParse({
+        ...account,
+        organization_name: 'Acme',
+        organization_slug: 'acme',
+      }).success
+    ).toBe(true)
+    expect(
+      signUpSchema.safeParse({ ...account, ...empty, confirm_password: 'x' })
+        .error?.issues[0].path
+    ).toEqual(['confirm_password'])
+    expect(
+      signUpSchema.safeParse({ ...account, ...empty, organization_slug: 'a' })
+        .success
+    ).toBe(false)
+  })
+
+  it('validates an invitation', () => {
+    expect(
+      inviteSchema.safeParse({ email: 'b@example.com', role: 'viewer' }).success
+    ).toBe(true)
+    expect(
+      inviteSchema.safeParse({ email: 'b@example.com', role: 'boss' }).success
+    ).toBe(false)
+    expect(inviteSchema.safeParse({ email: 'b', role: 'member' }).success).toBe(
+      false
+    )
   })
 })
 

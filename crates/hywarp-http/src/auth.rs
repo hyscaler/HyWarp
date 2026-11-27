@@ -178,10 +178,15 @@ pub(crate) struct SignUp {
     name: String,
     email: String,
     password: String,
+    organization_name: Option<String>,
+    organization_slug: Option<String>,
+    invitation: Option<String>,
 }
 
-/// `POST /api/v1/auth/sign-up`: a new member account, signed in. Every
-/// attempt counts against the address, so accounts cannot be made in bulk.
+/// `POST /api/v1/auth/sign-up`: a new member account, signed in, with an
+/// organization of their own or the membership an invitation gives
+/// (docs/adr/0012-organization-details.md). Every attempt counts against
+/// the address, so accounts cannot be made in bulk.
 pub(crate) async fn sign_up(
     State(app): State<App>,
     ClientIp(ip): ClientIp,
@@ -198,8 +203,43 @@ pub(crate) async fn sign_up(
             .map_err(ApiError::too_many)?;
         limiter.fail(&key, now);
     }
+    let mut errors = hywarp_setup::FieldErrors::new();
     let answers = hywarp_setup::check_admin(&body.name, &body.email, &body.password)
-        .map_err(ApiError::invalid)?;
+        .map_err(|err| errors.extend(err))
+        .ok();
+    let organization = body
+        .organization_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .and_then(|name| {
+            crate::organizations::check_new(
+                name,
+                body.organization_slug.as_deref(),
+                "organization_name",
+                "organization_slug",
+            )
+            .map_err(|err| errors.extend(err))
+            .ok()
+        });
+    let Some(answers) = answers.filter(|_| errors.is_empty()) else {
+        return Err(ApiError::invalid(errors));
+    };
+    let invitation = match body.invitation.as_deref() {
+        Some(token) => Some(crate::organizations::pending(&ready, token, now).await?),
+        None => None,
+    };
+    if invitation
+        .as_ref()
+        .is_some_and(|invitation| invitation.email != answers.email)
+    {
+        return Err(ApiError::field(
+            "email",
+            "must be the email the invitation was sent to",
+        ));
+    }
+    if let Some(organization) = &organization {
+        crate::organizations::slug_free(&ready, organization).await?;
+    }
     let password_hash = app.hash(body.password).await?;
     let new = hywarp_db::NewUser {
         email: &answers.email,
@@ -209,13 +249,25 @@ pub(crate) async fn sign_up(
         change: hywarp_db::Change { at: now, by: None },
         email_verified: true,
     };
-    if let Some(mail) = ready.config.mail.clone() {
-        return crate::email::sign_up(&app, &ready, mail, &new).await;
+    // An invitation's link reached the email: it needs no confirmation.
+    if let Some(mail) = ready.config.mail.clone().filter(|_| invitation.is_none()) {
+        return crate::email::sign_up(&app, &ready, mail, &new, organization.as_ref(), &ip).await;
     }
-    let created = ready.db.create_user(&new).await;
+    let created = ready
+        .db
+        .create_user_joining(
+            &new,
+            organization
+                .as_ref()
+                .map(crate::organizations::Checked::organization)
+                .as_ref(),
+            invitation.as_ref(),
+        )
+        .await;
     let user = match created {
         Ok(user) => user,
         Err(hywarp_db::DbError::Conflict) => {
+            crate::organizations::blame_slug(&ready, &answers.email, organization.as_ref()).await?;
             return Err(ApiError::conflict(
                 "That email already has an account. Sign in instead.",
             ));
@@ -225,6 +277,7 @@ pub(crate) async fn sign_up(
     let (cookie, csrf_token) = start_session(&app, &ready, &user, false, &ip, &headers).await?;
     ready.db.record_login(user.id, now).await?;
     crate::audit::record(&ready, now, Some(&user), "sign_up", None, &ip).await;
+    crate::organizations::record_sign_up(&ready, now, &user, invitation.as_ref(), &ip).await?;
     tracing::info!(user_id = user.id, "signed up");
     let user = User {
         last_login_at: Some(now),

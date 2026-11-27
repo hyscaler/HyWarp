@@ -60,6 +60,47 @@ fn the_frontend_routes_are_reserved() {
 }
 
 #[test]
+fn organization_slugs() {
+    assert_eq!(check_organization_slug(" Acme-2 ").unwrap(), "acme-2");
+    assert_eq!(check_organization_slug("abc").unwrap(), "abc");
+    let longest = "a".repeat(ORGANIZATION_SLUG_MAX);
+    assert_eq!(check_organization_slug(&longest).unwrap(), longest);
+    for bad in [
+        "",
+        "ab",
+        "-abc",
+        "abc-",
+        "a_bc",
+        "a bc",
+        "ünïcode",
+        &"a".repeat(ORGANIZATION_SLUG_MAX + 1),
+    ] {
+        let err = check_organization_slug(bad).unwrap_err();
+        assert!(err.starts_with("must be 3 to 40"), "{bad}: {err}");
+    }
+    assert_eq!(
+        check_organization_slug("Admin").unwrap_err(),
+        "is reserved, choose another"
+    );
+}
+
+#[test]
+fn organization_slugs_from_names() {
+    assert_eq!(organization_slug_from("  Acme, Inc. "), "acme-inc");
+    assert_eq!(organization_slug_from("a  b--c"), "a-b-c");
+    assert_eq!(organization_slug_from("Ünïcode Co"), "n-code-co");
+    assert_eq!(organization_slug_from("!!!"), "");
+    // Cut to the longest slug, without a dash left at the end.
+    let name = format!("{} b", "a".repeat(ORGANIZATION_SLUG_MAX - 1));
+    assert_eq!(
+        organization_slug_from(&name),
+        "a".repeat(ORGANIZATION_SLUG_MAX - 1)
+    );
+    let long = "x".repeat(ORGANIZATION_SLUG_MAX + 5);
+    assert_eq!(organization_slug_from(&long).len(), ORGANIZATION_SLUG_MAX);
+}
+
+#[test]
 fn generated_slugs() {
     let slug = generate_slug(&[0, 1, 31, 32, 255, 100, 7]);
     assert_eq!(slug, "23z2z69");

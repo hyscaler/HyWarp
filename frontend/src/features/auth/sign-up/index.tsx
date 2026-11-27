@@ -1,13 +1,12 @@
 import { useState } from 'react'
-import { type z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { Loader2, UserPlus } from 'lucide-react'
 import { errorMessage } from '@/api/errors'
 import { applyFieldErrors } from '@/lib/form-errors'
 import { HOME_PATH, SIGN_IN_PATH } from '@/lib/paths'
-import { setupAdminSchema } from '@/lib/validation'
+import { type SignUpValues, signUpSchema } from '@/lib/validation'
 import { useSignUp } from '@/hooks/use-sign-up'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -22,6 +21,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -31,20 +31,43 @@ import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/password-input'
 import { AuthLayout } from '../auth-layout'
 
-type Values = z.infer<typeof setupAdminSchema>
-
 export function SignUp() {
   const navigate = useNavigate()
+  const { invitation, email: invitedEmail } = useSearch({
+    from: '/(auth)/sign-up',
+  })
   const signUp = useSignUp()
   const [sent, setSent] = useState(false)
-  const form = useForm<Values>({
-    resolver: zodResolver(setupAdminSchema),
-    defaultValues: { name: '', email: '', password: '', confirm_password: '' },
+  const form = useForm<SignUpValues>({
+    resolver: zodResolver(signUpSchema),
+    defaultValues: {
+      name: '',
+      email: invitedEmail ?? '',
+      password: '',
+      confirm_password: '',
+      organization_name: '',
+      organization_slug: '',
+    },
   })
 
-  function onSubmit({ name, email, password }: Values) {
+  function onSubmit(values: SignUpValues) {
+    const { name, email, password } = values
     signUp.mutate(
-      { name, email, password },
+      {
+        name,
+        email,
+        password,
+        ...(invitation
+          ? { invitation }
+          : {
+              ...(values.organization_name && {
+                organization_name: values.organization_name,
+              }),
+              ...(values.organization_slug && {
+                organization_slug: values.organization_slug,
+              }),
+            }),
+      },
       {
         onSuccess: (result) => {
           if ('verification_required' in result) {
@@ -54,7 +77,13 @@ export function SignUp() {
           navigate({ to: HOME_PATH, replace: true })
         },
         onError: (error) =>
-          applyFieldErrors(error, form.setError, ['name', 'email', 'password']),
+          applyFieldErrors(error, form.setError, [
+            'name',
+            'email',
+            'password',
+            'organization_name',
+            'organization_slug',
+          ]),
       }
     )
   }
@@ -67,7 +96,9 @@ export function SignUp() {
             Create an account
           </CardTitle>
           <CardDescription>
-            Your email signs you in. Use a password of at least 12 characters.
+            {invitation
+              ? 'You were invited to an organization. Create your account to join it.'
+              : 'Your email signs you in. Use a password of at least 12 characters.'}
           </CardDescription>
         </CardHeader>
         <Form {...form}>
@@ -112,6 +143,7 @@ export function SignUp() {
                         type='email'
                         autoComplete='username'
                         placeholder='name@example.com'
+                        readOnly={Boolean(invitation && invitedEmail)}
                         {...field}
                       />
                     </FormControl>
@@ -145,6 +177,48 @@ export function SignUp() {
                   </FormItem>
                 )}
               />
+              {!invitation && (
+                <>
+                  <FormField
+                    control={form.control}
+                    name='organization_name'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Organization name</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Optional'
+                            autoComplete='organization'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          Fill it in to start an organization you own.
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='organization_slug'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Organization address</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder='Made from the name'
+                            autoComplete='off'
+                            spellCheck={false}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </>
+              )}
             </CardContent>
             <CardFooter className='mt-4 flex-col gap-3'>
               <Button className='w-full' disabled={signUp.isPending}>

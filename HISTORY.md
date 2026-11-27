@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Organizations
+
+- Organizations as decided in [ADR 0011](docs/adr/0011-organizations.md), with the details in [ADR 0012](docs/adr/0012-organization-details.md): created from the dashboard or at sign-up (the creator is Owner, a taken slug is a field error, never a join), renamed, deleted softly and restored by Owners, with history
+- Invitations by email only: single use, a week long, bound to the invited email, stored as the SHA-256 of their token, 20 per inviter per 15 minutes, listed and revoked by Admins and Owners. A sign-up from an invitation starts confirmed and joins at once
+- Members: listed by every member, roles changed and members removed by Admins and Owners (only Owners touch Owners), leaving for everyone; the last Owner stays. Migration 0007 gives memberships an ID and soft removal, and adds history for workspaces, memberships and invitations
+- Every route answers `404` to non-members, site admins included; tests run each role against each action on SQLite and PostgreSQL. A new fuzz target covers organization slugs
+- Frontend: an Organizations page, organization settings with members and invitations, the `/invite` page, the sign-up fields and a "Create organization" entry in the Links page's workspace switcher
+
 ## 2026-11-28: Click statistics
 
 - Each `GET` redirect counts a click in the background, per link, UTC day, referrer host and bot flag (migration 0008, [ADR 0013](docs/adr/0013-click-statistics.md)). No address, user agent or full referrer is kept; at most 25 hosts per link and day, the rest counted under no host. `HEAD` and non-redirects are not counted. A failure to count is logged and counted in `hywarp_clicks_lost_total`, never shown to the visitor
