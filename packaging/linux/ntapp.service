@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Starts HyWarp at boot under systemd. install-systemd.sh writes this file
+# for the installation folder (@HOME@) and the user that owns it (@USER@);
+# the server runs in the foreground and systemd keeps its log.
+
+[Unit]
+Description=HyWarp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+Environment=HYWARP_HOME=@HOME@
+ExecStart=@HOME@/hywarp start
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Hardening: the server needs only its own folder and the network.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=@HOME@
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

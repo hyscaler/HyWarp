@@ -1,0 +1,39 @@
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local configuration and runtime state (may contain credentials)
+.env
+/run/
+/logs/
+/data/
+/dist/
+/packages/
+
+.DS_Store
+.idea/
+.vscode/
+
+# Local clones, scratch files and private agent notes (CLAUDE.local.md
+# names the private planning repository of an open source project)
+/repos/
+/tmp/
+CLAUDE.local.md
+AGENTS.local.md
+GEMINI.local.md
+
+# Coverage, fuzzing and mutation testing output
+*.profraw
+lcov.info
+/mutants.out*/
+*.cdx.json
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+
+# CI cargo home
+/.cargo-home/
+
+# Local agent settings
+.claude/settings.local.json
+node_modules/

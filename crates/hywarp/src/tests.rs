@@ -1,0 +1,1001 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Every command run in process. The server itself and the background
+//! service are run as real processes in `tests/binary.rs`.
+
+use std::io::Cursor;
+
+use hywarp_db::testkit::{self, TestDb};
+use hywarp_db::{NewSession, NewUser, Role};
+
+use super::*;
+
+const PASSWORD: &str = "correct horse battery";
+
+/// What a command printed and returned.
+struct Ran {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+/// A writer that refuses everything.
+struct Broken;
+
+impl Write for Broken {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("gone"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::other("gone"))
+    }
+}
+
+/// A reader that fails.
+struct Unreadable;
+
+impl io::Read for Unreadable {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("unreadable"))
+    }
+}
+
+impl BufRead for Unreadable {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        Err(io::Error::other("unreadable"))
+    }
+
+    fn consume(&mut self, _: usize) {}
+}
+
+/// Runs `args` in `home` with `env`, `input` as standard input.
+fn hywarp(home: &Path, env: &[(&str, &str)], input: &str, args: &[&str]) -> Ran {
+    hywarp_as(home, env, None, input, args)
+}
+
+fn hywarp_as(
+    home: &Path,
+    env: &[(&str, &str)],
+    euid: Option<u32>,
+    input: &str,
+    args: &[&str],
+) -> Ran {
+    hywarp_full(home, env, euid, input, args, &home.join("no-such-program"))
+}
+
+/// The built `hywarp` binary, next to this test binary's `deps/` folder.
+/// Cargo builds it before running any tests because tests/binary.rs needs
+/// it.
+fn real_binary() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().and_then(Path::parent).unwrap();
+    let path = dir.join(format!("hywarp{}", std::env::consts::EXE_SUFFIX));
+    assert!(path.exists(), "{} is not built", path.display());
+    path
+}
+
+fn hywarp_full(
+    home: &Path,
+    env: &[(&str, &str)],
+    euid: Option<u32>,
+    input: &str,
+    args: &[&str],
+    server: &Path,
+) -> Ran {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut lines = Lines(Box::new(Cursor::new(input.as_bytes().to_vec())));
+    let code = run(Context {
+        args: std::iter::once("hywarp")
+            .chain(args.iter().copied())
+            .map(OsString::from)
+            .collect(),
+        env: env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        home: home.to_path_buf(),
+        euid,
+        server: (server.to_path_buf(), vec!["start".into()]),
+        input: &mut lines,
+        out: &mut out,
+        err: &mut err,
+    });
+    Ran {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    }
+}
+
+fn is_root() -> bool {
+    hywarp_service::effective_uid() == Some(0)
+}
+
+#[cfg(unix)]
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A folder whose `.env` points at a fresh, migrated SQLite database.
+async fn installed() -> TestDb {
+    let t = testkit::sqlite().await;
+    hywarp_config::write_env(
+        t.dir.path(),
+        &[("DATABASE_URL", t.database.url().expose().to_string())],
+    )
+    .unwrap();
+    t
+}
+
+async fn with_user(t: &TestDb, email: &str) -> hywarp_db::User {
+    let hash = hywarp_auth::hash_password(PASSWORD).unwrap();
+    t.db.create_user(&NewUser {
+        email,
+        name: "Ada",
+        role: Role::Admin,
+        password_hash: &hash,
+        change: hywarp_db::Change { at: 1, by: None },
+        email_verified: true,
+    })
+    .await
+    .unwrap()
+}
+
+/// A `.env` that `load` refuses because others can read it.
+fn insecure_env(home: &Path) {
+    std::fs::write(home.join(".env"), "DATABASE_URL=sqlite://x.db\n").unwrap();
+    #[cfg(unix)]
+    chmod(&home.join(".env"), 0o644);
+}
+
+#[test]
+fn version_help_and_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(dir.path(), &[], "", &["version"]);
+    assert_eq!(
+        (ran.code, ran.out.as_str()),
+        (0, concat!("hywarp ", env!("CARGO_PKG_VERSION"), "\n"))
+    );
+    let ran = hywarp(dir.path(), &[], "", &["--help"]);
+    assert_eq!(ran.code, 0);
+    assert!(ran.out.contains("Usage: hywarp"), "{}", ran.out);
+    let ran = hywarp(dir.path(), &[], "", &["no-such-command"]);
+    assert_eq!(ran.code, 2);
+    assert!(ran.err.contains("unrecognized subcommand"), "{}", ran.err);
+}
+
+#[test]
+fn output_that_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut err = Vec::new();
+    let code = run(Context {
+        args: vec!["hywarp".into(), "version".into()],
+        env: HashMap::new(),
+        home: dir.path().into(),
+        euid: None,
+        server: (PathBuf::new(), Vec::new()),
+        input: &mut Lines(Box::new(Cursor::new(Vec::new()))),
+        out: &mut Broken,
+        err: &mut err,
+    });
+    assert_eq!(code, 1);
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        "error: cannot write the output: gone\n"
+    );
+}
+
+#[test]
+fn the_home_folder() {
+    let exe = Path::new("/opt/hywarp/hywarp");
+    assert_eq!(home(&HashMap::new(), exe), Path::new("/opt/hywarp"));
+    let env = HashMap::from([(HOME_ENV.to_string(), "/srv/app".to_string())]);
+    assert_eq!(home(&env, exe), Path::new("/srv/app"));
+    assert_eq!(home(&HashMap::new(), Path::new("/")), PathBuf::new());
+}
+
+#[test]
+fn lines() {
+    let mut lines = Lines(Box::new(Cursor::new(b"one\r\ntwo\nthree".to_vec())));
+    assert_eq!(lines.line().unwrap(), "one");
+    assert_eq!(lines.secret().unwrap(), "two");
+    assert_eq!(lines.line().unwrap(), "three");
+    assert_eq!(
+        lines.line().unwrap_err().kind(),
+        io::ErrorKind::UnexpectedEof
+    );
+    assert_eq!(
+        Lines(Box::new(Unreadable)).line().unwrap_err().to_string(),
+        "unreadable"
+    );
+    assert_eq!(format!("{lines:?}"), "Lines");
+}
+
+#[test]
+fn config_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(dir.path(), &[], "", &["config", "check"]);
+    assert_eq!(ran.code, 0);
+    assert!(ran.out.starts_with("No configuration in "), "{}", ran.out);
+    let db = "sqlite://app.db";
+    let ran = hywarp(
+        dir.path(),
+        &[("DATABASE_URL", db)],
+        "",
+        &["config", "check"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(ran.out.contains("Listen: 127.0.0.1:8080\n"), "{}", ran.out);
+    assert!(ran.out.contains("Logs: json, level info\n"), "{}", ran.out);
+    let hours = hywarp_config::DEFAULT_SESSION_TTL_HOURS;
+    assert!(
+        ran.out.contains(&format!("Sessions last {hours} hours")),
+        "{}",
+        ran.out
+    );
+    let env = [
+        ("DATABASE_URL", db),
+        ("LOG_FORMAT", "text"),
+        ("BEHIND_PROXY", "true"),
+    ];
+    let other = tempfile::tempdir().unwrap();
+    let dir_arg = other.path().display().to_string();
+    let ran = hywarp(
+        dir.path(),
+        &env,
+        "",
+        &["config", "check", "--dir", &dir_arg],
+    );
+    assert!(ran.out.contains("Logs: text"), "{}", ran.out);
+    assert!(ran.out.contains("8080 behind a proxy\n"), "{}", ran.out);
+    let ran = hywarp(
+        dir.path(),
+        &[("DATABASE_URL", db), ("PORT", "0")],
+        "",
+        &["config", "check"],
+    );
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (1, "error: PORT must be between 1 and 65535\n")
+    );
+}
+
+#[test]
+fn root_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["start"][..],
+        &[],
+        &["setup"],
+        &["migrate"],
+        &["admin", "reset-password", "a@b.co"],
+        &["service", "start"],
+        &["service", "restart"],
+    ] {
+        let ran = hywarp_as(dir.path(), &[], Some(0), "", args);
+        assert_eq!(ran.code, 1, "{args:?}");
+        assert_eq!(
+            ran.err,
+            "error: refusing to run as root; run hywarp as an unprivileged user\n"
+        );
+    }
+    // Other users are fine.
+    assert_eq!(
+        hywarp_as(dir.path(), &[], Some(1000), "", &["migrate"]).err,
+        format!("error: {NOT_SET_UP}\n")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn migrate() {
+    let t = installed().await;
+    let home = t.dir.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&home, &[], "", &["migrate"]))
+        .await
+        .unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.starts_with("Database sqlite://") && ran.out.ends_with(" is up to date.\n"),
+        "{}",
+        ran.out
+    );
+    // The migration record is gone, so the first migration runs again and
+    // finds its tables.
+    t.db.execute_raw_for_tests("DELETE FROM _sqlx_migrations")
+        .await;
+    let home = t.dir.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&home, &[], "", &["migrate"]))
+        .await
+        .unwrap();
+    assert!(
+        ran.err.starts_with("error: cannot migrate the database: "),
+        "{}",
+        ran.err
+    );
+}
+
+#[test]
+fn migrate_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    let ran = hywarp(
+        dir.path(),
+        &[("DATABASE_URL", "sqlite://file/x.db")],
+        "",
+        &["migrate"],
+    );
+    assert!(
+        ran.err
+            .starts_with("error: cannot connect to the database: "),
+        "{}",
+        ran.err
+    );
+    insecure_env(dir.path());
+    let ran = hywarp(dir.path(), &[], "", &["migrate"]);
+    assert!(
+        ran.err.contains("must be readable by its owner only"),
+        "{}",
+        ran.err
+    );
+}
+
+/// The database step's answers for a SQLite file; empty takes the default.
+fn sqlite_step(path: &str) -> String {
+    format!("sqlite\n{path}\n")
+}
+
+/// Answers for every question of `hywarp setup`, given the database step
+/// and the answer to "Install now?".
+fn setup_answers(database: &str, install: &str) -> String {
+    format!("\n18080\n\nyes\n{database}Ada\nada@example.com\n{PASSWORD}\n{PASSWORD}\n{install}\n")
+}
+
+#[test]
+fn terminal_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = [
+        // Server: wrong, then right.
+        "nope\nx\n\nmaybe\n",
+        "::1\n8443\n\n\n",
+        // Database: an unknown kind, unreachable servers, then SQLite.
+        "oracle\n\n",
+        "postgres\npostgres://u@127.0.0.1:1/db\n",
+        // A SQLite file inside a file cannot be created.
+        &sqlite_step("file/x.db"),
+        &sqlite_step(""),
+        // Admin: passwords that differ, a bad email, then right.
+        &format!("Ada\nada@example.com\n{PASSWORD}\nsomething else\n"),
+        &format!("Ada\nnope\n{PASSWORD}\n{PASSWORD}\n"),
+        &format!("Ada\nada@example.com\n{PASSWORD}\n{PASSWORD}\n"),
+        "y\n",
+    ]
+    .concat();
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    let ran = hywarp(dir.path(), &[], &input, &["setup"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    for expected in [
+        "Public URL [http://127.0.0.1:8080]: ",
+        "  bind_host: must be an IP address\n  port: must be between 1 and 65535\n",
+        "Public URL [http://[::1]:8443]: ",
+        "  kind: must be one of: ",
+        "  url: cannot connect: ",
+        "  path: cannot connect: ",
+        "  password: the two passwords differ\n",
+        "  email: must be an email address\n",
+        "Listen: ::1:8443\n",
+        "Admin: ada@example.com\n",
+        "Setup complete.",
+    ] {
+        assert!(ran.out.contains(expected), "{expected:?} in {}", ran.out);
+    }
+    let config = hywarp_config::load(dir.path(), &HashMap::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.server.public_url.as_str(), "http://[::1]:8443");
+    assert!(dir.path().join(DEFAULT_SQLITE).exists());
+    // Once is enough.
+    let ran = hywarp(dir.path(), &[], "", &["setup"]);
+    assert!(ran.err.contains("is already set up"), "{}", ran.err);
+}
+
+#[test]
+fn terminal_setup_cut_short_at_every_question() {
+    let full = [
+        "nope\nx\n\nmaybe\n",
+        "::1\n8443\n\n\n",
+        // Fails without connecting, which would be slow.
+        "oracle\nx\n",
+        &sqlite_step(""),
+        &format!("Ada\nada@example.com\n{PASSWORD}\nsomething else\n"),
+        &format!("Ada\nada@example.com\n{PASSWORD}\n{PASSWORD}\n"),
+    ]
+    .concat();
+    let lines: Vec<&str> = full.split_inclusive('\n').collect();
+    // All of them still leaves "Install now?" unanswered.
+    for n in 0..=lines.len() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = hywarp(dir.path(), &[], &lines[..n].concat(), &["setup"]);
+        assert_eq!(
+            ran.err, "error: cannot read the answer: unexpected end of file\n",
+            "after {n} lines"
+        );
+    }
+}
+
+#[test]
+fn crypto_errors() {
+    assert_eq!(
+        crypto_error(hywarp_auth::CryptoError::Randomness),
+        format!(
+            "cannot make a secret: {}",
+            hywarp_auth::CryptoError::Randomness
+        )
+    );
+}
+
+#[test]
+fn terminal_setup_behind_a_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(
+        dir.path(),
+        &[],
+        &setup_answers(&sqlite_step(""), ""),
+        &["setup"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.contains("Listen: 127.0.0.1:18080 behind a proxy\n"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn terminal_setup_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    // Declined at the review.
+    let ran = hywarp(
+        dir.path(),
+        &[],
+        &setup_answers(&sqlite_step(""), "no"),
+        &["setup"],
+    );
+    assert_eq!(
+        ran.err, "error: setup cancelled; nothing was written\n",
+        "{}",
+        ran.out
+    );
+    assert!(!dir.path().join(".env").exists());
+    // Input ends at a line, then at a password.
+    let ran = hywarp(dir.path(), &[], "\n", &["setup"]);
+    assert_eq!(
+        ran.err,
+        "error: cannot read the answer: unexpected end of file\n"
+    );
+    let input = format!("\n\n\n\n{}Ada\na@b.co\n", sqlite_step(""));
+    let ran = hywarp(dir.path(), &[], &input, &["setup"]);
+    assert_eq!(
+        ran.err,
+        "error: cannot read the answer: unexpected end of file\n"
+    );
+    let ran = hywarp(dir.path(), &[], "\n\n\n\nx\n", &["setup"]);
+    assert_eq!(
+        ran.err,
+        "error: cannot read the answer: unexpected end of file\n"
+    );
+    // A terminal that cannot be written to.
+    let mut err = Vec::new();
+    let code = run(Context {
+        args: vec!["hywarp".into(), "setup".into()],
+        env: HashMap::new(),
+        home: dir.path().into(),
+        euid: None,
+        server: (PathBuf::new(), Vec::new()),
+        input: &mut Lines(Box::new(Cursor::new(Vec::new()))),
+        out: &mut Broken,
+        err: &mut err,
+    });
+    assert_eq!(code, 1);
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        "error: cannot write to the terminal: gone\n"
+    );
+    // A configuration that cannot be read.
+    insecure_env(dir.path());
+    let ran = hywarp(dir.path(), &[], "", &["setup"]);
+    assert!(
+        ran.err.contains("must be readable by its owner only"),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn terminal_setup_into_a_used_database() {
+    let t = testkit::sqlite().await;
+    with_user(&t, "ada@example.com").await;
+    let home = tempfile::tempdir().unwrap();
+    let path = t.dir.path().join("test.db").display().to_string();
+    let input = setup_answers(&sqlite_step(&path), "");
+    let dir = home.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&dir, &[], &input, &["setup"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        ran.err,
+        "error: setup failed: that email already has an account in this database\n"
+    );
+    assert!(!home.path().join(".env").exists());
+}
+
+/// Runs `admin reset-password` in a blocking thread.
+async fn reset(t: &TestDb, input: &str, args: &[&str]) -> Ran {
+    let (home, input) = (t.dir.path().to_path_buf(), input.to_string());
+    let args: Vec<String> = ["admin", "reset-password"]
+        .iter()
+        .chain(args)
+        .map(|s| s.to_string())
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        hywarp(&home, &[], &input, &args)
+    })
+    .await
+    .unwrap()
+}
+
+const NEW: &str = "another long password\nanother long password\n";
+
+async fn add_session(t: &TestDb, user_id: i64) {
+    t.db.create_session(&NewSession {
+        token_hash: "hash",
+        user_id,
+        csrf_token: "csrf",
+        mfa_pending: false,
+        now: 1,
+        expires_at: i64::MAX,
+        ip: "127.0.0.1",
+        user_agent: "test",
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_reset() {
+    let t = installed().await;
+    let ada = with_user(&t, "ada@example.com").await;
+    let change = hywarp_db::Change { at: 1, by: None };
+    t.db.set_totp(ada.id, Some("JBSWY3DPEHPK3PXP"), true, &change)
+        .await
+        .unwrap();
+    add_session(&t, ada.id).await;
+    let ran = reset(&t, NEW, &[" ADA@example.com "]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out
+            .ends_with("Password changed for ada@example.com. Sessions ended: 1.\n"),
+        "{}",
+        ran.out
+    );
+    let credentials = t.db.credentials(ada.id).await.unwrap().unwrap();
+    assert!(hywarp_auth::verify_password(
+        &credentials.password_hash,
+        "another long password"
+    ));
+    assert!(credentials.user.totp_enabled);
+    let ran = reset(&t, NEW, &["ada@example.com", "--disable-totp"]).await;
+    assert!(
+        ran.out
+            .ends_with("Sessions ended: 0. Two-factor sign-in is off.\n"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        !t.db
+            .credentials(ada.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .user
+            .totp_enabled
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_resets_are_audited() {
+    let t = installed().await;
+    with_user(&t, "ada@example.com").await;
+    let ran = reset(&t, NEW, &["ada@example.com"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let (events, _) = t.db.list_events(10, 0).await.unwrap();
+    assert_eq!(events[0].action, "password.reset");
+    assert_eq!(events[0].target.as_deref(), Some("ada@example.com"));
+    // A lost event does not undo the reset.
+    t.db.execute_raw_for_tests(
+        "CREATE TRIGGER f BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'fault'); END",
+    )
+    .await;
+    let ran = reset(&t, NEW, &["ada@example.com"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_reset_refusals() {
+    let t = installed().await;
+    with_user(&t, "ada@example.com").await;
+    let ran = reset(&t, NEW, &["bob@example.com"]).await;
+    assert_eq!(ran.err, "error: no account has the email bob@example.com\n");
+    let ran = reset(
+        &t,
+        "one long password\nanother password\n",
+        &["ada@example.com"],
+    )
+    .await;
+    assert_eq!(
+        ran.err,
+        "error: the two passwords differ; nothing was changed\n"
+    );
+    let ran = reset(&t, "short\nshort\n", &["ada@example.com"]).await;
+    assert_eq!(
+        ran.err,
+        "error: the password must be at least 12 characters\n"
+    );
+    let ran = reset(&t, "", &["ada@example.com"]).await;
+    assert_eq!(
+        ran.err,
+        "error: cannot read the answer: unexpected end of file\n"
+    );
+    let ran = reset(&t, "another long password\n", &["ada@example.com"]).await;
+    assert_eq!(
+        ran.err,
+        "error: cannot read the answer: unexpected end of file\n"
+    );
+    let ran = tokio::task::spawn_blocking(|| {
+        let dir = tempfile::tempdir().unwrap();
+        hywarp(dir.path(), &[], NEW, &["admin", "reset-password", "a@b.co"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(ran.err, format!("error: {NOT_SET_UP}\n"));
+    let ran = tokio::task::spawn_blocking(|| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        let env = [("DATABASE_URL", "sqlite://file/x.db")];
+        hywarp(
+            dir.path(),
+            &env,
+            NEW,
+            &["admin", "reset-password", "a@b.co"],
+        )
+    })
+    .await
+    .unwrap();
+    assert!(
+        ran.err
+            .starts_with("error: cannot connect to the database: "),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_reset_failures() {
+    let faults = [
+        (
+            "UPDATE users SET totp_last_step = 'poison'",
+            "cannot read the account: ",
+        ),
+        (
+            "CREATE TRIGGER f BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(ABORT, 'fault'); END",
+            "cannot reset the password: ",
+        ),
+        (
+            "CREATE TRIGGER f BEFORE UPDATE OF totp_secret ON users BEGIN SELECT RAISE(ABORT, 'fault'); END",
+            "cannot reset the password: ",
+        ),
+        (
+            "CREATE TRIGGER f BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'fault'); END",
+            "cannot reset the password: ",
+        ),
+    ];
+    for (fault, expected) in faults {
+        let t = installed().await;
+        let ada = with_user(&t, "ada@example.com").await;
+        add_session(&t, ada.id).await;
+        t.db.execute_raw_for_tests(fault).await;
+        let ran = reset(&t, NEW, &["ada@example.com", "--disable-totp"]).await;
+        assert!(
+            ran.err.starts_with(&format!("error: {expected}")),
+            "{fault}: {}",
+            ran.err
+        );
+    }
+}
+
+#[test]
+fn service_when_nothing_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(dir.path(), &[], "", &["service", "status"]);
+    assert_eq!(
+        (ran.code, ran.out.as_str()),
+        (EXIT_NOT_RUNNING, "not running\n")
+    );
+    let ran = hywarp(dir.path(), &[], "", &["service", "log"]);
+    assert_eq!((ran.code, ran.out.as_str()), (0, ""));
+    let ran = hywarp(dir.path(), &[], "", &["service", "log", "-f"]);
+    assert!(ran.err.starts_with("error: cannot open "), "{}", ran.err);
+    let ran = hywarp(dir.path(), &[], "", &["service", "stop"]);
+    assert_eq!(ran.out, "not running\n");
+    // The program is missing, so starting fails after the stop.
+    let ran = hywarp(dir.path(), &[], "", &["service", "restart"]);
+    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+    let ran = hywarp(
+        dir.path(),
+        &[(SETUP_SECRET_ENV, "given")],
+        "",
+        &["service", "start"],
+    );
+    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+}
+
+#[test]
+fn service_start_when_configured() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(
+        dir.path(),
+        &[("DATABASE_URL", "sqlite://app.db")],
+        "",
+        &["service", "start"],
+    );
+    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+}
+
+#[test]
+fn service_with_a_bad_setup_address_or_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    for (env, message) in [
+        (
+            ("BIND_HOST", "nope"),
+            "error: BIND_HOST must be an IP address\n",
+        ),
+        (("PORT", "0"), "error: PORT must be between 1 and 65535\n"),
+    ] {
+        assert_eq!(
+            hywarp(dir.path(), &[env], "", &["service", "start"]).err,
+            message
+        );
+        assert_eq!(hywarp(dir.path(), &[env], "", &["start"]).err, message);
+    }
+    insecure_env(dir.path());
+    for args in [&["service", "start"][..], &["start"]] {
+        let ran = hywarp(dir.path(), &[], "", args);
+        assert!(
+            ran.err.contains("must be readable by its owner only"),
+            "{}",
+            ran.err
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn service_files_that_cannot_be_read() {
+    if is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    hywarp_service::create_private_dir(&paths.logs_dir()).unwrap();
+    std::fs::write(paths.log_file(), "line\n").unwrap();
+    chmod(&paths.log_file(), 0o000);
+    for args in [&["service", "status"][..], &["service", "log"]] {
+        let ran = hywarp(dir.path(), &[], "", args);
+        assert!(ran.err.starts_with("error: cannot read "), "{}", ran.err);
+    }
+    hywarp_service::create_private_dir(&paths.run_dir()).unwrap();
+    std::fs::write(paths.lock_file(), "").unwrap();
+    chmod(&paths.lock_file(), 0o000);
+    for args in [&["service", "status"][..], &["service", "restart"]] {
+        let ran = hywarp(dir.path(), &[], "", args);
+        assert!(ran.err.starts_with("error: cannot open "), "{}", ran.err);
+    }
+}
+
+#[test]
+fn start_failures() {
+    // The lock is held, here by this test.
+    let dir = tempfile::tempdir().unwrap();
+    let lock = hywarp_service::hold(&Paths::new(dir.path())).unwrap();
+    let ran = hywarp(dir.path(), &[], "", &["start"]);
+    assert!(ran.err.starts_with("error: already running"), "{}", ran.err);
+    drop(lock);
+    // The database cannot be opened; the log level is not a filter.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    let env = [("DATABASE_URL", "sqlite://file/x.db"), ("LOG_LEVEL", "[[[")];
+    let ran = hywarp(dir.path(), &env, "", &["start"]);
+    assert!(
+        ran.err
+            .starts_with("error: cannot connect to the database: "),
+        "{}",
+        ran.err
+    );
+    // The port is taken.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let ran = hywarp(dir.path(), &[("PORT", &port)], "", &["start"]);
+    assert!(
+        ran.out
+            .starts_with("Setup required. Open http://127.0.0.1:"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.err
+            .starts_with(&format!("error: cannot listen on 127.0.0.1:{port}: ")),
+        "{}",
+        ran.err
+    );
+}
+
+/// A free port below the ephemeral range, so the operating system does not
+/// hand it to another socket between this check and the server's bind.
+/// Each test process takes its own block of ports.
+fn free_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let base = 20_000 + (std::process::id() % 400) * 50;
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 50;
+        let port = u16::try_from(base + n).unwrap();
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// `GET path` on a local port, answered with the status line and body.
+/// Waits up to 30 seconds for the server to listen.
+fn get(port: u16, path: &str) -> String {
+    use std::io::Read;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut stream = loop {
+        match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break stream,
+            Err(err) => {
+                assert!(std::time::Instant::now() < deadline, "{err}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// Runs `hywarp start` on a thread, checks `path` answers with `expected`,
+/// then asks the server to stop and returns what it printed.
+fn serve_once(home: &Path, env: &[(&str, &str)], path: &str, expected: &str) -> Ran {
+    let port = free_port().to_string();
+    let mut env: Vec<(String, String)> = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    env.push(("PORT".into(), port.clone()));
+    let dir = home.to_path_buf();
+    let server = std::thread::spawn(move || {
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        hywarp(&dir, &env, "", &["start"])
+    });
+    let answer = get(port.parse().unwrap(), path);
+    assert!(
+        answer.starts_with("HTTP/1.1 200") && answer.ends_with(expected),
+        "{answer}"
+    );
+    std::fs::write(Paths::new(home).stop_file(), "").unwrap();
+    server.join().unwrap()
+}
+
+#[test]
+fn the_setup_wizard_in_the_foreground() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = serve_once(
+        dir.path(),
+        &[],
+        "/api/v1/setup/status",
+        r#"{"setup_required":true}"#,
+    );
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out
+            .starts_with("Setup required. Open http://127.0.0.1:"),
+        "{}",
+        ran.out
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configured_server_in_the_foreground() {
+    let t = installed().await;
+    let home = t.dir.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || {
+        serve_once(&home, &[], "/readyz", r#"{"status":"ready"}"#)
+    })
+    .await
+    .unwrap();
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (0, "", ""));
+}
+
+#[test]
+fn the_background_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let binary = real_binary();
+    let port = free_port().to_string();
+    let home_env = home.display().to_string();
+    // The server gets only this environment: its home, its port, and where
+    // coverage runs collect profiles.
+    let profile = std::env::var("LLVM_PROFILE_FILE").unwrap_or_default();
+    let env = [
+        ("PORT", port.as_str()),
+        (HOME_ENV, home_env.as_str()),
+        ("LLVM_PROFILE_FILE", profile.as_str()),
+    ];
+    let service = |args: &[&str]| hywarp_full(home, &env, None, "", args, &binary);
+    let ran = service(&["service", "start"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.starts_with("started (pid ") && ran.out.contains("Setup required."),
+        "{}",
+        ran.out
+    );
+    let ran = service(&["service", "start"]);
+    assert!(
+        ran.out.starts_with("already running (pid ") && !ran.out.contains("Setup required"),
+        "{}",
+        ran.out
+    );
+    let ran = service(&["service", "status"]);
+    assert_eq!(ran.code, 0);
+    assert!(
+        ran.out.starts_with("running (pid ") && ran.out.contains("last log line: "),
+        "{}",
+        ran.out
+    );
+    let ran = service(&["service", "log", "-n", "2"]);
+    assert_eq!(ran.out.lines().count(), 2, "{}", ran.out);
+    let ran = service(&["service", "restart"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.starts_with("stopped (pid ") && ran.out.contains("\nstarted (pid "),
+        "{}",
+        ran.out
+    );
+    // Following the log ends when the server stops.
+    let follower = {
+        let (home, binary) = (home.to_path_buf(), binary.clone());
+        std::thread::spawn(move || {
+            hywarp_full(&home, &[], None, "", &["service", "log", "-f"], &binary)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    let ran = service(&["service", "stop"]);
+    assert!(ran.out.starts_with("stopped (pid "), "{}", ran.out);
+    let followed = follower.join().unwrap();
+    assert_eq!(followed.code, 0);
+    assert!(
+        followed.out.contains("stopping reason=\"signal 15\""),
+        "{}",
+        followed.out
+    );
+    let ran = service(&["service", "status"]);
+    assert_eq!(ran.code, EXIT_NOT_RUNNING);
+}

@@ -1,0 +1,47 @@
+import {
+  LayoutDashboard,
+  Palette,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Users,
+} from 'lucide-react'
+import { auditNavItem } from '@/features/audit/nav'
+import { tokensNavItem } from '@/features/tokens/nav'
+import { type NavGroup } from './types'
+
+export const navGroups: NavGroup[] = [
+  {
+    title: 'General',
+    items: [
+      { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
+      { title: 'Users', url: '/users', icon: Users, adminOnly: true },
+      auditNavItem,
+      tokensNavItem,
+    ],
+  },
+  {
+    title: 'Other',
+    items: [
+      {
+        title: 'Settings',
+        icon: Settings,
+        items: [
+          { title: 'Profile', url: '/settings', icon: UserCog },
+          { title: 'Security', url: '/settings/account', icon: ShieldCheck },
+          { title: 'Appearance', url: '/settings/appearance', icon: Palette },
+        ],
+      },
+    ],
+  },
+]
+
+/** The navigation a user may see: admin-only entries are dropped for members. */
+export function visibleNavGroups(isAdmin: boolean): NavGroup[] {
+  return navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => isAdmin || !item.adminOnly),
+    }))
+    .filter((group) => group.items.length > 0)
+}

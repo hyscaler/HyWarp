@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "hywarp-setup"
+description = "The first-run setup steps, shared by the browser and terminal wizards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hywarp-auth.workspace = true
+hywarp-config.workspace = true
+hywarp-db.workspace = true
+
+[dev-dependencies]
+hywarp-db = { workspace = true, features = ["testkit"] }
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

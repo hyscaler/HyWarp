@@ -1,0 +1,58 @@
+# Security model
+
+Security is the first priority (ADR 0005). When it conflicts with convenience, speed or compatibility, security wins.
+
+## Rules for code
+
+- `unsafe_code` is forbidden in every crate
+- No `unwrap`, `expect`, `panic`, indexing or string slicing in shipped code (the clippy deny list); a malformed input is an error, never a crash
+- SQL is only ever a `&'static str` with bound parameters. sqlx's `query()` only accepts static strings, so string-built SQL does not compile
+- Secrets (passwords, database URLs, tokens) never reach logs or error messages; `Secret` has a redacted `Debug`, and `masked()` hides URL passwords
+- Every parser of untrusted input has a fuzz target in `fuzz/`
+- A new dependency needs `cargo vet` (an audit, an imported one, or an exemption with a reason), and `cargo deny` keeps licenses permissive, sources to crates.io and advisories at zero
+
+## The installation
+
+- The server refuses to run as root
+- Umask 077: every file and folder it creates is its user's only. `.env` must be 0600 or the server refuses to start
+- `BIND_HOST` defaults to `127.0.0.1`: nothing is reachable from outside until someone decides it should be
+- The setup wizard needs a one-time secret printed on the server, so a fresh installation exposed to a network cannot be claimed by whoever finds it first
+
+## Accounts and sessions
+
+| Control | Detail |
+| --- | --- |
+| Passwords | Argon2id (19 MiB, 2 passes), 12 to 256 characters, checked off the async runtime. Unknown emails are checked against a dummy hash, so timing does not reveal which accounts exist |
+| Sessions | 32 random bytes in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` over HTTPS; the database keeps only its SHA-256. Sliding expiry (`SESSION_TTL_HOURS`, default a week), and never longer than `SESSION_MAX_DAYS` from sign-in (default 30 days) |
+| CSRF | A separate 32-byte token per session, returned at sign-in and required in `X-CSRF-Token` on every unsafe method, compared in constant time |
+| Rate limits | Per 15 minutes: 20 failed logins per address, 5 per account, 5 wrong TOTP codes per pending login, 5 wrong setup secrets per address |
+| Sign-up | Every attempt counts: 5 per address per 15 minutes. New accounts are members. Without SMTP a taken email answers `409`, which tells the address is registered; with SMTP every sign-up answers `202` alike and the account confirms its email before signing in |
+| Email links | Password resets (an hour) and email confirmations (two days) carry 32 random bytes, stored as their SHA-256 and used once. Asking for a reset answers `202` either way and sends in the background, so neither the answer nor its timing tells whether an email has an account. A reset ends every session |
+| Audit log | Sign-ins (failed ones too), sign-outs, password and two-factor changes, account changes and setup are recorded with who, what and the address; events are never changed or deleted. A failed write is logged and does not undo the action |
+| API tokens | 32 random bytes after a `hywarp_` prefix, shown once; only the SHA-256 is stored. A token acts as its owner and follows the two-factor policy; it cannot make more tokens. Revoking keeps the row with who and when; optional expiry up to ten years |
+| Metrics | Off unless `METRICS_TOKEN` (32 characters or more) is set; the token is compared in constant time. Labels hold route patterns, never paths, IDs or user data |
+| Single sign-on | OpenID Connect authorization code flow with PKCE (S256), a random state (single use, ten minutes) and nonce. The ID token comes straight from the token endpoint over verified TLS, so its claims are checked (issuer, audience, expiry, nonce) and its signature is not (ADR 0010). The issuer and its endpoints must be HTTPS. Accounts match by verified email only; new ones only with `OIDC_CREATE_USERS`. TOTP still applies. Failures redirect with a code, never details |
+| Two-factor policy | `TOTP_POLICY` in `hywarp-http` (optional, admins or everyone), set when the project is made. A user it covers cannot turn TOTP off, and until it is on reaches only the session, sign-out and TOTP setup |
+| TOTP | RFC 6238, SHA-1, 6 digits, 30 seconds, one step of drift; a code is never accepted twice. A password-checked login waits at most 5 minutes for its code |
+| Changes | Changing a password ends every other session; disabling a user ends all of theirs; admins cannot demote, disable or delete themselves, so at least one admin always remains |
+| Recovery | `hywarp admin reset-password` on the server, which needs shell access as the installation's user |
+
+## HTTP
+
+- Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS
+- API responses are `Cache-Control: no-store`
+- Request bodies are limited to 64 KiB
+- `X-Forwarded-For` is trusted only with `BEHIND_PROXY=true`
+- Errors never include internal detail; a `500` is logged on the server and answered generically
+
+## Supply chain
+
+Every change passes, before it is pushed: rustfmt, clippy with the deny list, the SPDX check, `cargo deny`, `cargo audit`, `cargo vet`, gitleaks over the whole history, `npm audit` for production dependencies, 100% coverage, mutation testing of changed code, and the fuzz targets. Release archives carry an SBOM and checksums.
+
+CI runs the same gates again on every `test-*` and `vX.Y.Z` tag.
+
+Accepted advisories are listed with their reason in `deny.toml` (and mirrored in `.cargo/audit.toml`) and removed as soon as a fix can be used.
+
+## Reporting
+
+See [SECURITY.md](../SECURITY.md).

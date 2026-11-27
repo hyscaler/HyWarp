@@ -1,0 +1,10 @@
+.git
+target
+fuzz/target
+frontend/node_modules
+frontend/dist
+frontend/coverage
+.env
+run
+logs
+data

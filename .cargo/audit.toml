@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# cargo-audit policy; keep in step with [advisories] in deny.toml, which
+# gives each reason.
+[advisories]
+ignore = ["RUSTSEC-2026-0459"]

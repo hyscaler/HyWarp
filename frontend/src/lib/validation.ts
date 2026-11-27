@@ -1,0 +1,132 @@
+import { z } from 'zod'
+import type { SetupDatabaseInput } from '@/api/types'
+import { databaseServers } from './database-servers'
+
+export const PASSWORD_MIN = 12
+export const PASSWORD_MAX = 256
+
+export const passwordSchema = z
+  .string()
+  .min(PASSWORD_MIN, `Use at least ${PASSWORD_MIN} characters.`)
+  .max(PASSWORD_MAX, `Use at most ${PASSWORD_MAX} characters.`)
+
+export const emailSchema = z.email('Enter a valid email address.')
+
+export const nameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name.')
+  .max(100, 'Use at most 100 characters.')
+
+export const totpCodeSchema = z
+  .string()
+  .regex(/^\d{6}$/, 'Enter the 6-digit code.')
+
+export const roleSchema = z.enum(['admin', 'member'])
+
+export const signInSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Enter your password.'),
+})
+
+export const totpFormSchema = z.object({ code: totpCodeSchema })
+
+export const unlockSchema = z.object({
+  secret: z.string().trim().min(1, 'Enter the access secret.'),
+})
+
+export const setupServerSchema = z.object({
+  public_url: z
+    .url({ protocol: /^https?$/, error: 'Enter an http or https URL.' })
+    .transform((url) => url.replace(/\/+$/, '')),
+  bind_host: z.string().trim().min(1, 'Enter the address to listen on.'),
+  port: z.coerce
+    .number<string | number>('Enter a port number.')
+    .int('Enter a whole number.')
+    .min(1, 'Use a port between 1 and 65535.')
+    .max(65535, 'Use a port between 1 and 65535.'),
+  behind_proxy: z.boolean(),
+})
+
+export const setupDatabaseSchema = z
+  .object({
+    kind: z.enum(['sqlite', 'postgres']),
+    url: z.string().trim(),
+    path: z.string().trim(),
+  })
+  .superRefine((v, ctx) => {
+    const server = databaseServers.find((s) => s.kind === v.kind)
+    if (server && !server.pattern.test(v.url)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: `Start with ${server.start}`,
+      })
+    }
+    if (v.kind === 'sqlite' && v.path.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['path'],
+        message: 'Enter a file path.',
+      })
+    }
+  })
+
+/** The request body for the chosen kind, without the unused field. */
+export function toDatabaseInput(
+  values: z.infer<typeof setupDatabaseSchema>
+): SetupDatabaseInput {
+  return values.kind === 'sqlite'
+    ? { kind: 'sqlite', path: values.path }
+    : { kind: values.kind, url: values.url }
+}
+
+export const setupAdminSchema = z
+  .object({
+    name: nameSchema,
+    email: emailSchema,
+    password: passwordSchema,
+    confirm_password: z.string(),
+  })
+  .refine((v) => v.password === v.confirm_password, {
+    path: ['confirm_password'],
+    message: 'The passwords do not match.',
+  })
+
+export const profileSchema = z.object({ name: nameSchema })
+
+export const changePasswordSchema = z
+  .object({
+    current_password: z.string().min(1, 'Enter your current password.'),
+    new_password: passwordSchema,
+    confirm_password: z.string(),
+  })
+  .refine((v) => v.new_password === v.confirm_password, {
+    path: ['confirm_password'],
+    message: 'The passwords do not match.',
+  })
+
+export const totpDisableSchema = z.object({
+  password: z.string().min(1, 'Enter your password.'),
+})
+
+export const createUserSchema = z.object({
+  name: nameSchema,
+  email: emailSchema,
+  role: roleSchema,
+  password: passwordSchema,
+})
+
+export const editUserSchema = z.object({
+  name: nameSchema,
+  role: roleSchema,
+  disabled: z.boolean(),
+})
+
+export type SignInValues = z.infer<typeof signInSchema>
+export type SetupServerValues = z.input<typeof setupServerSchema>
+export type SetupDatabaseValues = z.infer<typeof setupDatabaseSchema>
+export type SetupAdminValues = z.infer<typeof setupAdminSchema>
+export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
+export type CreateUserValues = z.infer<typeof createUserSchema>
+export type EditUserValues = z.infer<typeof editUserSchema>

@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use std::net::Ipv6Addr;
+
+fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn home() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+#[cfg(unix)]
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn secrets_never_print() {
+    let secret = Secret::new("hunter2");
+    assert_eq!(format!("{secret:?}"), "Secret([redacted])");
+    assert_eq!(secret.expose(), "hunter2");
+}
+
+#[test]
+fn no_configuration_means_setup_mode() {
+    let dir = home();
+    assert_eq!(load(dir.path(), &HashMap::new()), Ok(None));
+    // Other keys alone are not a configuration.
+    assert_eq!(load(dir.path(), &env(&[("PORT", "9000")])), Ok(None));
+}
+
+#[test]
+fn defaults() {
+    let dir = home();
+    let config = load(
+        dir.path(),
+        &env(&[("DATABASE_URL", "sqlite://data/app.db")]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(config.database.kind(), DatabaseKind::Sqlite);
+    assert_eq!(
+        config.database.url().expose(),
+        format!("sqlite://{}", dir.path().join("data/app.db").display())
+    );
+    assert_eq!(config.server.bind_host, IpAddr::from([127, 0, 0, 1]));
+    assert_eq!(config.server.port, 8080);
+    assert!(!config.server.behind_proxy);
+    assert_eq!(config.server.public_url.as_str(), "http://127.0.0.1:8080");
+    assert!(!config.server.public_url.is_https());
+    assert_eq!(config.log_format, LogFormat::Json);
+    assert_eq!(config.log_level, "info");
+    assert_eq!(
+        config.session_ttl,
+        Duration::from_secs(DEFAULT_SESSION_TTL_HOURS * 3600)
+    );
+    assert_eq!(
+        config.session_max,
+        Duration::from_secs(DEFAULT_SESSION_MAX_DAYS * 86_400)
+    );
+}
+
+#[test]
+fn every_key() {
+    let dir = home();
+    let config = load(
+        dir.path(),
+        &env(&[
+            ("DATABASE_URL", "sqlite:///var/lib/app.db"),
+            ("BIND_HOST", "::1"),
+            ("PORT", "9000"),
+            ("BEHIND_PROXY", "true"),
+            ("PUBLIC_URL", "https://app.example.com/"),
+            ("LOG_FORMAT", "text"),
+            ("LOG_LEVEL", "debug,sqlx=warn"),
+            ("SESSION_TTL_HOURS", "2"),
+            ("SESSION_MAX_DAYS", "3"),
+            ("METRICS_TOKEN", "a metrics token of thirty-two chars"),
+            ("SMTP_URL", "smtps://app:pw@mail.example.com:465"),
+            ("SMTP_FROM", "App <no-reply@example.com>"),
+        ]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(config.database.kind(), DatabaseKind::Sqlite);
+    assert_eq!(config.server.bind_host, IpAddr::from(Ipv6Addr::LOCALHOST));
+    assert_eq!(config.server.port, 9000);
+    assert!(config.server.behind_proxy);
+    assert_eq!(config.server.public_url.as_str(), "https://app.example.com");
+    assert!(config.server.public_url.is_https());
+    assert_eq!(config.log_format, LogFormat::Text);
+    assert_eq!(config.log_level, "debug,sqlx=warn");
+    assert_eq!(config.session_ttl, Duration::from_secs(7200));
+    assert_eq!(config.session_max, Duration::from_secs(3 * 86_400));
+    let mail = config.mail.as_ref().unwrap();
+    assert_eq!(mail.url.expose(), "smtps://app:pw@mail.example.com:465");
+    assert_eq!(mail.from, "App <no-reply@example.com>");
+    assert_eq!(
+        config.metrics_token.as_ref().map(Secret::expose),
+        Some("a metrics token of thirty-two chars")
+    );
+}
+
+#[test]
+fn default_public_urls() {
+    assert_eq!(
+        default_public_url(IpAddr::from(Ipv6Addr::LOCALHOST), 80),
+        "http://[::1]:80"
+    );
+    // Every address: users reach it on loopback, not 0.0.0.0.
+    assert_eq!(
+        default_public_url(IpAddr::from(Ipv6Addr::UNSPECIFIED), 80),
+        "http://[::1]:80"
+    );
+    assert_eq!(
+        default_public_url(IpAddr::from([0, 0, 0, 0]), 8080),
+        "http://127.0.0.1:8080"
+    );
+    assert_eq!(
+        default_public_url(IpAddr::from([10, 0, 0, 5]), 8080),
+        "http://10.0.0.5:8080"
+    );
+}
+
+#[test]
+fn invalid_values_name_the_key() {
+    let dir = home();
+    let cases = [
+        (
+            "DATABASE_URL",
+            "redis://x",
+            &*format!("DATABASE_URL must start with {SCHEMES}").leak(),
+        ),
+        ("BIND_HOST", "localhost", "BIND_HOST must be an IP address"),
+        (
+            "SESSION_MAX_DAYS",
+            "0",
+            "SESSION_MAX_DAYS must be between 1 and 3650",
+        ),
+        (
+            "METRICS_TOKEN",
+            "short",
+            "METRICS_TOKEN must be at least 32 characters",
+        ),
+        ("PORT", "0", "PORT must be between 1 and 65535"),
+        ("PORT", "70000", "PORT must be between 1 and 65535"),
+        (
+            "BEHIND_PROXY",
+            "maybe",
+            "BEHIND_PROXY must be true or false",
+        ),
+        (
+            "PUBLIC_URL",
+            "ftp://x",
+            "PUBLIC_URL must start with http:// or https://",
+        ),
+        ("LOG_FORMAT", "xml", "LOG_FORMAT must be json or text"),
+        (
+            "SESSION_TTL_HOURS",
+            "0",
+            "SESSION_TTL_HOURS must be between 1 and 8760",
+        ),
+        (
+            "SESSION_TTL_HOURS",
+            "x",
+            "SESSION_TTL_HOURS must be between 1 and 8760",
+        ),
+    ];
+    for (key, value, message) in cases {
+        let mut vars = env(&[("DATABASE_URL", "sqlite://app.db")]);
+        vars.insert(key.into(), value.into());
+        let err = load(dir.path(), &vars).unwrap_err();
+        assert_eq!(err.to_string(), message, "{key}={value}");
+    }
+}
+
+#[test]
+fn blank_database_url_is_missing() {
+    let dir = home();
+    let err = load(dir.path(), &env(&[("DATABASE_URL", "  ")])).unwrap_err();
+    assert_eq!(err, ConfigError::Missing("DATABASE_URL"));
+    assert_eq!(err.to_string(), "DATABASE_URL is not set");
+}
+
+#[test]
+fn booleans() {
+    for (value, expected) in [
+        ("1", true),
+        ("yes", true),
+        ("on", true),
+        ("0", false),
+        ("no", false),
+        ("off", false),
+        ("false", false),
+    ] {
+        assert_eq!(parse_bool(Some(value)), Ok(expected), "{value}");
+    }
+}
+
+#[test]
+fn database_urls() {
+    let home = Path::new("/srv/app");
+    let pg = Database::parse("postgresql://u:p@h/db", home).unwrap();
+    assert_eq!(pg.kind(), DatabaseKind::Postgres);
+    assert_eq!(
+        Database::parse("postgres://", home).unwrap_err(),
+        "has no host"
+    );
+    assert_eq!(
+        Database::parse("postgres:///db", home).unwrap_err(),
+        "has no host"
+    );
+    let absolute = Database::parse("sqlite:///var/lib/app.db?mode=rwc", home).unwrap();
+    assert_eq!(absolute.url().expose(), "sqlite:///var/lib/app.db");
+    assert_eq!(
+        Database::parse("sqlite://", home).unwrap_err(),
+        "has no file path"
+    );
+}
+
+#[test]
+fn masking() {
+    let home = Path::new("/srv");
+    let cases = [
+        (
+            "postgres://app:s3cret@db:5432/app",
+            "postgres://app:***@db:5432/app",
+        ),
+        ("postgres://app@db/app", "postgres://app@db/app"),
+        ("postgres://db", "postgres://db"),
+        ("postgres://a:b@db", "postgres://a:***@db"),
+        ("sqlite://x.db", "sqlite:///srv/x.db"),
+    ];
+    for (url, masked) in cases {
+        assert_eq!(
+            Database::parse(url, home).unwrap().masked(),
+            masked,
+            "{url}"
+        );
+    }
+    let odd = Database {
+        kind: DatabaseKind::Sqlite,
+        url: Secret::new("no-scheme"),
+    };
+    assert_eq!(odd.masked(), "no-scheme");
+}
+
+#[test]
+fn public_urls() {
+    assert!(PublicUrl::parse("http://[::1]:8080").is_ok());
+    assert_eq!(PublicUrl::parse("https://").unwrap_err(), "has no host");
+    for bad in [
+        "https://a.com/path",
+        "https://a.com?q",
+        "https://u@a.com",
+        "https://a b",
+    ] {
+        assert_eq!(
+            PublicUrl::parse(bad).unwrap_err(),
+            "must be a scheme, a host and an optional port, with no path",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn environment_wins_over_the_file() {
+    let dir = home();
+    let path = write_env(
+        dir.path(),
+        &[
+            ("DATABASE_URL", "sqlite://a.db".into()),
+            ("PORT", "9001".into()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(path, dir.path().join(".env"));
+    let config = load(dir.path(), &env(&[("PORT", "9002")]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.server.port, 9002);
+    let config = load(dir.path(), &HashMap::new()).unwrap().unwrap();
+    assert_eq!(config.server.port, 9001);
+}
+
+#[test]
+fn written_values_read_back_exactly() {
+    let dir = home();
+    let tricky = "sqlite://p'a$HOME\"b#c d\\e.db";
+    write_env(
+        dir.path(),
+        &[
+            ("DATABASE_URL", tricky.into()),
+            ("LOG_LEVEL", String::new()),
+        ],
+    )
+    .unwrap();
+    let values = read_env_file(&dir.path().join(".env")).unwrap().unwrap();
+    assert_eq!(values.get("DATABASE_URL").map(String::as_str), Some(tricky));
+    assert_eq!(values.get("LOG_LEVEL").map(String::as_str), Some(""));
+}
+
+#[test]
+fn control_characters_are_refused() {
+    let dir = home();
+    let err = write_env(dir.path(), &[("PUBLIC_URL", "a\nb".into())]).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "PUBLIC_URL must not contain control characters"
+    );
+    assert!(!dir.path().join(".env").exists());
+}
+
+#[test]
+fn write_failure_is_reported() {
+    let dir = home();
+    let missing = dir.path().join("missing");
+    let err = write_env(&missing, &[("PORT", "1".into())]).unwrap_err();
+    assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+    assert!(
+        err.to_string()
+            .starts_with(&missing.join(".env").display().to_string())
+    );
+}
+
+#[test]
+fn unreadable_env_is_reported() {
+    let dir = home();
+    // A folder named .env cannot be parsed as a file.
+    std::fs::create_dir(dir.path().join(".env")).unwrap();
+    #[cfg(unix)]
+    chmod(&dir.path().join(".env"), 0o700);
+    let err = load(dir.path(), &HashMap::new()).unwrap_err();
+    assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+}
+
+#[test]
+fn malformed_env_is_reported() {
+    let dir = home();
+    write_env(dir.path(), &[("PORT", "1".into())]).unwrap();
+    let path = dir.path().join(".env");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("BROKEN='unterminated\n");
+    std::fs::write(&path, text).unwrap();
+    let err = load(dir.path(), &HashMap::new()).unwrap_err();
+    assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn env_readable_by_others_is_refused() {
+    let dir = home();
+    let path = write_env(dir.path(), &[("DATABASE_URL", "sqlite://a.db".into())]).unwrap();
+    chmod(&path, 0o644);
+    let err = load(dir.path(), &HashMap::new()).unwrap_err();
+    assert_eq!(
+        err,
+        ConfigError::InsecurePermissions {
+            path: path.clone(),
+            mode: 0o644
+        }
+    );
+    assert!(err.to_string().contains("mode 644"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_folder_is_reported() {
+    let dir = home();
+    let inner = dir.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    chmod(&inner, 0o000);
+    let err = load(&inner, &HashMap::new());
+    chmod(&inner, 0o700);
+    // Root ignores mode bits; everyone else gets the error.
+    if let Err(err) = err {
+        assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_env_file_is_reported() {
+    let dir = home();
+    let path = write_env(dir.path(), &[("DATABASE_URL", "sqlite://a.db".into())]).unwrap();
+    chmod(&path, 0o000);
+    // Root ignores mode bits; everyone else gets the error.
+    let root = std::fs::read(&path).is_ok();
+    let result = load(dir.path(), &HashMap::new());
+    chmod(&path, 0o600);
+    if root {
+        return;
+    }
+    assert!(matches!(result, Err(ConfigError::Io { .. })), "{result:?}");
+}
+
+#[test]
+fn mail_settings_come_in_pairs() {
+    let dir = home();
+    for (vars, message) in [
+        (
+            vec![("SMTP_URL", "smtp://localhost:25")],
+            "SMTP_FROM is needed with SMTP_URL",
+        ),
+        (
+            vec![("SMTP_FROM", "a@example.com")],
+            "SMTP_URL is needed with SMTP_FROM",
+        ),
+        (
+            vec![
+                ("SMTP_URL", "http://mail.example.com"),
+                ("SMTP_FROM", "a@example.com"),
+            ],
+            "SMTP_URL must start with smtp:// or smtps://",
+        ),
+        (
+            vec![("SMTP_URL", "smtp://localhost:25"), ("SMTP_FROM", "nobody")],
+            "SMTP_FROM must be an email address, such as App <no-reply@example.com>",
+        ),
+    ] {
+        let mut env = env(&[("DATABASE_URL", "sqlite://a.db")]);
+        for (k, v) in vars {
+            env.insert(k.into(), v.into());
+        }
+        let err = load(dir.path(), &env).unwrap_err();
+        assert_eq!(err.to_string(), message);
+    }
+    let config = load(dir.path(), &env(&[("DATABASE_URL", "sqlite://a.db")]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.mail, None);
+}
+
+#[test]
+fn single_sign_on_settings() {
+    let dir = home();
+    let with = |pairs: &[(&str, &str)]| {
+        let mut vars = env(&[("DATABASE_URL", "sqlite://a.db")]);
+        for (k, v) in pairs {
+            vars.insert((*k).into(), (*v).into());
+        }
+        load(dir.path(), &vars)
+    };
+    let full = [
+        ("OIDC_ISSUER", "https://id.example.com/"),
+        ("OIDC_CLIENT_ID", "app"),
+        ("OIDC_CLIENT_SECRET", "s3cret"),
+    ];
+    let sso = with(&full).unwrap().unwrap().sso.unwrap();
+    assert_eq!(sso.issuer, "https://id.example.com");
+    assert_eq!(sso.name, "Single sign-on");
+    assert!(!sso.create_users);
+    let mut named = full.to_vec();
+    named.extend([
+        ("OIDC_NAME", "Company login"),
+        ("OIDC_CREATE_USERS", "true"),
+        ("OIDC_ISSUER", "http://127.0.0.1:9000"),
+    ]);
+    let sso = with(&named).unwrap().unwrap().sso.unwrap();
+    assert_eq!(
+        (sso.name.as_str(), sso.create_users),
+        ("Company login", true)
+    );
+    assert_eq!(with(&[]).unwrap().unwrap().sso, None);
+    for (pairs, message) in [
+        (
+            vec![("OIDC_ISSUER", "https://id.example.com")],
+            "OIDC_ISSUER goes with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, all three or none",
+        ),
+        (
+            vec![
+                ("OIDC_ISSUER", "http://id.example.com"),
+                ("OIDC_CLIENT_ID", "a"),
+                ("OIDC_CLIENT_SECRET", "s"),
+            ],
+            "OIDC_ISSUER must start with https://",
+        ),
+    ] {
+        assert_eq!(with(&pairs).unwrap_err().to_string(), message);
+    }
+    let mut bad = full.to_vec();
+    bad.push(("OIDC_CREATE_USERS", "maybe"));
+    assert_eq!(
+        with(&bad).unwrap_err().to_string(),
+        "OIDC_CREATE_USERS must be true or false"
+    );
+}

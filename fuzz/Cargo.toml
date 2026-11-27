@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Fuzz targets, one per parser of untrusted input (docs/SECURITY_MODEL.md).
+# Needs nightly and cargo-fuzz:
+#   cargo +nightly fuzz run config_values
+# CI runs each target for a fixed time on test and release tags (.github/workflows/ci.yml, job fuzz).
+[package]
+name = "hywarp-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+libfuzzer-sys = "0.4"
+hywarp-auth = { path = "../crates/hywarp-auth" }
+hywarp-config = { path = "../crates/hywarp-config" }
+hywarp-http = { path = "../crates/hywarp-http" }
+hywarp-setup = { path = "../crates/hywarp-setup" }
+
+# Not part of the main workspace: it needs nightly.
+[workspace]
+
+[[bin]]
+name = "config_values"
+path = "fuzz_targets/config_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cookies"
+path = "fuzz_targets/cookies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "totp"
+path = "fuzz_targets/totp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "setup_answers"
+path = "fuzz_targets/setup_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tokens"
+path = "fuzz_targets/tokens.rs"
+test = false
+doc = false
+bench = false

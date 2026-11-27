@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! In-process tests of every route through the real router.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+use axum::body::Body as AxumBody;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use hywarp_db::testkit::{self, TestDb};
+use hywarp_db::{NewUser, Role};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::*;
+
+mod api;
+mod audit;
+mod email;
+mod faults;
+mod history;
+mod metrics;
+mod policy;
+mod setup_flow;
+mod sign_up;
+mod soft_delete;
+mod sso;
+mod tokens;
+mod units;
+
+pub(crate) const START: i64 = 1_700_000_000;
+pub(crate) const PASSWORD: &str = "correct horse battery";
+
+/// A clock tests move by hand, and randomness they can turn off.
+pub(crate) struct TestClock(Arc<AtomicI64>, Arc<AtomicBool>);
+
+impl TestClock {
+    pub(crate) fn new() -> (TestClock, Runtime) {
+        let now = Arc::new(AtomicI64::new(START));
+        let broken = Arc::new(AtomicBool::new(false));
+        let (seen, off) = (now.clone(), broken.clone());
+        let runtime = Runtime {
+            clock: Arc::new(move || seen.load(Ordering::SeqCst)),
+            random: Arc::new(move |buf| {
+                if off.load(Ordering::SeqCst) {
+                    Err(hywarp_auth::CryptoError::Randomness)
+                } else {
+                    hywarp_auth::fill_random(buf)
+                }
+            }),
+            totp_policy: TotpPolicy::Optional,
+        };
+        (TestClock(now, broken), runtime)
+    }
+
+    pub(crate) fn break_randomness(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn advance(&self, seconds: i64) {
+        self.0.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub(crate) fn now(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// What a call answered.
+pub(crate) struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub bytes: Vec<u8>,
+}
+
+impl Answer {
+    pub(crate) fn json(&self) -> Value {
+        serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
+    }
+
+    pub(crate) fn header(&self, name: header::HeaderName) -> &str {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    }
+}
+
+/// A browser: keeps cookies and the CSRF token.
+pub(crate) struct Client {
+    pub router: Router,
+    pub cookies: HashMap<String, String>,
+    pub csrf: Option<String>,
+    pub ip: &'static str,
+}
+
+impl Client {
+    pub(crate) fn new(router: Router) -> Client {
+        Client {
+            router,
+            cookies: HashMap::new(),
+            csrf: None,
+            ip: "10.0.0.1",
+        }
+    }
+
+    pub(crate) async fn call(&mut self, method: Method, path: &str, body: Option<Value>) -> Answer {
+        self.call_with(method, path, body, &[]).await
+    }
+
+    pub(crate) async fn call_with(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        extra: &[(&str, &str)],
+    ) -> Answer {
+        let mut builder = Request::builder().method(method).uri(path);
+        if !self.cookies.is_empty() {
+            let cookie = self
+                .cookies
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            builder = builder.header(header::COOKIE, cookie);
+        }
+        if let Some(csrf) = &self.csrf {
+            builder = builder.header("x-csrf-token", csrf);
+        }
+        for (name, value) in extra {
+            builder = builder.header(*name, *value);
+        }
+        let body = match body {
+            Some(body) => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                AxumBody::from(body.to_string())
+            }
+            None => AxumBody::empty(),
+        };
+        let mut request = builder.body(body).unwrap();
+        let addr: std::net::SocketAddr = format!("{}:5000", self.ip).parse().unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        for value in headers.get_all(header::SET_COOKIE) {
+            let text = value.to_str().unwrap();
+            let (pair, _) = text.split_once(';').unwrap();
+            let (name, value) = pair.split_once('=').unwrap();
+            if text.contains("Max-Age=0") {
+                self.cookies.remove(name);
+            } else {
+                self.cookies.insert(name.into(), value.into());
+            }
+        }
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        let answer = Answer {
+            status,
+            headers,
+            bytes,
+        };
+        if let Some(csrf) = answer.json().get("csrf_token").and_then(Value::as_str) {
+            self.csrf = Some(csrf.to_string());
+        }
+        answer
+    }
+}
+
+/// A configured application over a fresh SQLite database.
+pub(crate) struct World {
+    pub app: App,
+    pub clock: TestClock,
+    pub t: TestDb,
+}
+
+impl World {
+    pub(crate) async fn new() -> World {
+        World::with_env(&[]).await
+    }
+
+    pub(crate) async fn with_env(extra: &[(&str, &str)]) -> World {
+        World::build(extra, TotpPolicy::Optional).await
+    }
+
+    /// A world whose project requires two-factor sign-in by `policy`.
+    pub(crate) async fn with_policy(policy: TotpPolicy) -> World {
+        World::build(&[], policy).await
+    }
+
+    async fn build(extra: &[(&str, &str)], policy: TotpPolicy) -> World {
+        let t = testkit::sqlite().await;
+        let mut env = HashMap::from([(
+            "DATABASE_URL".to_string(),
+            t.database.url().expose().to_string(),
+        )]);
+        for (k, v) in extra {
+            env.insert(k.to_string(), v.to_string());
+        }
+        let config = hywarp_config::load(t.dir.path(), &env).unwrap().unwrap();
+        let (clock, mut source) = TestClock::new();
+        source.totp_policy = policy;
+        let app = App::ready(
+            Ready {
+                db: t.db.clone(),
+                config: Arc::new(config),
+            },
+            source,
+        );
+        World { app, clock, t }
+    }
+
+    pub(crate) fn client(&self) -> Client {
+        Client::new(router(self.app.clone()))
+    }
+
+    pub(crate) async fn user(&self, email: &str, role: Role) -> hywarp_db::User {
+        let hash = hywarp_auth::hash_password(PASSWORD).unwrap();
+        self.t
+            .db
+            .create_user(&NewUser {
+                email,
+                name: "Test User",
+                role,
+                password_hash: &hash,
+                change: hywarp_db::Change {
+                    at: START,
+                    by: None,
+                },
+                email_verified: true,
+            })
+            .await
+            .unwrap()
+    }
+
+    /// A client signed in as a new user.
+    pub(crate) async fn signed_in(&self, email: &str, role: Role) -> (Client, hywarp_db::User) {
+        let user = self.user(email, role).await;
+        let mut client = self.client();
+        let answer = client
+            .call(
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({"email": email, "password": PASSWORD})),
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+        (client, user)
+    }
+}
+
+pub(crate) fn problem(answer: &Answer, status: StatusCode) -> Value {
+    assert_eq!(answer.status, status, "{:?}", answer.json());
+    assert_eq!(
+        answer.header(header::CONTENT_TYPE),
+        "application/problem+json"
+    );
+    let json = answer.json();
+    assert_eq!(json["status"], status.as_u16());
+    json
+}

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "hywarp"
+description = "The hywarp command: server, background service, setup and maintenance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# main.rs has no unit tests; tests/binary.rs runs it as a process.
+[[bin]]
+name = "hywarp"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+clap.workspace = true
+hywarp-auth.workspace = true
+hywarp-config.workspace = true
+hywarp-db.workspace = true
+hywarp-http.workspace = true
+hywarp-service.workspace = true
+hywarp-setup.workspace = true
+rpassword.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+hywarp-db = { workspace = true, features = ["testkit"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

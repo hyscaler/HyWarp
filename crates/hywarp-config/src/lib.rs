@@ -1,0 +1,584 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Configuration (ADR 0003).
+//!
+//! Settings come from `.env` in the binary's folder, and real environment
+//! variables always win over it. No `.env` and no `DATABASE_URL` in the
+//! environment means the application is not set up yet, and the binary
+//! starts in setup mode.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The file name looked up next to the binary.
+pub const ENV_FILE: &str = ".env";
+
+/// Default `PORT`.
+pub const DEFAULT_PORT: u16 = 8080;
+
+/// Default `SESSION_TTL_HOURS`: one week.
+pub const DEFAULT_SESSION_TTL_HOURS: u64 = 168;
+/// Default `SESSION_MAX_DAYS`: how long a sign-in lasts at most, in use or
+/// not.
+pub const DEFAULT_SESSION_MAX_DAYS: u64 = 30;
+
+/// A value that must never be printed or logged.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Wraps a secret value.
+    pub fn new(value: impl Into<String>) -> Secret {
+        Secret(value.into())
+    }
+
+    /// The secret itself, for the code that needs it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+/// The database engines the application runs on (ADR 0004).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseKind {
+    /// PostgreSQL, for production installations.
+    Postgres,
+    /// SQLite, a file in the installation folder; no server needed.
+    Sqlite,
+}
+
+/// The `DATABASE_URL` schemes this build accepts, for error messages.
+pub const SCHEMES: &str = concat!("postgres://, postgresql:// or ", "sqlite://");
+
+/// Where the database is, as a validated `DATABASE_URL`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Database {
+    kind: DatabaseKind,
+    url: Secret,
+}
+
+impl Database {
+    /// Parses a `DATABASE_URL`. A relative SQLite path is resolved against
+    /// `home`, the installation folder, so the database never depends on the
+    /// working directory.
+    pub fn parse(url: &str, home: &Path) -> Result<Database, String> {
+        if url.starts_with("postgres://") || url.starts_with("postgresql://") {
+            return Database::server(DatabaseKind::Postgres, url);
+        }
+        if let Some(path) = url.strip_prefix("sqlite://") {
+            let path = path.split_once('?').map_or(path, |(path, _)| path);
+            return Database::sqlite(Path::new(path), home);
+        }
+        Err(format!("must start with {SCHEMES}"))
+    }
+
+    /// A database server's URL, which must name a host.
+    fn server(kind: DatabaseKind, url: &str) -> Result<Database, String> {
+        let (_, rest) = url.split_once("://").unwrap_or_default();
+        if rest.is_empty() || rest.starts_with('/') {
+            return Err("has no host".into());
+        }
+        Ok(Database {
+            kind,
+            url: Secret::new(url),
+        })
+    }
+
+    /// A SQLite database at `path`, relative to `home` unless absolute.
+    pub fn sqlite(path: &Path, home: &Path) -> Result<Database, String> {
+        if path.as_os_str().is_empty() {
+            return Err("has no file path".into());
+        }
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            home.join(path)
+        };
+        Ok(Database {
+            kind: DatabaseKind::Sqlite,
+            url: Secret::new(format!("sqlite://{}", path.display())),
+        })
+    }
+
+    /// The engine.
+    pub fn kind(&self) -> DatabaseKind {
+        self.kind
+    }
+
+    /// The full URL, with any password. Only for opening connections.
+    pub fn url(&self) -> &Secret {
+        &self.url
+    }
+
+    /// The URL with any password replaced by `***`, safe to show.
+    pub fn masked(&self) -> String {
+        let url = self.url.expose();
+        let Some((scheme, rest)) = url.split_once("://") else {
+            return url.to_string();
+        };
+        let (authority, tail) = rest
+            .split_once('/')
+            .map_or((rest, None), |(a, t)| (a, Some(t)));
+        let authority = match authority.rsplit_once('@') {
+            Some((userinfo, host)) => match userinfo.split_once(':') {
+                Some((user, _)) => format!("{user}:***@{host}"),
+                None => format!("{userinfo}@{host}"),
+            },
+            None => authority.to_string(),
+        };
+        match tail {
+            Some(tail) => format!("{scheme}://{authority}/{tail}"),
+            None => format!("{scheme}://{authority}"),
+        }
+    }
+}
+
+/// A validated `PUBLIC_URL`: `http` or `https`, a host, an optional port,
+/// nothing else. Stored without a trailing slash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicUrl(String);
+
+impl PublicUrl {
+    /// Checks `url`.
+    pub fn parse(url: &str) -> Result<PublicUrl, String> {
+        let rest = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .ok_or("must start with http:// or https://")?;
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let trimmed = url.strip_suffix('/').unwrap_or(url);
+        if rest.is_empty() {
+            return Err("has no host".into());
+        }
+        let allowed =
+            |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']');
+        if !rest.chars().all(allowed) {
+            return Err("must be a scheme, a host and an optional port, with no path".into());
+        }
+        Ok(PublicUrl(trimmed.to_string()))
+    }
+
+    /// The URL, without a trailing slash.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether browsers reach the application over HTTPS, so cookies get
+    /// `Secure` and responses get HSTS.
+    pub fn is_https(&self) -> bool {
+        self.0.starts_with("https://")
+    }
+}
+
+/// HTTP listener settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    /// `BIND_HOST`, default `127.0.0.1` so nothing is exposed by accident.
+    pub bind_host: IpAddr,
+    /// `PORT`, default 8080.
+    pub port: u16,
+    /// `BEHIND_PROXY`: trust `X-Forwarded-For`. Default false.
+    pub behind_proxy: bool,
+    /// `PUBLIC_URL`: the address users type. Default
+    /// `http://<BIND_HOST>:<PORT>`.
+    pub public_url: PublicUrl,
+}
+
+/// How log lines are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogFormat {
+    /// One JSON object per line, the default.
+    Json,
+    /// Human readable lines.
+    Text,
+}
+
+/// The complete configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// `DATABASE_URL`.
+    pub database: Database,
+    /// HTTP listener.
+    pub server: Server,
+    /// `LOG_FORMAT`: `json` (default) or `text`.
+    pub log_format: LogFormat,
+    /// `LOG_LEVEL`: a tracing filter, default `info`.
+    pub log_level: String,
+    /// `SESSION_TTL_HOURS`: how long a login lasts without use.
+    pub session_ttl: Duration,
+    /// `SESSION_MAX_DAYS`: how long a login lasts at most, however used.
+    pub session_max: Duration,
+    /// `OIDC_*`: single sign-on with an OpenID Connect provider; without
+    /// them it is off.
+    pub sso: Option<Sso>,
+    /// `SMTP_URL` and `SMTP_FROM`: where email goes out; without them the
+    /// email features are off.
+    pub mail: Option<Mail>,
+    /// `METRICS_TOKEN`: the bearer token `/metrics` wants; without it,
+    /// `/metrics` is off.
+    pub metrics_token: Option<Secret>,
+}
+
+/// Single sign-on with an OpenID Connect provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sso {
+    /// `OIDC_ISSUER`: the provider's issuer URL, without a trailing slash.
+    pub issuer: String,
+    /// `OIDC_CLIENT_ID`.
+    pub client_id: String,
+    /// `OIDC_CLIENT_SECRET`.
+    pub client_secret: Secret,
+    /// `OIDC_NAME`: what the sign-in button says (default `Single sign-on`).
+    pub name: String,
+    /// `OIDC_CREATE_USERS`: whether a first sign-in creates a member
+    /// account (default `false`: only existing accounts sign in).
+    pub create_users: bool,
+}
+
+/// Reads the `OIDC_*` settings: issuer, client ID and secret all three,
+/// or none.
+fn sso<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Option<Sso>, ConfigError> {
+    let (issuer, client_id, secret) = match (
+        get("OIDC_ISSUER"),
+        get("OIDC_CLIENT_ID"),
+        get("OIDC_CLIENT_SECRET"),
+    ) {
+        (None, None, None) => return Ok(None),
+        (Some(issuer), Some(id), Some(secret)) => (issuer, id, secret),
+        _ => {
+            return Err(ConfigError::Invalid {
+                key: "OIDC_ISSUER",
+                reason: "goes with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, all three or none".into(),
+            });
+        }
+    };
+    let issuer = issuer.trim_end_matches('/');
+    // HTTPS, except a provider on this machine (tests, development).
+    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|prefix| issuer.starts_with(prefix));
+    if !issuer.starts_with("https://") && !local {
+        return Err(ConfigError::Invalid {
+            key: "OIDC_ISSUER",
+            reason: "must start with https://".into(),
+        });
+    }
+    let create_users = match get("OIDC_CREATE_USERS") {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => {
+            return Err(ConfigError::Invalid {
+                key: "OIDC_CREATE_USERS",
+                reason: "must be true or false".into(),
+            });
+        }
+    };
+    Ok(Some(Sso {
+        issuer: issuer.to_string(),
+        client_id: client_id.to_string(),
+        client_secret: Secret::new(secret),
+        name: get("OIDC_NAME").unwrap_or("Single sign-on").to_string(),
+        create_users,
+    }))
+}
+
+/// Where email goes out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mail {
+    /// `SMTP_URL`: `smtps://user:password@host:465`, or `smtp://host:587?tls=required`
+    /// (and `smtp://host:25` for a relay on the same machine).
+    pub url: Secret,
+    /// `SMTP_FROM`: the sender, such as `App <no-reply@example.com>`.
+    pub from: String,
+}
+
+/// Why configuration could not be loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    /// A required key is not set.
+    Missing(&'static str),
+    /// A key has a value that cannot be used. Secret values are never
+    /// included.
+    Invalid {
+        /// The key.
+        key: &'static str,
+        /// What is wrong.
+        reason: String,
+    },
+    /// `.env` can be read by other users.
+    InsecurePermissions {
+        /// The file.
+        path: PathBuf,
+        /// Its permission bits.
+        mode: u32,
+    },
+    /// `.env` could not be read, parsed or written.
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The underlying error.
+        message: String,
+    },
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigError::Missing(key) => write!(f, "{key} is not set"),
+            ConfigError::Invalid { key, reason } => write!(f, "{key} {reason}"),
+            ConfigError::InsecurePermissions { path, mode } => write!(
+                f,
+                "{} has mode {mode:o}; it holds secrets and must be readable by its owner only (chmod 600)",
+                path.display()
+            ),
+            ConfigError::Io { path, message } => write!(f, "{}: {message}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+fn io_error(path: &Path) -> impl FnOnce(String) -> ConfigError + '_ {
+    move |message| ConfigError::Io {
+        path: path.to_path_buf(),
+        message,
+    }
+}
+
+/// Loads `.env` from `home` with `env` layered on top.
+///
+/// Returns `Ok(None)` when the application has not been set up yet.
+pub fn load(home: &Path, env: &HashMap<String, String>) -> Result<Option<Config>, ConfigError> {
+    let path = home.join(ENV_FILE);
+    let mut values = read_env_file(&path)?.unwrap_or_default();
+    values.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    if !values.contains_key("DATABASE_URL") {
+        return Ok(None);
+    }
+    parse(&values, home).map(Some)
+}
+
+/// The keys and values in `.env`, or `None` when there is no such file.
+fn read_env_file(path: &Path) -> Result<Option<HashMap<String, String>>, ConfigError> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_error(path)(err.to_string())),
+    };
+    check_private(path, &metadata)?;
+    let iter = dotenvy::from_path_iter(path).map_err(|err| io_error(path)(err.to_string()))?;
+    iter.map(|item| item.map_err(|err| io_error(path)(err.to_string())))
+        .collect::<Result<HashMap<_, _>, _>>()
+        .map(Some)
+}
+
+#[cfg(unix)]
+fn check_private(path: &Path, metadata: &std::fs::Metadata) -> Result<(), ConfigError> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = metadata.permissions().mode() & 0o777;
+    if mode & 0o077 == 0 {
+        Ok(())
+    } else {
+        Err(ConfigError::InsecurePermissions {
+            path: path.to_path_buf(),
+            mode,
+        })
+    }
+}
+
+/// Windows has no mode bits; the folder's ACL protects `.env` there
+/// (docs/DEPLOYMENT.md).
+#[cfg(not(unix))]
+fn check_private(_: &Path, _: &std::fs::Metadata) -> Result<(), ConfigError> {
+    Ok(())
+}
+
+fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, ConfigError> {
+    let get = |key: &str| values.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    let invalid = |key: &'static str| move |reason: String| ConfigError::Invalid { key, reason };
+    let database = get("DATABASE_URL").ok_or(ConfigError::Missing("DATABASE_URL"))?;
+    let database = Database::parse(database, home).map_err(invalid("DATABASE_URL"))?;
+    let bind_host = match get("BIND_HOST") {
+        Some(host) => host
+            .parse()
+            .map_err(|_| invalid("BIND_HOST")("must be an IP address".into()))?,
+        None => IpAddr::from([127, 0, 0, 1]),
+    };
+    let port = match get("PORT") {
+        Some(port) => parse_port(port).map_err(invalid("PORT"))?,
+        None => DEFAULT_PORT,
+    };
+    let behind_proxy = parse_bool(get("BEHIND_PROXY")).map_err(invalid("BEHIND_PROXY"))?;
+    let public_url = match get("PUBLIC_URL") {
+        Some(url) => PublicUrl::parse(url).map_err(invalid("PUBLIC_URL"))?,
+        None => PublicUrl(default_public_url(bind_host, port)),
+    };
+    let log_format = match get("LOG_FORMAT") {
+        None | Some("json") => LogFormat::Json,
+        Some("text") => LogFormat::Text,
+        Some(_) => return Err(invalid("LOG_FORMAT")("must be json or text".into())),
+    };
+    let ttl_hours = match get("SESSION_TTL_HOURS") {
+        Some(hours) => hours
+            .parse::<u64>()
+            .ok()
+            .filter(|h| (1..=8760).contains(h))
+            .ok_or_else(|| invalid("SESSION_TTL_HOURS")("must be between 1 and 8760".into()))?,
+        None => DEFAULT_SESSION_TTL_HOURS,
+    };
+    let max_days = match get("SESSION_MAX_DAYS") {
+        Some(days) => days
+            .parse::<u64>()
+            .ok()
+            .filter(|d| (1..=3650).contains(d))
+            .ok_or_else(|| invalid("SESSION_MAX_DAYS")("must be between 1 and 3650".into()))?,
+        None => DEFAULT_SESSION_MAX_DAYS,
+    };
+    let sso = sso(get)?;
+    let mail = match (get("SMTP_URL"), get("SMTP_FROM")) {
+        (None, None) => None,
+        (Some(url), Some(from)) => {
+            if !url.starts_with("smtp://") && !url.starts_with("smtps://") {
+                return Err(invalid("SMTP_URL")(
+                    "must start with smtp:// or smtps://".into(),
+                ));
+            }
+            if !from.contains('@') {
+                return Err(invalid("SMTP_FROM")(
+                    "must be an email address, such as App <no-reply@example.com>".into(),
+                ));
+            }
+            Some(Mail {
+                url: Secret::new(url),
+                from: from.to_string(),
+            })
+        }
+        (Some(_), None) => return Err(invalid("SMTP_FROM")("is needed with SMTP_URL".into())),
+        (None, Some(_)) => return Err(invalid("SMTP_URL")("is needed with SMTP_FROM".into())),
+    };
+    let metrics_token = match get("METRICS_TOKEN") {
+        Some(token) if token.len() >= 32 => Some(Secret::new(token)),
+        Some(_) => {
+            return Err(invalid("METRICS_TOKEN")(
+                "must be at least 32 characters".into(),
+            ));
+        }
+        None => None,
+    };
+    Ok(Config {
+        database,
+        server: Server {
+            bind_host,
+            port,
+            behind_proxy,
+            public_url,
+        },
+        log_format,
+        log_level: get("LOG_LEVEL").unwrap_or("info").to_string(),
+        session_ttl: Duration::from_secs(ttl_hours * 3600),
+        session_max: Duration::from_secs(max_days * 86_400),
+        sso,
+        mail,
+        metrics_token,
+    })
+}
+
+/// Parses a TCP port, 1 to 65535.
+pub fn parse_port(port: &str) -> Result<u16, String> {
+    port.parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| "must be between 1 and 65535".into())
+}
+
+fn parse_bool(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("false" | "0" | "no" | "off") => Ok(false),
+        Some("true" | "1" | "yes" | "on") => Ok(true),
+        Some(_) => Err("must be true or false".into()),
+    }
+}
+
+/// `http://<host>:<port>`, with IPv6 hosts in brackets and loopback for
+/// an unspecified host.
+pub fn default_public_url(host: IpAddr, port: u16) -> String {
+    // Listening on every address: this machine is reachable on loopback.
+    match host {
+        IpAddr::V4(v4) if v4.is_unspecified() => format!("http://127.0.0.1:{port}"),
+        IpAddr::V4(v4) => format!("http://{v4}:{port}"),
+        IpAddr::V6(v6) if v6.is_unspecified() => format!("http://[::1]:{port}"),
+        IpAddr::V6(v6) => format!("http://[{v6}]:{port}"),
+    }
+}
+
+/// Writes `.env` in `home` with `entries`, readable by its owner only. The
+/// file is written next to its final name and renamed into place, so a
+/// failure never leaves a half-written configuration.
+pub fn write_env(home: &Path, entries: &[(&'static str, String)]) -> Result<PathBuf, ConfigError> {
+    let path = home.join(ENV_FILE);
+    let tmp = home.join(".env.tmp");
+    let mut text = String::from(
+        "# Written by the setup wizard. Real environment variables override these values.\n",
+    );
+    for (key, value) in entries {
+        if value.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid {
+                key,
+                reason: "must not contain control characters".into(),
+            });
+        }
+        text.push_str(key);
+        text.push('=');
+        text.push_str(&quote(value));
+        text.push('\n');
+    }
+    write_private(&tmp, text.as_bytes())
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|err| io_error(&path)(err.to_string()))?;
+    Ok(path)
+}
+
+/// Quotes a value for `.env` when it has characters dotenv would otherwise
+/// interpret. Single quotes stop `$` expansion; a single quote itself is
+/// written as `'"'"'`, closing the quote around a double-quoted one, as in
+/// a shell.
+fn quote(value: &str) -> String {
+    let plain = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+,=[]".contains(c));
+    if plain {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\"'\"'"))
+    }
+}
+
+#[cfg(unix)]
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
+}
+
+#[cfg(test)]
+mod tests;

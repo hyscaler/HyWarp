@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The gates from docs/TESTING.md and docs/SECURITY_MODEL.md. Workflows run
+# only for tags, and the tag says what the run is for:
+#   vX.Y.Z           a release: every gate, then the archives are published
+#   test-<anything>  a test run: every gate and the archives, nothing published
+# Other tags, branch pushes and pull requests start no run, so run the gates
+# locally before pushing. Mutation testing covers the changes since the
+# previous release tag.
+#
+# Tool versions are pinned below. GitHub-hosted runners are throwaway VMs
+# that already run as an unprivileged user (the server refuses root, and the
+# permission tests need a user that file modes apply to), so jobs build on
+# the runner's own disk rather than in /dev/shm.
+
+name: ci
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "test-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_LLVM_COV_VERSION: "0.9.1"
+  CARGO_DENY_VERSION: "0.20.2"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_VET_VERSION: "0.10.3"
+  CARGO_MUTANTS_VERSION: "27.1.0"
+  CARGO_FUZZ_VERSION: "0.13.2"
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+  CARGO_CYCLONEDX_VERSION: "0.5.10"
+  ZIG_VERSION: "0.17.1"
+  GITLEAKS_VERSION: "8.30.1"
+
+jobs:
+  fmt-and-clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  spdx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-spdx.sh
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo install --locked "cargo-deny@$CARGO_DENY_VERSION" "cargo-audit@$CARGO_AUDIT_VERSION" "cargo-vet@$CARGO_VET_VERSION"
+      - run: cargo deny check
+      - run: cargo audit
+      # Every dependency audited, imported or exempted (docs/SECURITY_MODEL.md).
+      - run: cargo vet --locked
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --no-banner --redact --verbose --exit-code 1 .
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      # Thresholds of 100% on api, lib, stores and hooks (vitest.config.ts).
+      - run: npm run test:coverage
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
+
+  coverage:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hywarp
+          POSTGRES_PASSWORD: test-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hywarp" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      HYWARP_TEST_POSTGRES_URL: postgres://hywarp:test-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add llvm-tools-preview
+      - run: cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
+      # 100% of lines, regions and functions (ADR 0006). The exclusions are
+      # listed with their reasons in coverage-exclusions.md.
+      - run: >
+          cargo llvm-cov --workspace
+          --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$'
+          --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100
+          --lcov --output-path lcov.info
+      - run: cargo llvm-cov report --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$' --summary-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov
+          path: lcov.info
+          retention-days: 7
+
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hywarp
+          POSTGRES_PASSWORD: test-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hywarp" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      HYWARP_TEST_POSTGRES_URL: postgres://hywarp:test-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: cargo install --locked "cargo-mutants@$CARGO_MUTANTS_VERSION"
+      # The changes since the previous release tag; before the first release
+      # this diffs against the empty tree, so it mutates everything.
+      - run: |
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${GITHUB_SHA}^" 2>/dev/null || git hash-object -t tree /dev/null)"
+          git diff "$previous" HEAD > tag.diff
+      # No surviving mutants in changed code.
+      - run: cargo mutants --workspace --in-place --in-diff tag.diff --no-shuffle
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-out
+          path: mutants.out/
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
+      - working-directory: fuzz
+        run: |
+          for target in $(cargo +nightly fuzz list); do
+            cargo +nightly fuzz run "$target" -- -max_total_time=60
+          done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+
+  package:
+    needs: [frontend]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+      - run: pip3 install --quiet "ziglang==$ZIG_VERSION"
+      - run: cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+      - run: rustup target add "${{ matrix.target }}"
+      - run: scripts/package.sh "${{ matrix.target }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+          retention-days: 30
+
+  smoke-test:
+    needs: [package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-x86_64-unknown-linux-musl
+          path: dist/
+      - run: scripts/smoke-test.sh dist/hywarp_*_linux_amd64.tar.gz
+
+  release:
+    if: startsWith(github.ref_name, 'v')
+    needs: [fmt-and-clippy, spdx, dependencies, secrets, frontend, coverage, mutants, fuzz, package, smoke-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist/
+          merge-multiple: true
+      - run: cargo install --locked "cargo-cyclonedx@$CARGO_CYCLONEDX_VERSION"
+      - run: |
+          cargo cyclonedx --manifest-path crates/hywarp/Cargo.toml --format json --override-filename hywarp-sbom
+          cp crates/hywarp/hywarp-sbom.json "dist/hywarp_${GITHUB_REF_NAME#v}_sbom.cdx.json"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --verify-tag
