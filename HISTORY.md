@@ -9,6 +9,14 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 - The export has a `status` column (`active`, `expired`, `disabled`, `taken_down`) that the import ignores, and every imported row goes through the blocked-host check of single link creation ([ADR 0016](docs/adr/0016-abuse-controls.md))
 - The Links page has Export and Import buttons; the import dialog lists the rows to fix
 
+## 2026-11-28: Tags
+
+- Links carry tags ([ADR 0017](docs/adr/0017-tags.md)). A tag belongs to one workspace, is unique among its live tags without regard to case (a stored lower-case `name_key` under a unique index, portable to every engine) and is a full record: soft delete, restore and `tags_history`. The join table `link_tags` is the one light exception: it has no history of its own, since every version of a link in `links_history` now keeps the names it had, written in the same transaction. A deleted tag keeps its rows and is only hidden, so a restore brings it back to the same links. Migration 0011, a `tags` fuzz target for the name rules, `?tag=` on the link list, and tag chips, a filter, a tag input and a management dialog in the dashboard
+
+## 2026-11-28: Test databases cleaned up
+
+- The test PostgreSQL filled its RAM disk with 126 GB of test databases, since tests never drop their own (their pool is still open when they end), and every PostgreSQL run then failed. The first test of each run now drops test databases more than 30 minutes old, and `scripts/test-db.sh` caps each server's RAM disk at `HYWARP_TEST_DB_RAM` (default 48g) so it can never take the host's memory. A generic fix for the template
+
 ## 2026-11-28: Abuse controls
 
 - Site admins block target hosts and take down links by slug ([ADR 0016](docs/adr/0016-abuse-controls.md), migration 0010). A pattern is a lower-case ASCII host name and blocks its subdomains too; it is refused on link create and update (`422`, "That destination is blocked.") and makes existing links answer `410 Gone`. The blocklist lives in memory, loaded on first use and dropped after each change, so redirects never query it

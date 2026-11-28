@@ -46,6 +46,7 @@ export function LinkHistoryDialog({
                   <TableHead>Slug</TableHead>
                   <TableHead>Destination</TableHead>
                   <TableHead>Title</TableHead>
+                  <TableHead>Tags</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -61,6 +62,7 @@ export function LinkHistoryDialog({
                       {v.target_url}
                     </TableCell>
                     <TableCell>{v.title}</TableCell>
+                    <TableCell>{v.tags.join(', ')}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

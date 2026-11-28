@@ -430,6 +430,8 @@ pub(crate) async fn import(
                 title: &row.title,
                 expires_at: row.expires_at,
                 disabled_at: row.disabled.then_some(authed.now),
+                // Tags are not in the file (docs/adr/0018-csv-import-export.md).
+                tags: &[],
                 change: authed.change(),
             })
             .collect();

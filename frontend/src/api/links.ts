@@ -36,12 +36,14 @@ export const workspacesApi = {
 export const linksApi = {
   list: (
     workspaceId: number,
-    query: { q: string; page: number; perPage: number },
+    query: { q: string; tag: string; page: number; perPage: number },
     signal?: AbortSignal
   ) => {
     const params = pageParams(query.page, query.perPage)
     const q = query.q.trim()
     if (q) params.set('q', q)
+    const tag = query.tag.trim()
+    if (tag) params.set('tag', tag)
     return api.get<Page<ShortLink>>(
       `/workspaces/${workspaceId}/links?${params.toString()}`,
       signal

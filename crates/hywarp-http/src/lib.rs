@@ -43,6 +43,7 @@ mod organizations;
 mod qr;
 mod setup;
 mod sso;
+mod tags;
 mod tokens;
 mod users;
 
@@ -597,6 +598,11 @@ pub fn router(app: App) -> Router {
         .route("/links/{id}/history", get(links::history))
         .route("/links/{id}/stats", get(links::stats))
         .route("/links/{id}/qr.svg", get(links::qr))
+        .route("/workspaces/{id}/tags", get(tags::list).post(tags::create))
+        .route("/workspaces/{id}/tags/deleted", get(tags::deleted))
+        .route("/tags/{id}", patch(tags::rename).delete(tags::delete))
+        .route("/tags/{id}/restore", post(tags::restore))
+        .route("/tags/{id}/history", get(tags::history))
         .route("/organizations", post(organizations::create))
         .route("/organizations/deleted", get(organizations::deleted))
         .route(

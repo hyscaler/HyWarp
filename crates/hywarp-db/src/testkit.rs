@@ -58,6 +58,10 @@ async fn on_server(env: &str) -> Option<TestDb> {
     let admin = Db::connect(&database(&server))
         .await
         .unwrap_or_else(|err| unreachable!("{err}"));
+    static SWEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SWEPT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        sweep(&admin).await;
+    }
     // Test code only: the name is generated above, never input.
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&admin.pool)
@@ -69,16 +73,63 @@ async fn on_server(env: &str) -> Option<TestDb> {
     Some(open(database, dir).await)
 }
 
+/// How old a test database may get before a later run drops it: no test
+/// process lives this long, so nothing still uses one this old.
+const STALE_NANOS: u128 = 30 * 60 * 1_000_000_000;
+
+/// Drops the test databases earlier runs left on the server. Tests never
+/// drop their own (a database cannot be dropped while the test's pool is
+/// open), so without this they pile up until the server runs out of room.
+/// Best effort: a failure here leaves the old databases for the next run.
+async fn sweep(admin: &Db) {
+    let Ok(names) = sqlx::query_scalar::<_, String>(
+        "SELECT CAST(datname AS TEXT) FROM pg_database WHERE datname LIKE 'hywarp_test_%'",
+    )
+    .fetch_all(&admin.pool)
+    .await
+    else {
+        return;
+    };
+    let now = nanos();
+    for name in names {
+        if is_stale(&name, now) {
+            // Test code only: `is_stale` allowed digits and `_` alone.
+            let drop = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+            let _ = sqlx::query(sqlx::AssertSqlSafe(drop))
+                .execute(&admin.pool)
+                .await;
+        }
+    }
+}
+
+/// Whether `name` is one of ours (`hywarp_test_<pid>_<nanos>_<n>`, digits
+/// only) made more than `STALE_NANOS` before `now`.
+fn is_stale(name: &str, now: u128) -> bool {
+    let Some(rest) = name.strip_prefix("hywarp_test_") else {
+        return false;
+    };
+    if !rest.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
+        return false;
+    }
+    match rest.split('_').nth(1).and_then(|n| n.parse::<u128>().ok()) {
+        Some(made) => now.saturating_sub(made) > STALE_NANOS,
+        None => false,
+    }
+}
+
+fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default()
+}
+
 /// A name no other test database has: tests run at once, and the clock
 /// alone can repeat.
 fn unique() -> String {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    format!("{}_{nanos}_{n}", std::process::id())
+    format!("{}_{}_{n}", std::process::id(), nanos())
 }
 
 async fn open(database: Database, dir: tempfile::TempDir) -> TestDb {
@@ -141,4 +192,19 @@ pub fn check_portable(sql: &str) {
         (1..=numbers.len()).collect::<Vec<_>>(),
         "parameters out of order in {sql}"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn only_old_test_databases_are_stale() {
+    let now = 10 * STALE_NANOS;
+    let old = now - STALE_NANOS - 1;
+    let young = now - STALE_NANOS;
+    assert!(is_stale(&format!("hywarp_test_42_{old}_0"), now));
+    assert!(!is_stale(&format!("hywarp_test_42_{young}_0"), now));
+    assert!(!is_stale(&format!("other_test_42_{old}_0"), now));
+    assert!(!is_stale(&format!("hywarp_test_42_{old}_0; DROP"), now));
+    assert!(!is_stale("hywarp_test_42", now));
+    assert!(!is_stale("hywarp_test_42_x_0", now));
+    assert!(nanos() > 0);
 }

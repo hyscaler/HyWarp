@@ -1266,6 +1266,9 @@ pub use links::{
     WorkspaceRole,
 };
 
+mod tags;
+pub use tags::{Tag, TagVersion};
+
 mod organizations;
 pub use organizations::{
     Appointment, DeletedWorkspace, Invitation, Member, MemberVersion, NewInvitation,

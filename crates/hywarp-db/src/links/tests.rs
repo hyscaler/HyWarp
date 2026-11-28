@@ -49,6 +49,7 @@ fn new_link<'a>(
         title: "",
         expires_at: None,
         disabled_at: None,
+        tags: &[],
         change,
     }
 }
@@ -259,16 +260,19 @@ async fn links() {
             .await
             .unwrap();
         }
-        let (page, total) = db.list_links(mine.id, None, 2, 0).await.unwrap();
+        let (page, total) = db.list_links(mine.id, None, None, 2, 0).await.unwrap();
         let slugs: Vec<&str> = page.iter().map(|l| l.slug.as_str()).collect();
         assert_eq!((slugs, total), (vec!["s2", "s1"], 4), "{which}");
-        let (page, _) = db.list_links(mine.id, None, 2, 2).await.unwrap();
+        let (page, _) = db.list_links(mine.id, None, None, 2, 2).await.unwrap();
         assert_eq!(
             page.iter().map(|l| l.slug.as_str()).collect::<Vec<_>>(),
             ["s0", "Launch"]
         );
         for search in ["LAUNCH", "example.com/LAUNCH", "launch POST"] {
-            let (found, total) = db.list_links(mine.id, Some(search), 10, 0).await.unwrap();
+            let (found, total) = db
+                .list_links(mine.id, Some(search), None, 10, 0)
+                .await
+                .unwrap();
             assert_eq!(
                 (found, total),
                 (vec![launch.clone()], 1),
@@ -276,9 +280,15 @@ async fn links() {
             );
         }
         // The search's own wildcards are taken literally.
-        let (found, total) = db.list_links(theirs.id, Some("%_"), 10, 0).await.unwrap();
+        let (found, total) = db
+            .list_links(theirs.id, Some("%_"), None, 10, 0)
+            .await
+            .unwrap();
         assert_eq!((found, total), (vec![lower.clone()], 1), "{which}");
-        let (found, total) = db.list_links(mine.id, Some("%_"), 10, 0).await.unwrap();
+        let (found, total) = db
+            .list_links(mine.id, Some("%_"), None, 10, 0)
+            .await
+            .unwrap();
         assert_eq!((found.len(), total), (0, 0), "{which}");
 
         // Updates.
@@ -357,7 +367,10 @@ async fn links() {
                 .unwrap(),
             None
         );
-        assert_eq!(db.list_links(mine.id, None, 10, 0).await.unwrap().1, 3);
+        assert_eq!(
+            db.list_links(mine.id, None, None, 10, 0).await.unwrap().1,
+            3
+        );
         let (gone, total) = db.list_deleted_links(mine.id, 10, 0).await.unwrap();
         assert_eq!((gone, total), (vec![deleted.clone()], 1), "{which}");
         assert_eq!(db.list_deleted_links(theirs.id, 10, 0).await.unwrap().1, 0);
@@ -453,7 +466,7 @@ async fn every_method_reports_failure() {
     );
     failed(db.link(1).await.map(drop));
     failed(db.link_target("a").await.map(drop));
-    failed(db.list_links(mine.id, None, 1, 0).await.map(drop));
+    failed(db.list_links(mine.id, None, None, 1, 0).await.map(drop));
     failed(db.list_deleted_links(mine.id, 1, 0).await.map(drop));
     failed(
         db.update_link(1, &LinkPatch::default(), &change)

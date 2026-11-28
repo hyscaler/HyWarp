@@ -695,6 +695,7 @@ async fn stocked() -> (World, Client) {
             title: "",
             expires_at: None,
             disabled_at: None,
+            tags: &[],
             change,
         })
         .await

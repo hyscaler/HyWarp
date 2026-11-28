@@ -197,6 +197,8 @@ export const linkSchema = z.object({
   /** A `datetime-local` value, or empty for never. */
   expires_at: z.string(),
   disabled: z.boolean(),
+  /** Checked as each is added (lib/tags.ts). */
+  tags: z.array(z.string()),
 })
 
 /** Mirrors crates/hywarp-links and the abuse routes (ADR 0016). */

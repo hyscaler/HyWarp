@@ -7,6 +7,7 @@ import { fromLocalInput, toLocalInput } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { type LinkValues, linkSchema } from '@/lib/validation'
 import { useCreateLink, useUpdateLink } from '@/hooks/use-links'
+import { useTags } from '@/hooks/use-tags'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,8 +28,9 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { TagInput } from './tag-input'
 
-const FIELDS = ['target_url', 'slug', 'title', 'expires_at'] as const
+const FIELDS = ['target_url', 'slug', 'title', 'expires_at', 'tags'] as const
 
 type Props = {
   workspaceId: number
@@ -41,6 +43,7 @@ type Props = {
 export function LinkDialog({ workspaceId, link, onClose }: Props) {
   const createLink = useCreateLink(workspaceId)
   const updateLink = useUpdateLink()
+  const workspaceTags = useTags(workspaceId)
   const form = useForm<LinkValues>({
     resolver: zodResolver(linkSchema),
     defaultValues: {
@@ -49,6 +52,7 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
       title: link?.title ?? '',
       expires_at: toLocalInput(link?.expires_at),
       disabled: link?.disabled ?? false,
+      tags: link?.tags ?? [],
     },
   })
   const pending = createLink.isPending || updateLink.isPending
@@ -74,6 +78,7 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
             slug: data.slug,
             title: data.title,
             disabled: data.disabled,
+            tags: data.tags,
             ...expiry,
           },
         },
@@ -94,6 +99,7 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
         ...(data.title && { title: data.title }),
         ...(data.expires_at && { expires_at: fromLocalInput(data.expires_at) }),
         ...(data.disabled && { disabled: true }),
+        ...(data.tags.length > 0 && { tags: data.tags }),
       },
       {
         onSuccess: (made) => {
@@ -175,6 +181,29 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
                       {...field}
                     />
                   </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='tags'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Tags</FormLabel>
+                  <FormControl>
+                    <TagInput
+                      value={field.value}
+                      onChange={field.onChange}
+                      suggestions={(workspaceTags.data?.items ?? []).map(
+                        (tag) => tag.name
+                      )}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    Optional labels to filter links by. A new name makes a new
+                    tag for everyone in the workspace.
+                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

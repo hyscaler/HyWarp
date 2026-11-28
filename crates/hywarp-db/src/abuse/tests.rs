@@ -48,6 +48,7 @@ async fn link(db: &Db, user: &User, slug: &'static str) -> Link {
         title: "",
         expires_at: None,
         disabled_at: None,
+        tags: &[],
         change: by(user, NOW),
     })
     .await
