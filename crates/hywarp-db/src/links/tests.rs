@@ -204,6 +204,8 @@ async fn links() {
                 expires_at: None,
                 disabled_at: None,
                 clicks: 0,
+                taken_down_at: None,
+                takedown_reason: None,
             },
             "{which}"
         );
@@ -237,6 +239,7 @@ async fn links() {
                 target_url: "https://example.com/launch".into(),
                 expires_at: None,
                 disabled_at: None,
+                taken_down_at: None,
                 title: "Launch post".into(),
                 workspace_name: mine.name.clone(),
             }),

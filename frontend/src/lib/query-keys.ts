@@ -32,4 +32,12 @@ export const queryKeys = {
   linkHistory: (id: number) => ['links', 'history', id] as const,
   linkStats: (id: number, days: number) =>
     ['links', 'stats', id, days] as const,
+  blockedHosts: ['blocked-hosts'] as const,
+  liveBlockedHosts: ['blocked-hosts', 'live'] as const,
+  deletedBlockedHosts: ['blocked-hosts', 'deleted'] as const,
+  blockedHostHistory: (id: number) => ['blocked-hosts', id, 'history'] as const,
+  takedowns: ['takedowns'] as const,
+  liveTakedowns: ['takedowns', 'live'] as const,
+  liftedTakedowns: ['takedowns', 'lifted'] as const,
+  takedownHistory: (id: number) => ['takedowns', id, 'history'] as const,
 }

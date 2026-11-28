@@ -2,6 +2,11 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Abuse controls
+
+- Site admins block target hosts and take down links by slug ([ADR 0016](docs/adr/0016-abuse-controls.md), migration 0010). A pattern is a lower-case ASCII host name and blocks its subdomains too; it is refused on link create and update (`422`, "That destination is blocked.") and makes existing links answer `410 Gone`. The blocklist lives in memory, loaded on first use and dropped after each change, so redirects never query it
+- A takedown makes one link answer `410` on the main and short hosts; the admin sees only its slug, target and workspace name. The link's creator and its workspace's Admins and Owners see the reason; nobody in the workspace can change, delete or restore it until an admin lifts the takedown
+- Both keep authors, soft deletes with restore, history and audit events. New fuzz target `blocklist`; admin pages Blocked hosts and Takedowns in the dashboard
 ## 2026-11-28: Link preview page
 
 - `GET` or `HEAD` `/{slug}+` answers a small server-rendered page with the destination as escaped text, the title, the workspace name and a Continue link, so a visitor can see where a short link goes before following it. It counts no click and no redirect, is `no-store`, sends `Referrer-Policy: no-referrer` and its own strict `Content-Security-Policy` with no script, and is answered on the short host too (the short host rule of [ADR 0014](docs/adr/0014-short-link-domain.md) now allows one trailing `+`). Expired and disabled links answer their `410`. `link_target` returns the title and workspace name from the join it already did, so the redirect is still one query. The Links page has a Copy preview link action

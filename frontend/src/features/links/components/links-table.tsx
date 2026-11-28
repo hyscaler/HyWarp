@@ -51,6 +51,7 @@ const STATUS_BADGES: Record<
   active: { label: 'Active', variant: 'secondary' },
   expired: { label: 'Expired', variant: 'outline' },
   disabled: { label: 'Disabled', variant: 'destructive' },
+  taken_down: { label: 'Taken down', variant: 'destructive' },
 }
 
 function copy(link: ShortLink, url: string = link.short_url) {
@@ -91,7 +92,9 @@ export function LinksTable({
     )
   } else {
     body = page.items.map((link) => {
-      const changeable = canChangeLink(role, link, me?.id)
+      // A takedown is lifted only by a site admin (ADR 0016).
+      const changeable =
+        canChangeLink(role, link, me?.id) && link.status !== 'taken_down'
       return (
         <TableRow key={link.id}>
           <TableCell>
@@ -109,6 +112,14 @@ export function LinksTable({
             </div>
             {link.title && (
               <div className='text-xs text-muted-foreground'>{link.title}</div>
+            )}
+            {link.takedown && (
+              <div className='text-xs text-destructive'>
+                Disabled by a site admin on{' '}
+                {formatTimestamp(link.takedown.taken_down_at)}
+                {link.takedown.reason && `: ${link.takedown.reason}`}. It
+                answers 410 Gone.
+              </div>
             )}
           </TableCell>
           <TableCell className='max-w-80'>
