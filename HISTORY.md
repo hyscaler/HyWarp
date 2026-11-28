@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Link expiry and disabling
+
+- A link can carry an expiry and be switched off ([ADR 0015](docs/adr/0015-link-expiry.md)): both answer `410 Gone` with a small page that never names the target, on the main and the short host, `GET` and `HEAD`, count no click, and keep the slug (an expired link stays owned, so nobody else can take an address people still have). Status (`active`, `expired`, `disabled`) is derived by one pure function, so the redirect and the JSON agree, and the redirect is still one query. Migration 0009 adds `expires_at` and `disabled_at` to `links` and `links_history`. The dashboard shows a status badge and the link dialog has an expiry picker and a Disabled switch
+
 ## 2026-11-28: Concurrent Owner changes
 
 - Two Owners demoting or removing each other at once on PostgreSQL could both succeed and leave an organization without an Owner: under READ COMMITTED each write counted the other Owner. A role change or removal now locks the organization's row first in the same transaction, so such writes run one after another ([ADR 0012](docs/adr/0012-organization-details.md)). A PostgreSQL test runs both writes at once and failed before the fix with no Owner left

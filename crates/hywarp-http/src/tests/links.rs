@@ -929,3 +929,231 @@ async fn faults() {
         assert_eq!(answer.status, status, "{fault}: {method} {path}");
     }
 }
+
+/// What a link that expired or was disabled answers: `410` with a page
+/// that never names the target.
+fn assert_gone(answer: &Answer, what: &str) {
+    assert_eq!(answer.status, StatusCode::GONE, "{what}");
+    assert!(answer.header(header::LOCATION).is_empty(), "{what}");
+    assert_eq!(answer.header(header::CACHE_CONTROL), "no-store", "{what}");
+    assert_eq!(
+        answer.header(header::CONTENT_TYPE),
+        "text/html; charset=utf-8",
+        "{what}"
+    );
+    let page = String::from_utf8_lossy(&answer.bytes);
+    assert!(
+        answer.bytes.is_empty() || page.contains("no longer available"),
+        "{what}"
+    );
+    assert!(!page.contains("example.com"), "{what}");
+}
+
+#[tokio::test]
+async fn links_expire_and_are_disabled() {
+    let world = World::with_env(&[("SHORT_URL", "https://s.example")]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+
+    // An expiry must be in the future.
+    for expires_at in [START - 1, START] {
+        let answer = create(
+            &mut ada,
+            mine,
+            json!({"slug": "go", "target_url": "https://example.com/x", "expires_at": expires_at}),
+        )
+        .await;
+        let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(json["errors"]["expires_at"], "must be in the future");
+    }
+    let made = create(
+        &mut ada,
+        mine,
+        json!({"slug": "go", "target_url": "https://example.com/x", "expires_at": START + 100}),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+    let json = made.json();
+    assert_eq!(
+        (&json["expires_at"], &json["disabled"], &json["status"]),
+        (&json!(START + 100), &json!(false), &json!("active"))
+    );
+    let id = json["id"].as_i64().unwrap();
+    let path = format!("/api/v1/links/{id}");
+    let plain = link(&mut ada, mine, "plain").await;
+    let one = ada
+        .call(Method::GET, &format!("/api/v1/links/{plain}"), None)
+        .await
+        .json();
+    assert_eq!(
+        (&one["expires_at"], &one["disabled"], &one["status"]),
+        (&Value::Null, &json!(false), &json!("active"))
+    );
+
+    // A link can start disabled.
+    let made = create(
+        &mut ada,
+        mine,
+        json!({"slug": "off", "target_url": "https://example.com/z", "disabled": true}),
+    )
+    .await;
+    assert_eq!(made.json()["status"], "disabled", "{:?}", made.json());
+    assert_eq!(made.json()["expires_at"], Value::Null);
+
+    // It redirects until the second it expires at, on both hosts.
+    let short: &'static [(&'static str, &'static str)] = &[("host", "s.example")];
+    let visit = |method: Method, headers: &'static [(&'static str, &'static str)]| {
+        let mut visitor = world.client();
+        async move { visitor.call_with(method, "/go", None, headers).await }
+    };
+    world.clock.advance(99);
+    for method in [Method::GET, Method::HEAD] {
+        assert_eq!(visit(method.clone(), &[]).await.status, StatusCode::FOUND);
+        assert_eq!(visit(method, short).await.status, StatusCode::FOUND);
+    }
+    world.clock.advance(1);
+    for method in [Method::GET, Method::HEAD] {
+        assert_gone(&visit(method.clone(), &[]).await, "main host");
+        assert_gone(&visit(method, short).await, "short host");
+    }
+    let expired = ada.call(Method::GET, &path, None).await.json();
+    assert_eq!(expired["status"], "expired");
+    let listed = ada
+        .call(
+            Method::GET,
+            &format!("/api/v1/workspaces/{mine}/links?q=go"),
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(listed["items"][0]["status"], "expired");
+    // Its slug stays taken.
+    let clash = create(
+        &mut ada,
+        mine,
+        json!({"slug": "go", "target_url": "https://example.com/y"}),
+    )
+    .await;
+    problem(&clash, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Other fields can change while the expiry stays as it is; a new
+    // expiry must be in the future.
+    let renamed = ada
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"title": "old", "expires_at": START + 100})),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{:?}", renamed.json());
+    assert_eq!(renamed.json()["status"], "expired");
+    let past = ada
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"expires_at": START + 50})),
+        )
+        .await;
+    let json = problem(&past, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json["errors"]["expires_at"], "must be in the future");
+    let extended = ada
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"expires_at": START + 500})),
+        )
+        .await;
+    assert_eq!(extended.json()["status"], "active");
+    assert_eq!(visit(Method::GET, &[]).await.status, StatusCode::FOUND);
+
+    // Disabling beats the expiry; the expiry stays; enabling undoes it.
+    let off = ada
+        .call(Method::PATCH, &path, Some(json!({"disabled": true})))
+        .await;
+    let json = off.json();
+    assert_eq!(
+        (&json["disabled"], &json["status"], &json["expires_at"]),
+        (&json!(true), &json!("disabled"), &json!(START + 500))
+    );
+    assert_gone(&visit(Method::GET, &[]).await, "disabled");
+    assert_gone(&visit(Method::HEAD, short).await, "disabled, short");
+    let on = ada
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"disabled": false, "expires_at": null})),
+        )
+        .await;
+    let json = on.json();
+    assert_eq!(
+        (&json["disabled"], &json["status"], &json["expires_at"]),
+        (&json!(false), &json!("active"), &Value::Null)
+    );
+    assert_eq!(visit(Method::GET, &[]).await.status, StatusCode::FOUND);
+
+    // A link that is gone counts no click.
+    ada.call(Method::PATCH, &path, Some(json!({"disabled": true})))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let before = world.t.db.link(id).await.unwrap().unwrap().clicks;
+    visit(Method::GET, &[]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, before);
+
+    // History keeps both fields.
+    let history = ada
+        .call(Method::GET, &format!("{path}/history"), None)
+        .await
+        .json();
+    let kept: Vec<(Value, Value)> = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["expires_at"].clone(), v["disabled"].clone()))
+        .collect();
+    assert_eq!(kept.first(), Some(&(json!(START + 100), json!(false))));
+    assert_eq!(kept.last(), Some(&(Value::Null, json!(true))));
+    // A restore keeps both fields as they were.
+    ada.call(Method::DELETE, &path, None).await;
+    let restored = ada
+        .call(Method::POST, &format!("{path}/restore"), None)
+        .await;
+    assert_eq!(restored.json()["status"], "disabled");
+}
+
+#[tokio::test]
+async fn only_those_who_may_edit_disable_a_link() {
+    let world = World::new().await;
+    let (mut owner, owner_user) = world.signed_in("owner@example.com", Role::Member).await;
+    let (mut member, member_user) = world.signed_in("member@example.com", Role::Member).await;
+    let (mut other, other_user) = world.signed_in("other@example.com", Role::Member).await;
+    let (mut viewer, viewer_user) = world.signed_in("viewer@example.com", Role::Member).await;
+    let acme = organization(
+        &world,
+        &[
+            (&owner_user, "owner"),
+            (&member_user, "member"),
+            (&other_user, "member"),
+            (&viewer_user, "viewer"),
+        ],
+    )
+    .await;
+    let id = link(&mut member, acme, "mine").await;
+    let path = format!("/api/v1/links/{id}");
+    for client in [&mut other, &mut viewer] {
+        let body = json!({"disabled": true, "expires_at": START + 10});
+        let answer = client.call(Method::PATCH, &path, Some(body)).await;
+        problem(&answer, StatusCode::FORBIDDEN);
+    }
+    let visited = world.client().call(Method::GET, "/mine", None).await;
+    assert_eq!(visited.status, StatusCode::FOUND);
+    for client in [&mut member, &mut owner] {
+        let answer = client
+            .call(Method::PATCH, &path, Some(json!({"disabled": true})))
+            .await;
+        assert_eq!(answer.json()["status"], "disabled");
+        client
+            .call(Method::PATCH, &path, Some(json!({"disabled": false})))
+            .await;
+    }
+}

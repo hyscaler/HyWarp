@@ -234,6 +234,8 @@ async fn links_carry_their_clicks_and_keep_them_when_deleted() {
                 slug,
                 target_url: "https://example.com",
                 title: "",
+                expires_at: None,
+                disabled_at: None,
                 change,
             };
             links.push(db.create_link(&new).await.unwrap());

@@ -90,6 +90,12 @@ interface Link {
   updated_by: number | null
   deleted_at: number | null
   deleted_by: number | null
+  // Unix seconds the link stops redirecting at; null for never (ADR 0015)
+  expires_at: number | null
+  // Switched off by hand (ADR 0015)
+  disabled: boolean
+  // Derived: "disabled" wins over "expired"
+  status: "active" | "expired" | "disabled"
   // Clicks counted so far (ADR 0013)
   clicks: number
 }
@@ -180,14 +186,14 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | --- | --- | --- | --- |
 | GET | `/api/v1/workspaces` | | `{"items": Workspace[]}`, the personal workspace first, then organizations by name |
 | GET | `/api/v1/workspaces/{id}/links?q=&page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, live links newest first; `q` matches the slug, target or title without regard to case. Every member |
-| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
+| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?, "expires_at"?, "disabled"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. `expires_at` (Unix seconds, or `null` for none) must be in the future: `422` on `expires_at` otherwise; `disabled: true` creates the link switched off ([ADR 0015](adr/0015-link-expiry.md)). Viewers: `403`; invalid or a slug taken: `422` with `errors`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
 | GET | `/api/v1/workspaces/{id}/links/deleted?page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, most recently deleted first. Admins and owners; others `403` |
 | GET | `/api/v1/links/{id}` | | `Link`; deleted links `404` |
-| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken: `422` |
+| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title", "expires_at", "disabled"}` | `Link`. An empty slug leaves the slug as it is. `expires_at` sets the expiry, or clears it with `null`; a value that differs from the link's current expiry must be in the future (`422` on `expires_at`), and one that equals it is accepted, so an expired link can be edited. `disabled` switches the link off (`true`) or on (`false`). Its creator, or an admin or owner; others `403`. A slug taken: `422` |
 | DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH` |
 | POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since: `409` |
 | GET | `/api/v1/links/{id}/stats?days=30` | | Click statistics ([ADR 0013](adr/0013-click-statistics.md)), live or deleted link, every member (viewers too), others `404`: `{"link_id", "total", "from", "to", "range_clicks", "range_bots", "series": [{"day", "clicks", "bots"}], "referrers": [{"host", "clicks"}]}`. `total` is all time; the rest covers the last `days` UTC days (1 to 366, default 30, out of range values are clamped), today included, `from` and `to` as `YYYY-MM-DD`. `series` has one entry per day, zero days included; `bots` are the clicks that look like crawlers, link previews or command line clients. `referrers` are the 10 hosts with most clicks in the range, hosts only. A `days` that is not a number: `400` |
-| GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title"}]}`, oldest first, live or deleted. Every member |
+| GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title", "expires_at", "disabled"}]}`, oldest first, live or deleted. Every member |
 
 Rules:
 
@@ -225,6 +231,6 @@ Rules:
 
 ## Redirects
 
-`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
+`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). A link that has expired or been disabled ([ADR 0015](adr/0015-link-expiry.md)) answers `410 Gone` instead, for `GET` and `HEAD`, with a small fixed HTML page (`text/html`, `Cache-Control: no-store`) that does not name the target; no click is counted and `hywarp_redirects_total` does not move. Its slug stays taken. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
 
-With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer; everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.
+With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer (an expired or disabled link answers `410` there too); everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.

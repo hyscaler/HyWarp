@@ -6,10 +6,11 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
+import type { LinkStatus, Page, ShortLink, WorkspaceRole } from '@/api/types'
 import { formatTimestamp } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -40,7 +41,16 @@ type Props = {
   onStats: (link: ShortLink) => void
 }
 
-const COLUMNS = 6
+const COLUMNS = 7
+
+const STATUS_BADGES: Record<
+  LinkStatus,
+  { label: string; variant: 'secondary' | 'outline' | 'destructive' }
+> = {
+  active: { label: 'Active', variant: 'secondary' },
+  expired: { label: 'Expired', variant: 'outline' },
+  disabled: { label: 'Disabled', variant: 'destructive' },
+}
 
 function copy(link: ShortLink) {
   navigator.clipboard.writeText(link.short_url).then(
@@ -111,6 +121,17 @@ export function LinksTable({
               <ExternalLink className='size-3 shrink-0' />
             </a>
           </TableCell>
+          <TableCell>
+            <Badge variant={STATUS_BADGES[link.status].variant}>
+              {STATUS_BADGES[link.status].label}
+            </Badge>
+            {link.expires_at !== null && (
+              <div className='text-xs text-nowrap text-muted-foreground'>
+                {link.status === 'expired' ? 'Expired ' : 'Expires '}
+                {formatTimestamp(link.expires_at)}
+              </div>
+            )}
+          </TableCell>
           <TableCell className='text-end tabular-nums'>
             {link.clicks.toLocaleString()}
           </TableCell>
@@ -168,6 +189,7 @@ export function LinksTable({
             <TableRow>
               <TableHead>Short link</TableHead>
               <TableHead>Destination</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead className='text-end'>Clicks</TableHead>
               <TableHead>Created</TableHead>
               <TableHead>Changed</TableHead>
