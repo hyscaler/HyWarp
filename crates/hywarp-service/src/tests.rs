@@ -68,6 +68,7 @@ fn fixture_server() {
             std::process::exit(1);
         }
         let lock = hold(&paths).unwrap();
+        lock.announce().unwrap();
         println!("up");
         if mode == "break" {
             #[cfg(unix)]
@@ -185,13 +186,14 @@ fn hold_and_release() {
     std::fs::write(paths.stop_file(), "").unwrap();
     let lock = hold(&paths).unwrap();
     assert!(!paths.stop_file().exists());
+    // While starting there is no pid yet: nothing to signal.
+    assert_eq!(status(&paths).unwrap(), Status::Running(None));
+    assert!(matches!(stop(&paths, POLL), Err(Error::Starting)));
+    assert!(matches!(hold(&paths), Err(Error::AlreadyRunning(None))));
+    lock.announce().unwrap();
     let me = std::process::id();
     assert_eq!(status(&paths).unwrap(), Status::Running(Some(me)));
     assert!(matches!(hold(&paths), Err(Error::AlreadyRunning(Some(pid))) if pid == me));
-    // While starting there is no pid yet.
-    std::fs::remove_file(paths.pid_file()).unwrap();
-    assert_eq!(status(&paths).unwrap(), Status::Running(None));
-    assert!(matches!(stop(&paths, POLL), Err(Error::Starting)));
     drop(lock);
     assert_eq!(status(&paths).unwrap(), Status::Stopped);
     assert!(!paths.pid_file().exists());
@@ -252,7 +254,7 @@ fn pid_that_cannot_be_written() {
     let dir = home();
     let paths = Paths::new(dir.path());
     std::fs::create_dir_all(paths.pid_file().join("inner")).unwrap();
-    let err = hold(&paths).unwrap_err();
+    let err = hold(&paths).unwrap().announce().unwrap_err();
     assert!(err.to_string().starts_with("cannot write "), "{err}");
 }
 

@@ -458,18 +458,29 @@ fn statuses() {
         (Some(now + 1), Some(now - 5), LinkStatus::Disabled),
         (Some(now - 1), Some(now - 5), LinkStatus::Disabled),
     ] {
-        assert_eq!(link_status(None, expires_at, disabled_at, now), status);
-        // A takedown wins over everything.
         assert_eq!(
-            link_status(Some(now - 9), expires_at, disabled_at, now),
-            LinkStatus::TakenDown
+            link_status(None, false, expires_at, disabled_at, now),
+            status
         );
+        // A block wins over disabled and expired, a takedown over
+        // everything.
+        assert_eq!(
+            link_status(None, true, expires_at, disabled_at, now),
+            LinkStatus::Blocked
+        );
+        for blocked in [false, true] {
+            assert_eq!(
+                link_status(Some(now - 9), blocked, expires_at, disabled_at, now),
+                LinkStatus::TakenDown
+            );
+        }
     }
     for (status, name) in [
         (LinkStatus::Active, "active"),
         (LinkStatus::Expired, "expired"),
         (LinkStatus::Disabled, "disabled"),
         (LinkStatus::TakenDown, "taken_down"),
+        (LinkStatus::Blocked, "blocked"),
     ] {
         assert_eq!(status.as_str(), name);
     }

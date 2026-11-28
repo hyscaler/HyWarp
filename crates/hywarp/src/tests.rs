@@ -809,6 +809,7 @@ fn start_failures() {
     // The lock is held, here by this test.
     let dir = tempfile::tempdir().unwrap();
     let lock = hywarp_service::hold(&Paths::new(dir.path())).unwrap();
+    lock.announce().unwrap();
     let ran = hywarp(dir.path(), &[], "", &["start"]);
     assert!(ran.err.starts_with("error: already running"), "{}", ran.err);
     drop(lock);
@@ -840,6 +841,13 @@ fn start_failures() {
         "{}",
         ran.err
     );
+    // The pid cannot be written once the server listens.
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = Paths::new(dir.path()).pid_file();
+    std::fs::create_dir_all(pid_file.join("inner")).unwrap();
+    let port = free_port().to_string();
+    let ran = hywarp(dir.path(), &[("PORT", &port)], "", &["start"]);
+    assert!(ran.err.starts_with("error: cannot write "), "{}", ran.err);
 }
 
 /// A free port below the ephemeral range, so the operating system does not
@@ -986,7 +994,6 @@ fn the_background_service() {
             hywarp_full(&home, &[], None, "", &["service", "log", "-f"], &binary)
         })
     };
-    std::thread::sleep(Duration::from_millis(200));
     let ran = service(&["service", "stop"]);
     assert!(ran.out.starts_with("stopped (pid "), "{}", ran.out);
     let followed = follower.join().unwrap();

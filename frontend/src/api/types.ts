@@ -226,8 +226,12 @@ export interface LinkTakedown {
   reason: string | null
 }
 
-/** `taken_down` wins over `disabled`, and `disabled` over `expired`. */
-export type LinkStatus = 'active' | 'expired' | 'disabled' | 'taken_down'
+/**
+ * `taken_down` wins over `blocked` (its target's host is blocked), `blocked`
+ * over `disabled`, and `disabled` over `expired`.
+ */
+export type LinkStatus =
+  'active' | 'expired' | 'disabled' | 'blocked' | 'taken_down'
 
 /** A link's clicks over the last days, in UTC days (no visitor data is kept). */
 export interface LinkStats {

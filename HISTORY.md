@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Review fixes for abuse controls and tags
+
+- A blocked host change and the drop of the cached blocklist now run in a task of their own, so a cancelled admin request can no longer leave redirects going to a blocked host; loads that miss the cache together load it once. A link's `status` is `blocked` while its target's host is blocked (below `taken_down`). A takedown needs a live workspace, so a link of a deleted organization stays hidden from site admins ([ADR 0016](docs/adr/0016-abuse-controls.md))
+- A page of links names its tags by the IDs it returned, and `tag.created` audits the tags the link write itself created. Restoring a tag may take a link past 10 tags; that is allowed and documented ([ADR 0017](docs/adr/0017-tags.md))
+- Only the Content Security Policy and Referrer Policy may be set by a handler; the other security headers and the API's `no-store` are forced, so the QR code is `no-store` too
+- A server now writes its pid only once it listens and has its signal handlers, so `service start` reports a server that is up and fails for one that cannot bind, and `service stop` never kills one still starting; this fixes a flaky service test
+
 ## 2026-11-28: CSV import and export of links
 
 - `GET` and `POST /api/v1/workspaces/{id}/links.csv` ([ADR 0018](docs/adr/0018-csv-import-export.md)): the export is every member's, with cells a spreadsheet would run as formulas prefixed with `'`; the import is for Members and up, reads columns by header, checks every row by the create path's rules (slugs unique within the file too), and creates every link with its history in one transaction or none, answering `422` with per-row errors. 1 MiB and 5000 rows at most, every row counted against `LINK_CREATE_PER_HOUR`, one `link.imported` audit event

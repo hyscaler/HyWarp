@@ -190,6 +190,12 @@ async fn statuses_and_blocked_hosts() {
         .create_blocked_host("evil.example", "", &change)
         .await
         .unwrap();
+    world
+        .t
+        .db
+        .create_blocked_host("late.example", "", &change)
+        .await
+        .unwrap();
     for (slug, expires_at, disabled) in [
         ("on", None, false),
         ("old", Some(START + 10), false),
@@ -210,6 +216,23 @@ async fn statuses_and_blocked_hosts() {
         .await
         .unwrap()
         .unwrap();
+    // A link written before its host was blocked: the create check never
+    // saw the block, so it goes in directly.
+    world
+        .t
+        .db
+        .create_link(&hywarp_db::NewLink {
+            workspace_id: mine,
+            slug: "late",
+            target_url: "https://www.late.example/",
+            title: "",
+            expires_at: None,
+            disabled_at: None,
+            tags: &[],
+            change,
+        })
+        .await
+        .unwrap();
     world.clock.advance(10);
     let text = String::from_utf8(export(&mut ada, mine).await.bytes).unwrap();
     let statuses: Vec<&str> = text
@@ -217,14 +240,17 @@ async fn statuses_and_blocked_hosts() {
         .skip(1)
         .map(|line| line.split(',').nth(5).unwrap())
         .collect();
-    assert_eq!(statuses, ["active", "expired", "disabled", "taken_down"]);
+    assert_eq!(
+        statuses,
+        ["active", "expired", "disabled", "taken_down", "blocked"]
+    );
 
     // A blocked host or one of its subdomains, as creating one link would.
     let file =
         "target_url,status\nhttps://e.com/fine,taken_down\nhttps://a.evil.example/x,active\n";
     let answer = import(&mut ada, mine, file).await;
     assert_eq!(rows(&answer), [row(3, Some("target_url"), "is blocked")]);
-    assert_eq!(slugs(&world, mine).await.len(), 4);
+    assert_eq!(slugs(&world, mine).await.len(), 5);
     let answer = import(
         &mut ada,
         mine,
@@ -665,6 +691,11 @@ async fn faults() {
         .await;
     problem(
         &import(&mut ada, mine, file).await,
+        StatusCode::INTERNAL_SERVER_ERROR,
+    );
+    // The export needs the blocklist too, for each link's status.
+    problem(
+        &export(&mut ada, mine).await,
         StatusCode::INTERNAL_SERVER_ERROR,
     );
 }

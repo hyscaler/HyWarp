@@ -48,11 +48,13 @@ const COLUMNS: [&str; 7] = [
 /// oldest first, for every member. Cells that a spreadsheet would run as a
 /// formula start with `'`.
 pub(crate) async fn export(
+    State(app): State<App>,
     authed: Authed,
     Path(workspace_id): Path<i64>,
 ) -> Result<Response, ApiError> {
     links::role_in(&authed, workspace_id).await?;
     let found = authed.ready.db.workspace_links(workspace_id).await?;
+    let blocklist = crate::abuse::blocklist(&app, &authed.ready).await?;
     // A byte order mark, so spreadsheets read the file as UTF-8.
     let mut out = String::from("\u{feff}");
     csv::write_record(&mut out, &COLUMNS);
@@ -68,6 +70,7 @@ pub(crate) async fn export(
         };
         let status = hywarp_links::link_status(
             link.taken_down_at,
+            blocklist.blocks(&link.target_url),
             link.expires_at,
             link.disabled_at,
             authed.now,

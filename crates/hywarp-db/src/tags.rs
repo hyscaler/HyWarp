@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use crate::links::like_pattern;
 use crate::{Change, Db, DbError};
 
 /// A tag, live or deleted.
@@ -275,64 +274,31 @@ impl Db {
             .map_err(DbError::from)
     }
 
-    /// The tag names of every link on the page [`Db::list_links`] answers
-    /// for the same arguments, in one query, by link ID. Links without
-    /// tags are missing from the map.
-    pub async fn page_tag_names(
+    /// The live tag names of the workspace's links in `ids`, by link ID,
+    /// for a page of links already read: one query over the range of their
+    /// IDs, so a link written meanwhile cannot shift the page. Links
+    /// without tags are missing from the map.
+    pub async fn tag_names_of(
         &self,
         workspace_id: i64,
-        search: Option<&str>,
-        tag: Option<&str>,
-        limit: i64,
-        offset: i64,
+        ids: &[i64],
     ) -> Result<HashMap<i64, Vec<String>>, DbError> {
-        let pattern = like_pattern(search);
-        let tag_key = tag.map(str::trim).unwrap_or_default().to_lowercase();
+        let (Some(low), Some(high)) = (ids.iter().min(), ids.iter().max()) else {
+            return Ok(HashMap::new());
+        };
         let rows = sqlx::query_as::<_, (i64, String)>(self.sql(
             "SELECT lt.link_id, t.name FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
-             WHERE t.deleted_at IS NULL AND lt.link_id IN (SELECT id FROM links \
-             WHERE workspace_id = $1 AND deleted_at IS NULL \
-             AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
-             OR LOWER(title) LIKE $4 ESCAPE '!') AND ($5 = '' OR id IN (\
-             SELECT lt2.link_id FROM link_tags lt2 JOIN tags t2 ON t2.id = lt2.tag_id \
-             WHERE t2.workspace_id = $6 AND t2.name_key = $7 AND t2.deleted_at IS NULL)) \
-             ORDER BY id DESC LIMIT $8 OFFSET $9) ORDER BY lt.link_id, t.name_key, t.id",
+             WHERE t.workspace_id = $1 AND t.deleted_at IS NULL \
+             AND lt.link_id >= $2 AND lt.link_id <= $3 ORDER BY lt.link_id, t.name_key, t.id",
         ))
         .bind(workspace_id)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&tag_key)
-        .bind(workspace_id)
-        .bind(&tag_key)
-        .bind(limit)
-        .bind(offset)
+        .bind(*low)
+        .bind(*high)
         .fetch_all(&self.pool)
         .await?;
-        Ok(group(rows))
-    }
-
-    /// The tag names of every link on the page [`Db::list_deleted_links`]
-    /// answers for the same arguments, in one query, by link ID.
-    pub async fn deleted_page_tag_names(
-        &self,
-        workspace_id: i64,
-        limit: i64,
-        offset: i64,
-    ) -> Result<HashMap<i64, Vec<String>>, DbError> {
-        let rows = sqlx::query_as::<_, (i64, String)>(self.sql(
-            "SELECT lt.link_id, t.name FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
-             WHERE t.deleted_at IS NULL AND lt.link_id IN (SELECT id FROM links \
-             WHERE workspace_id = $1 AND deleted_at IS NOT NULL \
-             ORDER BY deleted_at DESC, id DESC LIMIT $2 OFFSET $3) \
-             ORDER BY lt.link_id, t.name_key, t.id",
-        ))
-        .bind(workspace_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(group(rows))
+        let mut names = group(rows);
+        names.retain(|id, _| ids.contains(id));
+        Ok(names)
     }
 
     /// The names of a link's live tags, by name, inside a transaction.
@@ -348,7 +314,8 @@ impl Db {
     }
 
     /// Makes `names` the tags of a link, creating the ones the workspace
-    /// does not have yet. `names` are checked and have no repeats.
+    /// does not have yet. `names` are checked and have no repeats. The IDs
+    /// of the tags it created, in the order of `names`.
     pub(crate) async fn set_link_tags_in(
         &self,
         tx: &mut sqlx::Transaction<'static, sqlx::Any>,
@@ -356,8 +323,9 @@ impl Db {
         workspace_id: i64,
         names: &[String],
         change: &Change,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<Vec<i64>, sqlx::Error> {
         let mut ids = Vec::with_capacity(names.len());
+        let mut created = Vec::new();
         for name in names {
             let found = sqlx::query_scalar::<_, i64>(self.sql(LIVE_TAG_ID))
                 .bind(workspace_id)
@@ -366,7 +334,11 @@ impl Db {
                 .await?;
             ids.push(match found {
                 Some(id) => id,
-                None => self.insert_tag_in(tx, workspace_id, name, change).await?,
+                None => {
+                    let id = self.insert_tag_in(tx, workspace_id, name, change).await?;
+                    created.push(id);
+                    id
+                }
             });
         }
         sqlx::query(self.sql("DELETE FROM link_tags WHERE link_id = $1"))
@@ -385,7 +357,7 @@ impl Db {
             .execute(&mut **tx)
             .await?;
         }
-        Ok(())
+        Ok(created)
     }
 
     /// Inserts a tag and its first version; the new tag's ID.

@@ -23,11 +23,11 @@ A new feature usually adds queries to `hywarp-db` (or a new `<app>-<feature>` cr
 `hywarp start` (also the default command):
 
 1. Refuses root (Unix), loads `.env` with the real environment on top
-2. Takes the exclusive lock `run/hywarp.lock` and writes `run/hywarp.pid`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
+2. Takes the exclusive lock `run/hywarp.lock`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
 3. With a configuration: connects, runs migrations, and serves the application. Without one: setup mode (below)
-4. Binds `BIND_HOST:PORT`, starts the hourly sweep of expired sessions, and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
+4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions, and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
 
-`hywarp service start` runs the same binary with `start` in the background, detached, with its output appended to `logs/hywarp.log` (rotated at 10 MiB, five kept), and waits until it holds the lock. `service stop` sends SIGTERM (Unix) or writes the stop file (Windows), and kills the server after 15 seconds.
+`hywarp service start` runs the same binary with `start` in the background, detached, with its output appended to `logs/hywarp.log` (rotated at 10 MiB, five kept), and waits until it has written its pid, so a server that cannot bind is reported as failed. While a server has the lock but no pid yet it is starting, and `service stop` refuses to signal it. `service stop` sends SIGTERM (Unix) or writes the stop file (Windows), and kills the server after 15 seconds.
 
 The process umask is 077, so everything it creates (the database, logs, `.env`) is readable by its user only.
 

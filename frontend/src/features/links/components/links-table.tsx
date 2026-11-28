@@ -53,6 +53,7 @@ const STATUS_BADGES: Record<
   active: { label: 'Active', variant: 'secondary' },
   expired: { label: 'Expired', variant: 'outline' },
   disabled: { label: 'Disabled', variant: 'destructive' },
+  blocked: { label: 'Blocked', variant: 'destructive' },
   taken_down: { label: 'Taken down', variant: 'destructive' },
 }
 

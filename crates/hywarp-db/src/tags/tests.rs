@@ -274,28 +274,24 @@ async fn links_have_tags() {
         let (found, total) = db.list_links(mine.id, None, Some(""), 10, 0).await.unwrap();
         assert_eq!((found.len(), total), (3, 3), "{which}");
 
-        // One query names the tags of a whole page, as the list shows it.
-        let page_tags = db.page_tag_names(mine.id, None, None, 10, 0).await.unwrap();
+        // One query names the tags of a whole page, by the IDs on it.
+        let page_tags = db
+            .tag_names_of(mine.id, &[both.id, plain.id, launch.id])
+            .await
+            .unwrap();
         assert_eq!(page_tags.len(), 2, "{which}");
         assert_eq!(page_tags[&launch.id], ["news", "Promo"]);
         assert_eq!(page_tags[&both.id], ["Promo", "Web"]);
-        let page_tags = db
-            .page_tag_names(mine.id, None, Some("promo"), 1, 1)
-            .await
-            .unwrap();
+        let page_tags = db.tag_names_of(mine.id, &[launch.id]).await.unwrap();
         assert_eq!(
             page_tags.keys().collect::<Vec<_>>(),
             [&launch.id],
             "{which}"
         );
-        assert_eq!(page_tags[&launch.id], ["news", "Promo"], "{which}");
-        let page_tags = db
-            .page_tag_names(mine.id, Some("both"), Some("web"), 10, 0)
-            .await
-            .unwrap();
-        assert_eq!(page_tags.len(), 1, "{which}");
+        assert!(db.tag_names_of(mine.id, &[]).await.unwrap().is_empty());
+        // Another workspace's tags are not named.
         assert!(
-            db.page_tag_names(mine.id, None, Some("none"), 10, 0)
+            db.tag_names_of(mine.id + 1000, &[launch.id])
                 .await
                 .unwrap()
                 .is_empty()
@@ -363,15 +359,11 @@ async fn links_have_tags() {
         assert!(db.delete_link(launch.id, &by(&ada, NOW + 4)).await.unwrap());
         let gone = link(db, &mine, "gone", &["Web", "zed"], by(&ada, NOW + 4)).await;
         assert!(db.delete_link(gone.id, &by(&ada, NOW + 4)).await.unwrap());
-        let deleted_tags = db.deleted_page_tag_names(mine.id, 10, 0).await.unwrap();
+        let (deleted, _) = db.list_deleted_links(mine.id, 10, 0).await.unwrap();
+        let ids: Vec<i64> = deleted.iter().map(|link| link.id).collect();
+        let deleted_tags = db.tag_names_of(mine.id, &ids).await.unwrap();
         assert_eq!(deleted_tags.len(), 1, "{which}");
         assert_eq!(deleted_tags[&gone.id], ["Web", "zed"], "{which}");
-        assert!(
-            db.deleted_page_tag_names(mine.id, 1, 5)
-                .await
-                .unwrap()
-                .is_empty()
-        );
         let late = names(&["late"]);
         assert_eq!(
             db.update_link(
@@ -438,8 +430,131 @@ async fn every_method_reports_failure() {
     failed(db.restore_tag(1, &change).await.map(drop));
     failed(db.tag_history(1).await.map(drop));
     failed(db.link_tag_names(1).await.map(drop));
-    failed(db.page_tag_names(mine.id, None, None, 1, 0).await.map(drop));
-    failed(db.deleted_page_tag_names(mine.id, 1, 0).await.map(drop));
+    failed(db.tag_names_of(mine.id, &[1]).await.map(drop));
+}
+
+/// A page's tags are those of the links on it, even when links are
+/// written between reading the page and naming its tags; links between
+/// them that are not on the page are left out.
+#[tokio::test]
+async fn page_tags_follow_the_page_read() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+        let change = by(&ada, NOW);
+        let a = link(db, &mine, "a", &["x"], change).await;
+        let b = link(db, &mine, "b", &["y"], change).await;
+        let c = link(db, &mine, "c", &["z"], change).await;
+        let (page, _) = db.list_links(mine.id, None, None, 1, 1).await.unwrap();
+        assert_eq!(page, std::slice::from_ref(&b), "{which}");
+        // Written in between: an offset read now would name `c`'s tags.
+        link(db, &mine, "d", &["w"], change).await;
+        let ids: Vec<i64> = page.iter().map(|link| link.id).collect();
+        let tags = db.tag_names_of(mine.id, &ids).await.unwrap();
+        assert_eq!(tags, HashMap::from([(b.id, names(&["y"]))]), "{which}");
+        let tags = db.tag_names_of(mine.id, &[a.id, c.id]).await.unwrap();
+        assert_eq!(
+            tags,
+            HashMap::from([(a.id, names(&["x"])), (c.id, names(&["z"]))]),
+            "{which}"
+        );
+    }
+}
+
+async fn tag_id(db: &Db, workspace: &Workspace, name: &str) -> i64 {
+    db.live_tag_named(workspace.id, name)
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+/// A link write reports the tags it created, and only those.
+#[tokio::test]
+async fn link_writes_report_the_tags_they_create() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+        let change = by(&ada, NOW);
+        let old = link(db, &mine, "old", &["Kept"], change).await;
+        let kept = db.live_tag_named(mine.id, "kept").await.unwrap().unwrap();
+        let tags = names(&["kept", "New", "other"]);
+        let (made, created) = db
+            .create_link_and_tags(&NewLink {
+                workspace_id: mine.id,
+                slug: "made",
+                target_url: "https://example.com",
+                title: "",
+                expires_at: None,
+                disabled_at: None,
+                tags: &tags,
+                change,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            created,
+            [
+                tag_id(db, &mine, "new").await,
+                tag_id(db, &mine, "other").await
+            ],
+            "{which}"
+        );
+        assert!(!created.contains(&kept.id));
+        let (plain, none) = db
+            .create_link_and_tags(&NewLink {
+                workspace_id: mine.id,
+                slug: "plain",
+                target_url: "https://example.com",
+                title: "",
+                expires_at: None,
+                disabled_at: None,
+                tags: &[],
+                change,
+            })
+            .await
+            .unwrap();
+        assert!(none.is_empty(), "{which}");
+        let more = names(&["New", "Fresh"]);
+        let (updated, created) = db
+            .update_link_and_tags(
+                made.id,
+                &LinkPatch {
+                    tags: Some(&more),
+                    ..LinkPatch::default()
+                },
+                &change,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.id, made.id);
+        assert_eq!(created, [tag_id(db, &mine, "fresh").await], "{which}");
+        let (_, created) = db
+            .update_link_and_tags(
+                plain.id,
+                &LinkPatch {
+                    title: Some("t"),
+                    ..LinkPatch::default()
+                },
+                &change,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(created.is_empty(), "{which}");
+        assert_eq!(
+            db.update_link_and_tags(-1, &LinkPatch::default(), &change)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(db.link_tag_names(old.id).await.unwrap(), ["Kept"]);
+    }
 }
 
 /// A trigger that makes `event` fail.

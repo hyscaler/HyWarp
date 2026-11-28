@@ -428,7 +428,7 @@ fn serve(site: &Site<'_>, out: &mut dyn Write) -> Result<Reply, String> {
     let config = hywarp_config::load(site.paths.home(), site.env).map_err(config_error)?;
     init_logging(config.as_ref());
     let lock = hywarp_service::hold(&site.paths).map_err(service_error)?;
-    let served = block(run_server(site, config, out));
+    let served = block(run_server(site, config, out, &lock));
     // Every log line is written before the lock is released, so whoever
     // sees the server stopped also sees the whole log.
     drop(lock);
@@ -454,6 +454,7 @@ async fn run_server(
     site: &Site<'_>,
     config: Option<Config>,
     out: &mut dyn Write,
+    lock: &hywarp_service::PidLock,
 ) -> Result<(), String> {
     let (app, address) = match config {
         Some(config) => {
@@ -488,6 +489,10 @@ async fn run_server(
     })?;
     let (version, pid) = (env!("CARGO_PKG_VERSION"), std::process::id());
     tracing::info!(version, pid, %address, "listening");
+    // The pid only now: `service start` reports a server that listens and
+    // has logged so, and `service stop` never signals one whose signal
+    // handlers are not in place yet.
+    lock.announce().map_err(service_error)?;
     tokio::spawn(sweep(app.clone()));
     let paths = site.paths.clone();
     let shutdown = async move {

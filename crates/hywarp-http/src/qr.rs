@@ -23,13 +23,13 @@ pub(crate) fn svg(text: &str) -> Result<String, ApiError> {
         .build())
 }
 
-/// The answer carrying the QR code of `text`: private to the browser, and
-/// locked down so the image can run nothing if it is opened on its own.
+/// The answer carrying the QR code of `text`, locked down so the image can
+/// run nothing if it is opened on its own. Like every API answer it is
+/// sent with `Cache-Control: no-store`.
 pub(crate) fn response(text: &str) -> Result<Response, ApiError> {
     Ok((
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
-            (header::CACHE_CONTROL, "private"),
             (
                 header::CONTENT_SECURITY_POLICY,
                 "default-src 'none'; sandbox",

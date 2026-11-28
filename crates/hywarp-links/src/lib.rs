@@ -481,6 +481,9 @@ pub enum LinkStatus {
     Disabled,
     /// A site admin took it down (docs/adr/0016-abuse-controls.md).
     TakenDown,
+    /// A site admin blocked its target's host
+    /// (docs/adr/0016-abuse-controls.md).
+    Blocked,
 }
 
 impl LinkStatus {
@@ -491,21 +494,26 @@ impl LinkStatus {
             LinkStatus::Expired => "expired",
             LinkStatus::Disabled => "disabled",
             LinkStatus::TakenDown => "taken_down",
+            LinkStatus::Blocked => "blocked",
         }
     }
 }
 
-/// The status of a link at `now` (Unix seconds): a takedown wins over
+/// The status of a link at `now` (Unix seconds), `blocked` when the
+/// blocklist blocks its target: a takedown wins over blocked, blocked over
 /// disabled, disabled over expired, and a link expires at the second its
 /// `expires_at` names.
 pub fn link_status(
     taken_down_at: Option<i64>,
+    blocked: bool,
     expires_at: Option<i64>,
     disabled_at: Option<i64>,
     now: i64,
 ) -> LinkStatus {
     if taken_down_at.is_some() {
         LinkStatus::TakenDown
+    } else if blocked {
+        LinkStatus::Blocked
     } else if disabled_at.is_some() {
         LinkStatus::Disabled
     } else if expires_at.is_some_and(|expires_at| expires_at <= now) {

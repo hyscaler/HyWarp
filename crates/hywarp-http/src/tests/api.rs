@@ -792,6 +792,62 @@ async fn security_headers_everywhere() {
     let api = client.call(Method::GET, "/api/v1/auth/session", None).await;
     assert_eq!(api.header(header::CACHE_CONTROL), "no-store");
 
+    // A handler may set its own Content Security Policy and Referrer
+    // Policy, but nothing weaker for the rest.
+    let loose = || async {
+        (
+            [
+                (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
+                (header::REFERRER_POLICY, "no-referrer"),
+                (header::X_CONTENT_TYPE_OPTIONS, "sniff"),
+                (header::X_FRAME_OPTIONS, "ALLOWALL"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+                (
+                    header::HeaderName::from_static("permissions-policy"),
+                    "camera=*",
+                ),
+                (
+                    header::HeaderName::from_static("cross-origin-opener-policy"),
+                    "unsafe-none",
+                ),
+            ],
+            "x",
+        )
+    };
+    let router = axum::Router::new()
+        .route("/api/loose", axum::routing::get(loose))
+        .route("/loose", axum::routing::get(loose))
+        .layer(axum::middleware::from_fn_with_state(
+            world.app.clone(),
+            security_headers,
+        ));
+    let mut client = Client::new(router);
+    for path in ["/api/loose", "/loose"] {
+        let answer = client.call(Method::GET, path, None).await;
+        assert_eq!(
+            answer.header(header::CONTENT_SECURITY_POLICY),
+            "default-src 'none'"
+        );
+        assert_eq!(answer.header(header::REFERRER_POLICY), "no-referrer");
+        assert_eq!(answer.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+        assert_eq!(answer.header(header::X_FRAME_OPTIONS), "DENY");
+        assert_eq!(
+            answer.header(header::HeaderName::from_static("permissions-policy")),
+            "camera=(), microphone=(), geolocation=(), payment=()"
+        );
+        assert_eq!(
+            answer.header(header::HeaderName::from_static(
+                "cross-origin-opener-policy"
+            )),
+            "same-origin"
+        );
+    }
+    // Only the API's caching is forced; the rest keep their own.
+    let answer = client.call(Method::GET, "/api/loose", None).await;
+    assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
+    let answer = client.call(Method::GET, "/loose", None).await;
+    assert_eq!(answer.header(header::CACHE_CONTROL), "public, max-age=3600");
+
     let https = World::with_env(&[("PUBLIC_URL", "https://app.example.com")]).await;
     let (_, _) = https.signed_in("ada@example.com", Role::Member).await;
     let mut client = https.client();
