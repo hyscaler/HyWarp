@@ -17,7 +17,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs them only for tags. Push a `tes
 | Supply chain | `cargo deny check`, `cargo audit`, `cargo vet`, gitleaks | Clean |
 | Release | `scripts/package.sh` and `scripts/smoke-test.sh` | The archive installs, sets up and serves |
 
-Mutation testing builds each job in its own copy of the tree under `TMPDIR` (in RAM after `scripts/ram-target.sh`), so `CARGO_TARGET_DIR` must be unset for it: with one shared target folder, parallel jobs overwrite each other's builds and a job can test another mutant. It runs on SQLite alone, since every mutant runs the whole suite and each PostgreSQL test makes a database; the PostgreSQL paths are held by the tests and the coverage run.
+Mutation testing builds each job in its own copy of the tree under `TMPDIR` (in RAM after `scripts/ram-target.sh`), so `CARGO_TARGET_DIR` must be unset for it: with one shared target folder, parallel jobs overwrite each other's builds and a job can test another mutant. It runs on SQLite alone, since every mutant runs the whole suite and each PostgreSQL test makes a database; the PostgreSQL paths are held by the tests and the coverage run. `.cargo/mutants.toml` leaves out the test helpers (`testkit.rs`), as the coverage gate does.
 
 Coverage needs `llvm-tools-preview` (rustup) or, with Homebrew's Rust, `LLVM_COV` and `LLVM_PROFDATA` pointing at `$(brew --prefix llvm)/bin`.
 
