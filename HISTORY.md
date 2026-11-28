@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Link preview page
+
+- `GET` or `HEAD` `/{slug}+` answers a small server-rendered page with the destination as escaped text, the title, the workspace name and a Continue link, so a visitor can see where a short link goes before following it. It counts no click and no redirect, is `no-store`, sends `Referrer-Policy: no-referrer` and its own strict `Content-Security-Policy` with no script, and is answered on the short host too (the short host rule of [ADR 0014](docs/adr/0014-short-link-domain.md) now allows one trailing `+`). Expired and disabled links answer their `410`. `link_target` returns the title and workspace name from the join it already did, so the redirect is still one query. The Links page has a Copy preview link action
+
 ## 2026-11-28: Last Owner deleted
 
 - Deleting a user's account now hands on, in the same write, every organization they were the only live Owner of: the longest-standing live Admin becomes Owner, else the longest-standing live Member; Viewers never are. An organization with nobody else left is deleted softly with the user and can be restored. One with Viewers only waits for a site admin, who lists such organizations and makes an existing member Owner (`/api/v1/admin/organizations`, refused while there is an Owner); the Users page shows them. Restoring the user undoes no promotion ([ADR 0012](docs/adr/0012-organization-details.md)). Each organization is locked before it is counted, and a PostgreSQL test deleting two co-Owners at once failed without the lock

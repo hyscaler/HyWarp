@@ -1,3 +1,8 @@
+/** The preview page of a short link: its short URL with a `+` added. */
+export function previewUrl(shortUrl: string): string {
+  return `${shortUrl}+`
+}
+
 /** Unix seconds as the value of a `datetime-local` input, in local time. */
 export function toLocalInput(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return ''
