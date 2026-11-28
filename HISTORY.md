@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Link preview page
+
+- `GET` or `HEAD` `/{slug}+` answers a small server-rendered page with the destination as escaped text, the title, the workspace name and a Continue link, so a visitor can see where a short link goes before following it. It counts no click and no redirect, is `no-store`, sends `Referrer-Policy: no-referrer` and its own strict `Content-Security-Policy` with no script, and is answered on the short host too (the short host rule of [ADR 0014](docs/adr/0014-short-link-domain.md) now allows one trailing `+`). Expired and disabled links answer their `410`. `link_target` returns the title and workspace name from the join it already did, so the redirect is still one query. The Links page has a Copy preview link action
+
 ## 2026-11-28: Link expiry and disabling
 
 - A link can carry an expiry and be switched off ([ADR 0015](docs/adr/0015-link-expiry.md)): both answer `410 Gone` with a small page that never names the target, on the main and the short host, `GET` and `HEAD`, count no click, and keep the slug (an expired link stays owned, so nobody else can take an address people still have). Status (`active`, `expired`, `disabled`) is derived by one pure function, so the redirect and the JSON agree, and the redirect is still one query. Migration 0009 adds `expires_at` and `disabled_at` to `links` and `links_history`. The dashboard shows a status badge and the link dialog has an expiry picker and a Disabled switch

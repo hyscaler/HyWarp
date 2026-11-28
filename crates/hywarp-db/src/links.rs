@@ -170,6 +170,10 @@ pub struct LinkTarget {
     pub expires_at: Option<i64>,
     /// Unix seconds it was disabled at; `None` while enabled.
     pub disabled_at: Option<i64>,
+    /// The link's title; empty when it has none.
+    pub title: String,
+    /// The name of the workspace the link is in.
+    pub workspace_name: String,
 }
 
 /// What creating a link needs, already checked.
@@ -377,7 +381,7 @@ impl Db {
     /// decides from `expires_at` and `disabled_at` whether to redirect.
     pub async fn link_target(&self, slug: &str) -> Result<Option<LinkTarget>, DbError> {
         sqlx::query_as(self.sql(
-            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at FROM links l JOIN workspaces w ON w.id = l.workspace_id \
+            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.title, w.name AS workspace_name FROM links l JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(slug)
