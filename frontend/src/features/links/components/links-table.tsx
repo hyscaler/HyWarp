@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { LinkStatus, Page, ShortLink, WorkspaceRole } from '@/api/types'
-import { formatTimestamp } from '@/lib/format'
+import { formatTimestamp, previewUrl } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
 import { Badge } from '@/components/ui/badge'
@@ -54,9 +54,9 @@ const STATUS_BADGES: Record<
   taken_down: { label: 'Taken down', variant: 'destructive' },
 }
 
-function copy(link: ShortLink) {
-  navigator.clipboard.writeText(link.short_url).then(
-    () => toast.success(`Copied ${link.short_url}`),
+function copy(link: ShortLink, url: string = link.short_url) {
+  navigator.clipboard.writeText(url).then(
+    () => toast.success(`Copied ${url}`),
     () => toast.error('Copying is not allowed here. Select the link instead.')
   )
 }
@@ -165,6 +165,11 @@ export function LinksTable({
               <DropdownMenuContent align='end'>
                 <DropdownMenuItem onClick={() => copy(link)}>
                   Copy short link
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => copy(link, previewUrl(link.short_url))}
+                >
+                  Copy preview link
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!changeable}

@@ -240,6 +240,8 @@ async fn links() {
                 expires_at: None,
                 disabled_at: None,
                 taken_down_at: None,
+                title: "Launch post".into(),
+                workspace_name: mine.name.clone(),
             }),
             "{which}"
         );

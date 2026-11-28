@@ -224,15 +224,22 @@ async fn blocked_hosts() {
 
         // A link made before answers 410 at once, on both hosts, without
         // its target.
-        for (method, host) in [
-            (Method::GET, "127.0.0.1"),
-            (Method::HEAD, "s.example"),
-            (Method::GET, "s.example"),
+        for (method, host, slug) in [
+            (Method::GET, "127.0.0.1", "/go"),
+            (Method::HEAD, "s.example", "/go"),
+            (Method::GET, "s.example", "/go"),
+            (Method::GET, "127.0.0.1", "/go+"),
+            (Method::GET, "s.example", "/go+"),
+            (Method::HEAD, "s.example", "/go+"),
         ] {
             let answer = visitor
-                .call_with(method.clone(), "/go", None, &[("host", host)])
+                .call_with(method.clone(), slug, None, &[("host", host)])
                 .await;
-            assert_eq!(answer.status, StatusCode::GONE, "{which} {method} {host}");
+            assert_eq!(
+                answer.status,
+                StatusCode::GONE,
+                "{which} {method} {host} {slug}"
+            );
             assert!(answer.headers.get(header::LOCATION).is_none());
             assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
             assert_eq!(
@@ -259,6 +266,9 @@ async fn blocked_hosts() {
             StatusCode::FOUND,
             "{which}"
         );
+        let preview = visitor.call(Method::GET, "/go+", None).await;
+        assert_eq!(preview.status, StatusCode::OK, "{which}");
+        assert!(String::from_utf8_lossy(&preview.bytes).contains("a.evil.example"));
         let deleted = admin
             .call(Method::GET, &format!("{path}/deleted"), None)
             .await
@@ -448,15 +458,21 @@ async fn takedowns() {
 
         // 410 on both hosts, never the target.
         let mut visitor = world.client();
-        for (method, host) in [
-            (Method::GET, "127.0.0.1"),
-            (Method::HEAD, "127.0.0.1"),
-            (Method::GET, "s.example"),
+        for (method, host, slug) in [
+            (Method::GET, "127.0.0.1", "/go"),
+            (Method::HEAD, "127.0.0.1", "/go"),
+            (Method::GET, "s.example", "/go"),
+            (Method::GET, "127.0.0.1", "/go+"),
+            (Method::GET, "s.example", "/go+"),
         ] {
             let answer = visitor
-                .call_with(method.clone(), "/go", None, &[("host", host)])
+                .call_with(method.clone(), slug, None, &[("host", host)])
                 .await;
-            assert_eq!(answer.status, StatusCode::GONE, "{which} {method} {host}");
+            assert_eq!(
+                answer.status,
+                StatusCode::GONE,
+                "{which} {method} {host} {slug}"
+            );
             assert!(answer.headers.get(header::LOCATION).is_none());
             assert!(!String::from_utf8_lossy(&answer.bytes).contains("e.example"));
         }
