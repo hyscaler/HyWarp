@@ -2,8 +2,9 @@
 
 //! The rules of a short link, with no I/O so every one is tested and fuzzed
 //! directly: what a slug may be, which target URLs are accepted, and how a
-//! slug is generated from random bytes; and what an organization's slug
-//! may be. [`csv`] reads and writes the CSV of link imports and exports.
+//! slug is generated from random bytes; what an organization's slug may
+//! be; and which hosts site admins block. [`csv`] reads and writes the CSV
+//! of link imports and exports.
 
 pub mod csv;
 
@@ -237,9 +238,22 @@ pub fn referrer_host(referrer: &str, own_host: &str) -> Option<String> {
         return None;
     }
     let host = host_of(authority).to_ascii_lowercase();
+    if !is_host_name(&host) || host.eq_ignore_ascii_case(host_of(own_host)) {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+/// Whether `host` is a plain DNS host name in lower case: labels of 1 to
+/// 63 letters, digits or `-`, not starting or ending with `-`, at most
+/// [`HOST_MAX`] bytes, and not an IPv4 address.
+fn is_host_name(host: &str) -> bool {
     let label = |label: &str| {
         (1..=63).contains(&label.len())
-            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             && !label.starts_with('-')
             && !label.ends_with('-')
     };
@@ -248,14 +262,74 @@ pub fn referrer_host(referrer: &str, own_host: &str) -> Option<String> {
         .rsplit('.')
         .next()
         .is_some_and(|last| last.chars().all(|c| c.is_ascii_digit()));
-    if host.len() > HOST_MAX
-        || numeric
-        || !host.split('.').all(label)
-        || host.eq_ignore_ascii_case(host_of(own_host))
-    {
-        None
+    host.len() <= HOST_MAX && !numeric && host.split('.').all(label)
+}
+
+/// A blocked host pattern as typed by a site admin
+/// (docs/adr/0016-abuse-controls.md): a host name, trimmed and lower-cased,
+/// without a trailing dot, in ASCII (an international name in its `xn--`
+/// form). It blocks that host and every host below it.
+pub fn check_host_pattern(pattern: &str) -> Result<String, String> {
+    let host = pattern.trim().to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    if is_host_name(host) {
+        Ok(host.to_string())
     } else {
-        Some(host)
+        Err(
+            "must be a host name such as example.com (an international name in its xn-- form)"
+                .into(),
+        )
+    }
+}
+
+/// The host of a target URL, as [`check_target`] accepts them: lower-cased,
+/// without port, brackets or a trailing dot.
+pub fn target_host(target: &str) -> String {
+    let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    host_of(authority).to_ascii_lowercase()
+}
+
+/// The blocked hosts, held in memory so the redirect never asks the
+/// database (docs/adr/0016-abuse-controls.md). A pattern blocks its host
+/// and every subdomain: `example.com` blocks `example.com` and
+/// `a.b.example.com`, not `badexample.com`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Blocklist {
+    hosts: std::collections::HashSet<String>,
+}
+
+impl Blocklist {
+    /// A blocklist of these patterns; ones [`check_host_pattern`] refuses
+    /// are left out.
+    pub fn new<S: AsRef<str>>(patterns: impl IntoIterator<Item = S>) -> Blocklist {
+        Blocklist {
+            hosts: patterns
+                .into_iter()
+                .filter_map(|pattern| check_host_pattern(pattern.as_ref()).ok())
+                .collect(),
+        }
+    }
+
+    /// Whether a pattern covers `host`: one lookup per label.
+    pub fn blocks_host(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        let mut rest = host.strip_suffix('.').unwrap_or(&host);
+        loop {
+            if self.hosts.contains(rest) {
+                return true;
+            }
+            match rest.split_once('.') {
+                Some((_, parent)) => rest = parent,
+                None => return false,
+            }
+        }
+    }
+
+    /// Whether a pattern covers the host of `target`.
+    pub fn blocks(&self, target: &str) -> bool {
+        self.blocks_host(&target_host(target))
     }
 }
 
@@ -405,6 +479,8 @@ pub enum LinkStatus {
     Expired,
     /// Someone switched it off.
     Disabled,
+    /// A site admin took it down (docs/adr/0016-abuse-controls.md).
+    TakenDown,
 }
 
 impl LinkStatus {
@@ -414,14 +490,23 @@ impl LinkStatus {
             LinkStatus::Active => "active",
             LinkStatus::Expired => "expired",
             LinkStatus::Disabled => "disabled",
+            LinkStatus::TakenDown => "taken_down",
         }
     }
 }
 
-/// The status of a link at `now` (Unix seconds): disabled wins over
-/// expired, and a link expires at the second its `expires_at` names.
-pub fn link_status(expires_at: Option<i64>, disabled_at: Option<i64>, now: i64) -> LinkStatus {
-    if disabled_at.is_some() {
+/// The status of a link at `now` (Unix seconds): a takedown wins over
+/// disabled, disabled over expired, and a link expires at the second its
+/// `expires_at` names.
+pub fn link_status(
+    taken_down_at: Option<i64>,
+    expires_at: Option<i64>,
+    disabled_at: Option<i64>,
+    now: i64,
+) -> LinkStatus {
+    if taken_down_at.is_some() {
+        LinkStatus::TakenDown
+    } else if disabled_at.is_some() {
         LinkStatus::Disabled
     } else if expires_at.is_some_and(|expires_at| expires_at <= now) {
         LinkStatus::Expired

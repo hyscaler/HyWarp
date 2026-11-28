@@ -6,7 +6,21 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
 - `GET` and `POST /api/v1/workspaces/{id}/links.csv` ([ADR 0018](docs/adr/0018-csv-import-export.md)): the export is every member's, with cells a spreadsheet would run as formulas prefixed with `'`; the import is for Members and up, reads columns by header, checks every row by the create path's rules (slugs unique within the file too), and creates every link with its history in one transaction or none, answering `422` with per-row errors. 1 MiB and 5000 rows at most, every row counted against `LINK_CREATE_PER_HOUR`, one `link.imported` audit event
 - The RFC 4180 reader and writer are our own, in `hywarp-links` with no dependency, with a `csv` fuzz target that checks the round trip; `hywarp-links` also gained `utc_label` and `parse_utc`
+- The export has a `status` column (`active`, `expired`, `disabled`, `taken_down`) that the import ignores, and every imported row goes through the blocked-host check of single link creation ([ADR 0016](docs/adr/0016-abuse-controls.md))
 - The Links page has Export and Import buttons; the import dialog lists the rows to fix
+
+## 2026-11-28: Abuse controls
+
+- Site admins block target hosts and take down links by slug ([ADR 0016](docs/adr/0016-abuse-controls.md), migration 0010). A pattern is a lower-case ASCII host name and blocks its subdomains too; it is refused on link create and update (`422`, "That destination is blocked.") and makes existing links answer `410 Gone`. The blocklist lives in memory, loaded on first use and dropped after each change, so redirects never query it
+- A takedown makes one link answer `410` on the main and short hosts; the admin sees only its slug, target and workspace name. The link's creator and its workspace's Admins and Owners see the reason; nobody in the workspace can change, delete or restore it until an admin lifts the takedown
+- Both keep authors, soft deletes with restore, history and audit events. New fuzz target `blocklist`; admin pages Blocked hosts and Takedowns in the dashboard
+## 2026-11-28: Link preview page
+
+- `GET` or `HEAD` `/{slug}+` answers a small server-rendered page with the destination as escaped text, the title, the workspace name and a Continue link, so a visitor can see where a short link goes before following it. It counts no click and no redirect, is `no-store`, sends `Referrer-Policy: no-referrer` and its own strict `Content-Security-Policy` with no script, and is answered on the short host too (the short host rule of [ADR 0014](docs/adr/0014-short-link-domain.md) now allows one trailing `+`). Expired and disabled links answer their `410`. `link_target` returns the title and workspace name from the join it already did, so the redirect is still one query. The Links page has a Copy preview link action
+
+## 2026-11-28: Last Owner deleted
+
+- Deleting a user's account now hands on, in the same write, every organization they were the only live Owner of: the longest-standing live Admin becomes Owner, else the longest-standing live Member; Viewers never are. An organization with nobody else left is deleted softly with the user and can be restored. One with Viewers only waits for a site admin, who lists such organizations and makes an existing member Owner (`/api/v1/admin/organizations`, refused while there is an Owner); the Users page shows them. Restoring the user undoes no promotion ([ADR 0012](docs/adr/0012-organization-details.md)). Each organization is locked before it is counted, and a PostgreSQL test deleting two co-Owners at once failed without the lock
 
 ## 2026-11-28: Link expiry and disabling
 

@@ -185,7 +185,9 @@ pub(crate) async fn update(
     Ok(Json(user_json(&user)).into_response())
 }
 
-/// `DELETE /api/v1/users/{id}`.
+/// `DELETE /api/v1/users/{id}`. The organizations the user was the only
+/// Owner of are handed on in the same write (ADR 0012), each change
+/// audited.
 pub(crate) async fn delete(
     Admin(authed): Admin,
     Path(id): Path<i64>,
@@ -193,21 +195,42 @@ pub(crate) async fn delete(
     if id == authed.user.id {
         return Err(ApiError::conflict("You cannot delete yourself."));
     }
-    let deleted = authed.ready.db.delete_user(id, &authed.change()).await?;
-    if !deleted {
-        return Err(ApiError::not_found());
+    let succession = authed
+        .ready
+        .db
+        .delete_user(id, &authed.change())
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let mut events = vec![("user.deleted", format!("user:{id}"))];
+    for (workspace_id, user_id) in &succession.promoted {
+        let target = format!("organization:{workspace_id}:user:{user_id}");
+        events.push(("member.promoted", target));
     }
-    let target = format!("user:{id}");
-    crate::audit::record(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
-        "user.deleted",
-        Some(&target),
-        &authed.ip.0,
-    )
-    .await;
-    tracing::info!(by = authed.user.id, user_id = id, "user deleted");
+    for workspace_id in &succession.deleted {
+        events.push((
+            "organization.deleted",
+            format!("organization:{workspace_id}"),
+        ));
+    }
+    for workspace_id in &succession.ownerless {
+        events.push((
+            "organization.ownerless",
+            format!("organization:{workspace_id}"),
+        ));
+    }
+    for (action, target) in &events {
+        crate::audit::record(
+            &authed.ready,
+            authed.now,
+            Some(&authed.user),
+            action,
+            Some(target),
+            &authed.ip.0,
+        )
+        .await;
+    }
+    let ownerless = succession.ownerless.len();
+    tracing::info!(by = authed.user.id, user_id = id, ownerless, "user deleted");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

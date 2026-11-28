@@ -15,6 +15,7 @@ use tower::ServiceExt;
 
 use super::*;
 
+mod abuse;
 mod api;
 mod audit;
 mod clicks;
@@ -30,6 +31,7 @@ mod setup_flow;
 mod sign_up;
 mod soft_delete;
 mod sso;
+mod succession;
 mod tokens;
 mod units;
 

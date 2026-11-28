@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Abuse controls for site admins (docs/API.md,
+//! docs/adr/0016-abuse-controls.md): blocked target hosts and link
+//! takedowns. Every route takes the [`Admin`] extractor, so anyone else
+//! gets `403`.
+//!
+//! A takedown is made by slug and shows only that link's slug, target and
+//! workspace name: a site admin still sees no list of a workspace's links.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use hywarp_db::{BlockedHost, DbError, Takedown};
+use hywarp_links::Blocklist;
+use hywarp_setup::FieldErrors;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{Admin, ApiError, App, Authed, Body, Ready};
+
+/// Longest reason, in characters.
+const REASON_MAX: usize = 500;
+
+/// The blocked hosts in memory, loaded from the database on first use
+/// after a change, so redirects never query them.
+pub(crate) async fn blocklist(app: &App, ready: &Ready) -> Result<Arc<Blocklist>, ApiError> {
+    let cached = app.inner.blocklist.read().await.clone();
+    if let Some(list) = cached {
+        return Ok(list);
+    }
+    // Loaded under the write lock: a change that drops the cache waits for
+    // a load in flight, so an old list never outlives it.
+    let mut slot = app.inner.blocklist.write().await;
+    let hosts = ready.db.blocked_hosts().await?;
+    let list = Arc::new(Blocklist::new(hosts.iter().map(|host| &host.pattern)));
+    *slot = Some(list.clone());
+    Ok(list)
+}
+
+/// Drops the blocklist in memory after a change, so the next use loads it
+/// again.
+async fn forget_blocklist(app: &App) {
+    *app.inner.blocklist.write().await = None;
+}
+
+/// A reason as typed: trimmed, at most [`REASON_MAX`] characters, and not
+/// empty when `required`.
+fn check_reason(reason: &str, required: bool) -> Result<String, String> {
+    let reason = reason.trim();
+    let length = reason.chars().count();
+    if length > REASON_MAX || (required && length == 0) {
+        Err(format!("must be 1 to {REASON_MAX} characters"))
+    } else {
+        Ok(reason.to_string())
+    }
+}
+
+async fn record(authed: &Authed, action: &str, target: &str) {
+    crate::audit::record(
+        &authed.ready,
+        authed.now,
+        Some(&authed.user),
+        action,
+        Some(target),
+        &authed.ip.0,
+    )
+    .await;
+}
+
+fn blocked_host_json(host: &BlockedHost) -> Value {
+    json!({
+        "id": host.id,
+        "pattern": host.pattern,
+        "reason": host.reason,
+        "created_at": host.created_at,
+        "updated_at": host.updated_at,
+        "created_by": host.created_by,
+        "updated_by": host.updated_by,
+        "deleted_at": host.deleted_at,
+        "deleted_by": host.deleted_by,
+    })
+}
+
+fn blocked_hosts_json(hosts: &[BlockedHost]) -> Response {
+    let items: Vec<Value> = hosts.iter().map(blocked_host_json).collect();
+    Json(json!({ "items": items })).into_response()
+}
+
+/// `GET /api/v1/admin/blocked-hosts`: the blocked hosts in force, by
+/// pattern.
+pub(crate) async fn blocked_hosts(Admin(authed): Admin) -> Result<Response, ApiError> {
+    let hosts = authed.ready.db.blocked_hosts().await?;
+    Ok(blocked_hosts_json(&hosts))
+}
+
+/// `GET /api/v1/admin/blocked-hosts/deleted`: removed ones, most recently
+/// removed first.
+pub(crate) async fn deleted_blocked_hosts(Admin(authed): Admin) -> Result<Response, ApiError> {
+    let hosts = authed.ready.db.deleted_blocked_hosts().await?;
+    Ok(blocked_hosts_json(&hosts))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Block {
+    pattern: String,
+    reason: Option<String>,
+}
+
+/// `POST /api/v1/admin/blocked-hosts`: blocks a host and its subdomains
+/// for new and changed links, and at once for the redirect.
+pub(crate) async fn block_host(
+    State(app): State<App>,
+    Admin(authed): Admin,
+    Body(body): Body<Block>,
+) -> Result<Response, ApiError> {
+    let mut errors = FieldErrors::new();
+    let pattern = hywarp_links::check_host_pattern(&body.pattern)
+        .map_err(|err| errors.insert("pattern", err))
+        .ok();
+    let reason = check_reason(body.reason.as_deref().unwrap_or_default(), false)
+        .map_err(|err| errors.insert("reason", err))
+        .ok();
+    let (Some(pattern), Some(reason)) = (pattern, reason) else {
+        return Err(ApiError::invalid(errors));
+    };
+    match authed
+        .ready
+        .db
+        .create_blocked_host(&pattern, &reason, &authed.change())
+        .await
+    {
+        Ok(host) => {
+            forget_blocklist(&app).await;
+            record(
+                &authed,
+                "blocked_host.created",
+                &format!("blocked_host:{}", host.id),
+            )
+            .await;
+            tracing::info!(
+                by = authed.user.id,
+                blocked_host_id = host.id,
+                "host blocked"
+            );
+            Ok((StatusCode::CREATED, Json(blocked_host_json(&host))).into_response())
+        }
+        Err(DbError::Conflict) => Err(ApiError::conflict("That host is blocked already.")),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `DELETE /api/v1/admin/blocked-hosts/{id}`: a soft removal; the host is
+/// allowed again.
+pub(crate) async fn unblock_host(
+    State(app): State<App>,
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    if !authed
+        .ready
+        .db
+        .delete_blocked_host(id, &authed.change())
+        .await?
+    {
+        return Err(ApiError::not_found());
+    }
+    forget_blocklist(&app).await;
+    record(
+        &authed,
+        "blocked_host.deleted",
+        &format!("blocked_host:{id}"),
+    )
+    .await;
+    tracing::info!(by = authed.user.id, blocked_host_id = id, "host unblocked");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/v1/admin/blocked-hosts/{id}/restore`: blocks a removed host
+/// again.
+pub(crate) async fn restore_blocked_host(
+    State(app): State<App>,
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    match authed
+        .ready
+        .db
+        .restore_blocked_host(id, &authed.change())
+        .await
+    {
+        Ok(Some(host)) => {
+            forget_blocklist(&app).await;
+            record(
+                &authed,
+                "blocked_host.restored",
+                &format!("blocked_host:{id}"),
+            )
+            .await;
+            tracing::info!(
+                by = authed.user.id,
+                blocked_host_id = id,
+                "host blocked again"
+            );
+            Ok(Json(blocked_host_json(&host)).into_response())
+        }
+        Ok(None) => Err(ApiError::not_found()),
+        Err(DbError::Conflict) => Err(ApiError::conflict("That host is blocked again already.")),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `GET /api/v1/admin/blocked-hosts/{id}/history`: every version, oldest
+/// first.
+pub(crate) async fn blocked_host_history(
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let versions = authed.ready.db.blocked_host_history(id).await?;
+    if versions.is_empty() {
+        return Err(ApiError::not_found());
+    }
+    let items: Vec<Value> = versions
+        .iter()
+        .map(|v| {
+            json!({
+                "version": v.version,
+                "change": v.change_type,
+                "changed_at": v.changed_at,
+                "changed_by": v.changed_by,
+                "pattern": v.pattern,
+                "reason": v.reason,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })).into_response())
+}
+
+fn takedown_json(takedown: &Takedown) -> Value {
+    json!({
+        "id": takedown.id,
+        "link_id": takedown.link_id,
+        "slug": takedown.slug,
+        "target_url": takedown.target_url,
+        "workspace_name": takedown.workspace_name,
+        "reason": takedown.reason,
+        "created_at": takedown.created_at,
+        "updated_at": takedown.updated_at,
+        "created_by": takedown.created_by,
+        "updated_by": takedown.updated_by,
+        "lifted_at": takedown.deleted_at,
+        "lifted_by": takedown.deleted_by,
+    })
+}
+
+fn takedowns_json(takedowns: &[Takedown]) -> Response {
+    let items: Vec<Value> = takedowns.iter().map(takedown_json).collect();
+    Json(json!({ "items": items })).into_response()
+}
+
+/// `GET /api/v1/admin/takedowns`: the takedowns in force, newest first.
+pub(crate) async fn takedowns(Admin(authed): Admin) -> Result<Response, ApiError> {
+    let takedowns = authed.ready.db.takedowns().await?;
+    Ok(takedowns_json(&takedowns))
+}
+
+/// `GET /api/v1/admin/takedowns/lifted`: lifted ones, most recently lifted
+/// first.
+pub(crate) async fn lifted_takedowns(Admin(authed): Admin) -> Result<Response, ApiError> {
+    let takedowns = authed.ready.db.lifted_takedowns().await?;
+    Ok(takedowns_json(&takedowns))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TakeDown {
+    slug: String,
+    reason: String,
+}
+
+/// `POST /api/v1/admin/takedowns`: takes down the live link with this slug,
+/// in whatever workspace; it answers `410` from then on.
+pub(crate) async fn take_down(
+    Admin(authed): Admin,
+    Body(body): Body<TakeDown>,
+) -> Result<Response, ApiError> {
+    let mut errors = FieldErrors::new();
+    let slug = hywarp_links::check_slug(&body.slug)
+        .map_err(|err| errors.insert("slug", err))
+        .ok();
+    let reason = check_reason(&body.reason, true)
+        .map_err(|err| errors.insert("reason", err))
+        .ok();
+    let (Some(slug), Some(reason)) = (slug, reason) else {
+        return Err(ApiError::invalid(errors));
+    };
+    match authed
+        .ready
+        .db
+        .create_takedown(&slug, &reason, &authed.change())
+        .await
+    {
+        Ok(Some(takedown)) => {
+            record(
+                &authed,
+                "takedown.created",
+                &format!("takedown:{}", takedown.id),
+            )
+            .await;
+            tracing::info!(
+                by = authed.user.id,
+                takedown_id = takedown.id,
+                link_id = takedown.link_id,
+                "link taken down"
+            );
+            Ok((StatusCode::CREATED, Json(takedown_json(&takedown))).into_response())
+        }
+        Ok(None) => Err(ApiError::field("slug", "is not a live link")),
+        Err(DbError::Conflict) => Err(ApiError::conflict("That link is taken down already.")),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `DELETE /api/v1/admin/takedowns/{id}`: lifts a takedown; the link
+/// redirects again.
+pub(crate) async fn lift(Admin(authed): Admin, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    if !authed.ready.db.lift_takedown(id, &authed.change()).await? {
+        return Err(ApiError::not_found());
+    }
+    record(&authed, "takedown.lifted", &format!("takedown:{id}")).await;
+    tracing::info!(by = authed.user.id, takedown_id = id, "takedown lifted");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/v1/admin/takedowns/{id}/restore`: puts a lifted takedown back
+/// in force.
+pub(crate) async fn restore_takedown(
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    match authed.ready.db.restore_takedown(id, &authed.change()).await {
+        Ok(Some(takedown)) => {
+            record(&authed, "takedown.restored", &format!("takedown:{id}")).await;
+            tracing::info!(by = authed.user.id, takedown_id = id, "takedown restored");
+            Ok(Json(takedown_json(&takedown)).into_response())
+        }
+        Ok(None) => Err(ApiError::not_found()),
+        Err(DbError::Conflict) => Err(ApiError::conflict("That link is taken down again already.")),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// `GET /api/v1/admin/takedowns/{id}/history`: every version, oldest first.
+pub(crate) async fn takedown_history(
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let versions = authed.ready.db.takedown_history(id).await?;
+    if versions.is_empty() {
+        return Err(ApiError::not_found());
+    }
+    let items: Vec<Value> = versions
+        .iter()
+        .map(|v| {
+            json!({
+                "version": v.version,
+                "change": v.change_type,
+                "changed_at": v.changed_at,
+                "changed_by": v.changed_by,
+                "link_id": v.link_id,
+                "slug": v.slug,
+                "target_url": v.target_url,
+                "reason": v.reason,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })).into_response())
+}

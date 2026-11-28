@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { LinkStatus, Page, ShortLink, WorkspaceRole } from '@/api/types'
-import { formatTimestamp } from '@/lib/format'
+import { formatTimestamp, previewUrl } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
 import { Badge } from '@/components/ui/badge'
@@ -51,11 +51,12 @@ const STATUS_BADGES: Record<
   active: { label: 'Active', variant: 'secondary' },
   expired: { label: 'Expired', variant: 'outline' },
   disabled: { label: 'Disabled', variant: 'destructive' },
+  taken_down: { label: 'Taken down', variant: 'destructive' },
 }
 
-function copy(link: ShortLink) {
-  navigator.clipboard.writeText(link.short_url).then(
-    () => toast.success(`Copied ${link.short_url}`),
+function copy(link: ShortLink, url: string = link.short_url) {
+  navigator.clipboard.writeText(url).then(
+    () => toast.success(`Copied ${url}`),
     () => toast.error('Copying is not allowed here. Select the link instead.')
   )
 }
@@ -91,7 +92,9 @@ export function LinksTable({
     )
   } else {
     body = page.items.map((link) => {
-      const changeable = canChangeLink(role, link, me?.id)
+      // A takedown is lifted only by a site admin (ADR 0016).
+      const changeable =
+        canChangeLink(role, link, me?.id) && link.status !== 'taken_down'
       return (
         <TableRow key={link.id}>
           <TableCell>
@@ -109,6 +112,14 @@ export function LinksTable({
             </div>
             {link.title && (
               <div className='text-xs text-muted-foreground'>{link.title}</div>
+            )}
+            {link.takedown && (
+              <div className='text-xs text-destructive'>
+                Disabled by a site admin on{' '}
+                {formatTimestamp(link.takedown.taken_down_at)}
+                {link.takedown.reason && `: ${link.takedown.reason}`}. It
+                answers 410 Gone.
+              </div>
             )}
           </TableCell>
           <TableCell className='max-w-80'>
@@ -154,6 +165,11 @@ export function LinksTable({
               <DropdownMenuContent align='end'>
                 <DropdownMenuItem onClick={() => copy(link)}>
                   Copy short link
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => copy(link, previewUrl(link.short_url))}
+                >
+                  Copy preview link
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!changeable}

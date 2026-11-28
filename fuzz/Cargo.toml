@@ -87,3 +87,10 @@ path = "fuzz_targets/organizations.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "blocklist"
+path = "fuzz_targets/blocklist.rs"
+test = false
+doc = false
+bench = false

@@ -16,8 +16,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hywarp_config::PublicUrl;
 use hywarp_db::{
-    DayClicks, DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole,
+    DayClicks, DbError, Link, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace, WorkspaceRole,
 };
+use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -44,8 +45,25 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
     })
 }
 
-fn link_json(ready: &Ready, link: &Link, now: i64) -> Value {
-    let status = hywarp_links::link_status(link.expires_at, link.disabled_at, now);
+/// A link as `authed` sees it in `role`. A takedown in force shows to
+/// every member; its reason only to those who may change the link: its
+/// creator, and the workspace's admins and owners
+/// (docs/adr/0016-abuse-controls.md).
+fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link) -> Value {
+    let ready = &authed.ready;
+    let status = hywarp_links::link_status(
+        link.taken_down_at,
+        link.expires_at,
+        link.disabled_at,
+        authed.now,
+    );
+    let takedown = link.taken_down_at.map(|at| {
+        let reason = role
+            .can_change(link.created_by, authed.user.id)
+            .then_some(link.takedown_reason.as_deref())
+            .flatten();
+        json!({ "taken_down_at": at, "reason": reason })
+    });
     json!({
         "id": link.id,
         "workspace_id": link.workspace_id,
@@ -63,6 +81,7 @@ fn link_json(ready: &Ready, link: &Link, now: i64) -> Value {
         "disabled": link.disabled_at.is_some(),
         "status": status.as_str(),
         "clicks": link.clicks,
+        "takedown": takedown,
     })
 }
 
@@ -81,16 +100,16 @@ fn version_json(version: &LinkVersion) -> Value {
 }
 
 fn page_json(
-    ready: &Ready,
+    authed: &Authed,
+    role: WorkspaceRole,
     links: &[Link],
     total: i64,
     number: i64,
     per_page: i64,
-    now: i64,
 ) -> Response {
     let items: Vec<Value> = links
         .iter()
-        .map(|link| link_json(ready, link, now))
+        .map(|link| link_json(authed, role, link))
         .collect();
     Json(json!({
         "items": items,
@@ -137,6 +156,20 @@ fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), A
     }
 }
 
+/// Why a write changed no link: `409` while a takedown is in force on it,
+/// which only a site admin lifts (the writes refuse such a link in the same
+/// statement, so a takedown landing after the checks still holds,
+/// docs/adr/0016-abuse-controls.md); `404` when it was deleted or restored
+/// in the meantime.
+async fn unwritten(authed: &Authed, id: i64) -> ApiError {
+    match authed.ready.db.link(id).await {
+        Ok(Some(link)) if link.taken_down_at.is_some() => ApiError::conflict(
+            "A site admin took this link down. It cannot be changed until the takedown is lifted.",
+        ),
+        _ => ApiError::not_found(),
+    }
+}
+
 async fn record(authed: &Authed, action: &str, id: i64) {
     let target = format!("link:{id}");
     crate::audit::record(
@@ -161,6 +194,7 @@ pub(crate) struct Checked {
 /// generated, or the slug stays as it is.
 pub(crate) fn check(
     ready: &Ready,
+    blocklist: &Blocklist,
     slug: Option<&str>,
     target_url: Option<&str>,
     title: Option<&str>,
@@ -192,14 +226,22 @@ pub(crate) fn check(
             Some(title.to_string())
         }
     });
-    if errors.is_empty() {
+    let blocked = target_url
+        .as_deref()
+        .is_some_and(|target| blocklist.blocks(target));
+    if !errors.is_empty() {
+        Err(ApiError::invalid(errors))
+    } else if blocked {
+        Err(ApiError {
+            detail: "That destination is blocked.".into(),
+            ..ApiError::field("target_url", "is blocked")
+        })
+    } else {
         Ok(Checked {
             slug,
             target_url,
             title,
         })
-    } else {
-        Err(ApiError::invalid(errors))
     }
 }
 
@@ -225,7 +267,7 @@ pub(crate) async fn list(
     Path(workspace_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
-    role_in(&authed, workspace_id).await?;
+    let role = role_in(&authed, workspace_id).await?;
     let (per_page, number) = Page {
         page: query.page,
         per_page: query.per_page,
@@ -241,14 +283,7 @@ pub(crate) async fn list(
             (number - 1) * per_page,
         )
         .await?;
-    Ok(page_json(
-        &authed.ready,
-        &links,
-        total,
-        number,
-        per_page,
-        authed.now,
-    ))
+    Ok(page_json(&authed, role, &links, total, number, per_page))
 }
 
 /// `GET /api/v1/workspaces/{id}/links/deleted`: deleted links, for admins
@@ -270,14 +305,7 @@ pub(crate) async fn deleted(
         .db
         .list_deleted_links(workspace_id, per_page, (number - 1) * per_page)
         .await?;
-    Ok(page_json(
-        &authed.ready,
-        &links,
-        total,
-        number,
-        per_page,
-        authed.now,
-    ))
+    Ok(page_json(&authed, role, &links, total, number, per_page))
 }
 
 /// An optional field that may be `null`: `None` when absent, `Some(None)`
@@ -322,6 +350,7 @@ pub(crate) async fn create(
         title,
     } = check(
         &authed.ready,
+        &*crate::abuse::blocklist(&app, &authed.ready).await?,
         body.slug.as_deref(),
         Some(&body.target_url),
         body.title.as_deref(),
@@ -353,11 +382,7 @@ pub(crate) async fn create(
         workspace_id,
         "link created"
     );
-    Ok((
-        StatusCode::CREATED,
-        Json(link_json(&authed.ready, &link, authed.now)),
-    )
-        .into_response())
+    Ok((StatusCode::CREATED, Json(link_json(&authed, role, &link))).into_response())
 }
 
 /// What a new link has besides its workspace and slug, checked.
@@ -408,8 +433,8 @@ async fn insert(
 
 /// `GET /api/v1/links/{id}`: a live link, for every member.
 pub(crate) async fn get_one(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
-    let (link, _) = find(&authed, id, false).await?;
-    Ok(Json(link_json(&authed.ready, &link, authed.now)).into_response())
+    let (link, role) = find(&authed, id, false).await?;
+    Ok(Json(link_json(&authed, role, &link)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -427,6 +452,7 @@ pub(crate) struct Update {
 /// expiry, and one that is sent must be in the future unless it is the
 /// expiry the link has already.
 pub(crate) async fn update(
+    State(app): State<App>,
     authed: Authed,
     Path(id): Path<i64>,
     Body(body): Body<Update>,
@@ -439,6 +465,7 @@ pub(crate) async fn update(
         title,
     } = check(
         &authed.ready,
+        &*crate::abuse::blocklist(&app, &authed.ready).await?,
         body.slug.as_deref(),
         body.target_url.as_deref(),
         body.title.as_deref(),
@@ -464,10 +491,9 @@ pub(crate) async fn update(
         Ok(Some(link)) => {
             record(&authed, "link.updated", id).await;
             tracing::info!(by = authed.user.id, link_id = id, "link updated");
-            Ok(Json(link_json(&authed.ready, &link, authed.now)).into_response())
+            Ok(Json(link_json(&authed, role, &link)).into_response())
         }
-        // Deleted in the meantime.
-        Ok(None) => Err(ApiError::not_found()),
+        Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::field("slug", "is taken, choose another")),
         Err(err) => Err(err.into()),
     }
@@ -479,7 +505,7 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
     let (link, role) = find(&authed, id, false).await?;
     may_change(&authed, &link, role)?;
     if !authed.ready.db.delete_link(id, &authed.change()).await? {
-        return Err(ApiError::not_found());
+        return Err(unwritten(&authed, id).await);
     }
     record(&authed, "link.deleted", id).await;
     tracing::info!(by = authed.user.id, link_id = id, "link deleted");
@@ -495,10 +521,9 @@ pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Respo
         Ok(Some(link)) => {
             record(&authed, "link.restored", id).await;
             tracing::info!(by = authed.user.id, link_id = id, "link restored");
-            Ok(Json(link_json(&authed.ready, &link, authed.now)).into_response())
+            Ok(Json(link_json(&authed, role, &link)).into_response())
         }
-        // Restored in the meantime.
-        Ok(None) => Err(ApiError::not_found()),
+        Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::conflict(
             "Another link has taken its slug since. Change that one first.",
         )),
@@ -599,16 +624,28 @@ pub(crate) async fn qr(authed: Authed, Path(id): Path<i64>) -> Result<Response, 
     crate::qr::response(&url)
 }
 
-/// Every path outside the API: a short link's redirect, or the frontend.
-/// Only a `GET` or `HEAD` of a single path segment that could be a slug
-/// reaches the database; reserved names and files never do.
+/// The slug a path names, and whether it asks for the preview page:
+/// `/{slug}` or `/{slug}+`. Slugs cannot contain `+`, so the one trailing
+/// `+` is the only way to ask, and reserved names are never slugs.
+fn link_path(path: &str) -> Option<(&str, bool)> {
+    let name = path.strip_prefix('/').unwrap_or_default();
+    let (slug, preview) = name
+        .strip_suffix('+')
+        .map_or((name, false), |slug| (slug, true));
+    hywarp_links::check_slug(slug)
+        .is_ok()
+        .then_some((slug, preview))
+}
+
+/// Every path outside the API: a short link's redirect or preview, or the
+/// frontend. Only a `GET` or `HEAD` of a single path segment that could be
+/// a slug reaches the database; reserved names and files never do.
 pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> Response {
     let on_short_host = req.extensions().get::<OnShortHost>().is_some();
-    let slug = matches!(*req.method(), Method::GET | Method::HEAD)
-        .then(|| req.uri().path().strip_prefix('/'))
+    let named = matches!(*req.method(), Method::GET | Method::HEAD)
+        .then(|| link_path(req.uri().path()))
         .flatten()
-        .filter(|slug| hywarp_links::check_slug(slug).is_ok())
-        .map(str::to_string);
+        .map(|(slug, preview)| (slug.to_string(), preview));
     // The short host has no frontend: what is not a redirect is not found.
     let other = |req: Request| async move {
         if on_short_host {
@@ -617,7 +654,7 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
             crate::assets::serve(req).await
         }
     };
-    let Some(slug) = slug else {
+    let Some((slug, preview)) = named else {
         return other(req).await;
     };
     let Ok(ready) = app.ready_state().await else {
@@ -626,10 +663,26 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
     };
     match ready.db.link_target(&slug).await {
         Ok(Some(found)) => {
-            let status = hywarp_links::link_status(found.expires_at, found.disabled_at, app.now());
-            // Expired and disabled links count no click and show no target.
+            let status = hywarp_links::link_status(
+                found.taken_down_at,
+                found.expires_at,
+                found.disabled_at,
+                app.now(),
+            );
+            // Taken-down, expired, disabled and blocked links count no click
+            // and show no target, not even in a preview.
             if status != hywarp_links::LinkStatus::Active {
                 return gone();
+            }
+            match crate::abuse::blocklist(&app, &ready).await {
+                Ok(blocklist) if blocklist.blocks(&found.target_url) => return gone(),
+                Ok(_) => {}
+                Err(err) => return err.into_response(),
+            }
+            // The preview shows where the link goes and counts nothing; a
+            // taken-down or blocked link has none (answered above).
+            if preview {
+                return preview_page(&found);
             }
             app.inner.metrics.lock().await.redirected();
             // A `HEAD` asks what a `GET` would answer; nobody was sent.
@@ -648,7 +701,8 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
 struct OnShortHost;
 
 /// On the short host (`SHORT_URL`, ADR 0014) only `/healthz` and a single
-/// path segment that could be a slug get through, `GET` or `HEAD`; the
+/// path segment that could be a slug, with or without the preview `+`, get
+/// through, `GET` or `HEAD`; the
 /// dashboard, the API and every asset answer `404` there, so no cookie and
 /// no application lives on that domain. Other hosts pass untouched.
 pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: Next) -> Response {
@@ -676,9 +730,7 @@ pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: N
     let path = req.uri().path();
     let read = matches!(*req.method(), Method::GET | Method::HEAD);
     let health = path == "/healthz";
-    let slug = path
-        .strip_prefix('/')
-        .is_some_and(|slug| hywarp_links::check_slug(slug).is_ok());
+    let slug = link_path(path).is_some();
     if !read || !(health || slug) {
         return ApiError::not_found().into_response();
     }
@@ -706,16 +758,18 @@ async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap)
     app.inner.clicks.count(pending).await;
 }
 
-/// `410 Gone` with a small page and no target, for a link that has expired
-/// or been disabled (docs/adr/0015-link-expiry.md). Never cached, so
-/// enabling the link or moving its expiry takes effect at once.
+/// `410 Gone` with a small page and no target: the one answer for a link
+/// that has expired or been disabled (docs/adr/0015-link-expiry.md), or
+/// that a site admin took down or whose host is blocked
+/// (docs/adr/0016-abuse-controls.md). Never cached, so a change takes
+/// effect at once.
 pub(crate) fn gone() -> Response {
     const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n\
         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
         <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n</head>\n\
         <body style=\"font-family: sans-serif; margin: 4rem auto; max-width: 32rem; padding: 0 1rem\">\n\
         <h1>This link is no longer available</h1>\n\
-        <p>It has expired or been turned off by its owner.</p>\n</body>\n</html>\n";
+        <p>It has expired or been turned off.</p>\n</body>\n</html>\n";
     (
         StatusCode::GONE,
         [
@@ -746,3 +800,87 @@ fn redirect(target: &str) -> Response {
             .into_response(),
     }
 }
+
+/// Text escaped for HTML text and double quoted attributes.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The preview page (`/{slug}+`, docs/adr/0014-short-link-domain.md): the
+/// destination as text, the link's title and workspace, and a link to
+/// follow. It has no script, loads nothing, is never cached and sends no
+/// referrer, and counts no click.
+fn preview_page(found: &LinkTarget) -> Response {
+    let target = escape(&found.target_url);
+    let title = if found.title.is_empty() {
+        String::new()
+    } else {
+        format!("<h1>{}</h1>\n", escape(&found.title))
+    };
+    let page = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
+         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta name=\"robots\" content=\"noindex\">\n<title>Link preview</title>\n\
+         <style>{PREVIEW_STYLE}</style>\n</head>\n<body>\n<main>\n\
+         <p class=\"note\">This short link goes to</p>\n\
+         {title}<p class=\"target\">{target}</p>\n\
+         <p class=\"note\">Shared in {workspace}</p>\n\
+         <a class=\"go\" href=\"{target}\" rel=\"noreferrer noopener nofollow\">Continue</a>\n\
+         </main>\n</body>\n</html>\n",
+        workspace = escape(&found.workspace_name),
+    );
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(
+                    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
+                     form-action 'none'; frame-ancestors 'none'",
+                ),
+            ),
+            (
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            ),
+        ],
+        page,
+    )
+        .into_response()
+}
+
+/// The preview page's styles: the stone and bronze palette of the
+/// dashboard, light or dark as the visitor's system is set.
+const PREVIEW_STYLE: &str = "\
+    :root{color-scheme:light dark;--bg:oklch(1 0 0);--fg:oklch(0.147 0.004 49.25);\
+    --muted:oklch(0.553 0.013 58.071);--card:oklch(0.97 0.001 106.424);\
+    --border:oklch(0.923 0.003 48.717);--primary:oklch(0.5 0.1 58);\
+    --on-primary:oklch(0.985 0.001 106.423)}\
+    @media (prefers-color-scheme:dark){:root{--bg:oklch(0.147 0.004 49.25);\
+    --fg:oklch(0.985 0.001 106.423);--muted:oklch(0.709 0.01 56.259);\
+    --card:oklch(0.216 0.006 56.043);--border:oklch(1 0 0 / 10%);\
+    --primary:oklch(0.76 0.11 68);--on-primary:oklch(0.216 0.006 56.043)}}\
+    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}\
+    main{box-sizing:border-box;max-width:36rem;margin:4rem auto;padding:1.5rem;\
+    background:var(--card);border:1px solid var(--border);border-radius:.625rem}\
+    h1{font-size:1.25rem;margin:.5rem 0}\
+    .note{color:var(--muted);font-size:.875rem;margin:.5rem 0}\
+    .target{font-family:ui-monospace,monospace;word-break:break-all;margin:.5rem 0 1rem}\
+    .go{display:inline-block;background:var(--primary);color:var(--on-primary);\
+    padding:.5rem 1rem;border-radius:.5rem;text-decoration:none;font-weight:600}";

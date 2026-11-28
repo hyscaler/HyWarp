@@ -105,9 +105,9 @@ async fn links_go_out_and_back_in() {
         let text = String::from_utf8(answer.bytes.clone()).unwrap();
         assert_eq!(
             text,
-            "\u{feff}slug,target_url,title,expires_at,disabled,created_at\r\n\
-             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,2023-11-14T22:13:20Z\r\n\
-             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,2023-11-14T22:13:21Z\r\n",
+            "\u{feff}slug,target_url,title,expires_at,disabled,status,created_at\r\n\
+             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,active,2023-11-14T22:13:20Z\r\n\
+             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,disabled,2023-11-14T22:13:21Z\r\n",
             "{which}"
         );
 
@@ -169,6 +169,69 @@ async fn links_go_out_and_back_in() {
             "{which}"
         );
     }
+}
+
+/// The export says each link's status, taken down included; the import
+/// ignores the column and refuses blocked destinations as creating one
+/// link does (docs/adr/0016-abuse-controls.md).
+#[tokio::test]
+async fn statuses_and_blocked_hosts() {
+    let world = World::new().await;
+    let (mut ada, ada_user) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let change = hywarp_db::Change {
+        at: START,
+        by: Some(ada_user.id),
+    };
+    // Before anything loads the blocklist.
+    world
+        .t
+        .db
+        .create_blocked_host("evil.example", "", &change)
+        .await
+        .unwrap();
+    for (slug, expires_at, disabled) in [
+        ("on", None, false),
+        ("old", Some(START + 10), false),
+        ("off", None, true),
+        ("down", None, false),
+    ] {
+        let mut body = json!({"slug": slug, "target_url": "https://e.com", "disabled": disabled});
+        if let Some(at) = expires_at {
+            body["expires_at"] = json!(at);
+        }
+        let made = create(&mut ada, mine, body).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+    }
+    world
+        .t
+        .db
+        .create_takedown("down", "phishing", &change)
+        .await
+        .unwrap()
+        .unwrap();
+    world.clock.advance(10);
+    let text = String::from_utf8(export(&mut ada, mine).await.bytes).unwrap();
+    let statuses: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').nth(5).unwrap())
+        .collect();
+    assert_eq!(statuses, ["active", "expired", "disabled", "taken_down"]);
+
+    // A blocked host or one of its subdomains, as creating one link would.
+    let file =
+        "target_url,status\nhttps://e.com/fine,taken_down\nhttps://a.evil.example/x,active\n";
+    let answer = import(&mut ada, mine, file).await;
+    assert_eq!(rows(&answer), [row(3, Some("target_url"), "is blocked")]);
+    assert_eq!(slugs(&world, mine).await.len(), 4);
+    let answer = import(
+        &mut ada,
+        mine,
+        "target_url,status\nhttps://e.com/fine,nonsense\n",
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{:?}", answer.json());
 }
 
 /// Export is every member's, import a creator's; others get `404`.
@@ -320,7 +383,7 @@ async fn every_row_is_checked() {
             row(
                 1,
                 None,
-                "column 2 is not one of slug, target_url, title, expires_at, disabled, created_at"
+                "column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at"
             ),
             row(1, Some("slug"), "appears twice"),
             row(1, Some("target_url"), "is required"),
@@ -579,6 +642,29 @@ async fn faults() {
     world.t.db.execute_raw_for_tests(DROP_MEMBERS).await;
     problem(
         &export(&mut ada, mine).await,
+        StatusCode::INTERNAL_SERVER_ERROR,
+    );
+    // The blocklist cannot be loaded.
+    let world = World::new().await;
+    let (mut ada, ada_user) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let change = hywarp_db::Change {
+        at: START,
+        by: Some(ada_user.id),
+    };
+    world
+        .t
+        .db
+        .create_blocked_host("evil.example", "", &change)
+        .await
+        .unwrap();
+    world
+        .t
+        .db
+        .execute_raw_for_tests("UPDATE blocked_hosts SET created_at = 'poison'")
+        .await;
+    problem(
+        &import(&mut ada, mine, file).await,
         StatusCode::INTERNAL_SERVER_ERROR,
     );
 }

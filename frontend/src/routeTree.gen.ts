@@ -42,6 +42,8 @@ import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_a
 import { Route as AuthenticatedSettingsTokensRouteImport } from './routes/_authenticated/settings/tokens'
 import { Route as AuthenticatedTokensIndexRouteImport } from './routes/_authenticated/tokens/index'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
+import { Route as AuthenticatedAdminBlockedHostsIndexRouteImport } from './routes/_authenticated/admin/blocked-hosts/index'
+import { Route as AuthenticatedAdminTakedownsIndexRouteImport } from './routes/_authenticated/admin/takedowns/index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -215,6 +217,18 @@ const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedAdminBlockedHostsIndexRoute =
+  AuthenticatedAdminBlockedHostsIndexRouteImport.update({
+    id: '/admin/blocked-hosts/',
+    path: '/admin/blocked-hosts/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedAdminTakedownsIndexRoute =
+  AuthenticatedAdminTakedownsIndexRouteImport.update({
+    id: '/admin/takedowns/',
+    path: '/admin/takedowns/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -249,6 +263,8 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
+  '/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
+  '/admin/takedowns/': typeof AuthenticatedAdminTakedownsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -281,6 +297,8 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
+  '/admin/blocked-hosts': typeof AuthenticatedAdminBlockedHostsIndexRoute
+  '/admin/takedowns': typeof AuthenticatedAdminTakedownsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -317,6 +335,8 @@ export interface FileRoutesById {
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
+  '/_authenticated/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
+  '/_authenticated/admin/takedowns/': typeof AuthenticatedAdminTakedownsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -353,6 +373,8 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/tokens/'
     | '/users/'
+    | '/admin/blocked-hosts/'
+    | '/admin/takedowns/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -385,6 +407,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/tokens'
     | '/users'
+    | '/admin/blocked-hosts'
+    | '/admin/takedowns'
   id:
     | '__root__'
     | '/'
@@ -420,6 +444,8 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
     | '/_authenticated/users/'
+    | '/_authenticated/admin/blocked-hosts/'
+    | '/_authenticated/admin/takedowns/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -673,6 +699,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/admin/blocked-hosts/': {
+      id: '/_authenticated/admin/blocked-hosts/'
+      path: '/admin/blocked-hosts'
+      fullPath: '/admin/blocked-hosts/'
+      preLoaderRoute: typeof AuthenticatedAdminBlockedHostsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/admin/takedowns/': {
+      id: '/_authenticated/admin/takedowns/'
+      path: '/admin/takedowns'
+      fullPath: '/admin/takedowns/'
+      preLoaderRoute: typeof AuthenticatedAdminTakedownsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -705,6 +745,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedOrganizationsIndexRoute: typeof AuthenticatedOrganizationsIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
+  AuthenticatedAdminBlockedHostsIndexRoute: typeof AuthenticatedAdminBlockedHostsIndexRoute
+  AuthenticatedAdminTakedownsIndexRoute: typeof AuthenticatedAdminTakedownsIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -716,6 +758,9 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedOrganizationsIndexRoute: AuthenticatedOrganizationsIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
+  AuthenticatedAdminBlockedHostsIndexRoute:
+    AuthenticatedAdminBlockedHostsIndexRoute,
+  AuthenticatedAdminTakedownsIndexRoute: AuthenticatedAdminTakedownsIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

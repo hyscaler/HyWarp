@@ -126,6 +126,18 @@ export interface Member {
   updated_by: number | null
 }
 
+/**
+ * An organization without a live owner, as site admins see it to repair:
+ * its members, never its links.
+ */
+export interface OwnerlessOrganization {
+  id: number
+  name: string
+  slug: string | null
+  created_at: number
+  members: Member[]
+}
+
 /** An invitation not accepted or revoked yet; expired ones are listed too. */
 export interface Invitation {
   id: number
@@ -201,9 +213,19 @@ export interface ShortLink {
   status: LinkStatus
   /** Clicks counted so far. */
   clicks: number
+  /** Set while a site admin has taken the link down (ADR 0016). */
+  takedown: LinkTakedown | null
 }
 
-export type LinkStatus = 'active' | 'expired' | 'disabled'
+/** A takedown in force on a link, as its workspace's members see it. */
+export interface LinkTakedown {
+  taken_down_at: number
+  /** Shown to the link's creator and the workspace's admins and owners only. */
+  reason: string | null
+}
+
+/** `taken_down` wins over `disabled`, and `disabled` over `expired`. */
+export type LinkStatus = 'active' | 'expired' | 'disabled' | 'taken_down'
 
 /** A link's clicks over the last days, in UTC days (no visitor data is kept). */
 export interface LinkStats {

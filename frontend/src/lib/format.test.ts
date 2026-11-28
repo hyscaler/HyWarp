@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { formatTimestamp, fromLocalInput, toLocalInput } from './format'
+import {
+  formatTimestamp,
+  fromLocalInput,
+  previewUrl,
+  toLocalInput,
+} from './format'
+
+describe('previewUrl', () => {
+  it('adds a plus to the short URL', () => {
+    expect(previewUrl('https://s.example/go')).toBe('https://s.example/go+')
+  })
+})
 
 describe('formatTimestamp', () => {
   it('reads null and undefined as Never', () => {

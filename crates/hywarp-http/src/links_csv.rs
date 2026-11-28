@@ -15,6 +15,7 @@ use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hywarp_db::{DbError, Imported, NewLink};
+use hywarp_links::Blocklist;
 use hywarp_links::csv::{self, CsvError, Record};
 use serde_json::{Value, json};
 
@@ -31,13 +32,15 @@ pub(crate) const ROWS_MAX: usize = 5000;
 const PROBLEMS_SHOWN: usize = 100;
 
 /// The columns, in the order the export writes them. An import reads them
-/// in any order, without regard to case; `created_at` is ignored there.
-const COLUMNS: [&str; 6] = [
+/// in any order, without regard to case; `status` and `created_at` are
+/// ignored there.
+const COLUMNS: [&str; 7] = [
     "slug",
     "target_url",
     "title",
     "expires_at",
     "disabled",
+    "status",
     "created_at",
 ];
 
@@ -63,6 +66,12 @@ pub(crate) async fn export(
         } else {
             "false"
         };
+        let status = hywarp_links::link_status(
+            link.taken_down_at,
+            link.expires_at,
+            link.disabled_at,
+            authed.now,
+        );
         let created_at = hywarp_links::utc_label(link.created_at);
         csv::write_record(
             &mut out,
@@ -72,6 +81,7 @@ pub(crate) async fn export(
                 &link.title,
                 &expires_at,
                 disabled,
+                status.as_str(),
                 &created_at,
             ],
         );
@@ -215,6 +225,7 @@ struct Row {
 /// to `problems`.
 fn check_row(
     authed: &Authed,
+    blocklist: &Blocklist,
     columns: &HashMap<&'static str, usize>,
     width: usize,
     record: &Record,
@@ -239,8 +250,11 @@ fn check_row(
             .map(String::as_str)
     };
     let before = problems.len();
+    // A blocked target answers `is blocked` on `target_url`, as creating
+    // one link does (docs/adr/0016-abuse-controls.md).
     let checked = links::check(
         &authed.ready,
+        blocklist,
         cell("slug"),
         Some(cell("target_url").unwrap_or_default()),
         cell("title"),
@@ -343,11 +357,13 @@ pub(crate) async fn import(
     if !problems.is_empty() {
         return Ok(refused(&problems));
     }
+    let blocklist = crate::abuse::blocklist(&app, &authed.ready).await?;
     let mut rows = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for record in records {
         let Some(row) = check_row(
             &authed,
+            &blocklist,
             &columns,
             header.fields.len(),
             record,

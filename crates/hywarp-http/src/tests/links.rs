@@ -1224,3 +1224,149 @@ async fn only_those_who_may_edit_disable_a_link() {
             .await;
     }
 }
+
+#[tokio::test]
+async fn a_link_has_a_preview_page() {
+    let token = "a metrics token of thirty-two chars";
+    let world =
+        World::with_env(&[("SHORT_URL", "https://s.example"), ("METRICS_TOKEN", token)]).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let workspaces = ada
+        .call(Method::GET, "/api/v1/workspaces", None)
+        .await
+        .json();
+    let workspace = workspaces["items"][0]["name"].as_str().unwrap().to_string();
+    let made = create(
+        &mut ada,
+        mine,
+        json!({
+            "slug": "go",
+            "target_url": "https://example.com/a?x=1&y=2",
+            "title": "Tom & <b>Jerry</b> \"'",
+            "expires_at": START + 100,
+        }),
+    )
+    .await;
+    let id = made.json()["id"].as_i64().unwrap();
+    let bare = create(
+        &mut ada,
+        mine,
+        json!({"slug": "bare", "target_url": "https://example.com/b"}),
+    )
+    .await
+    .json()["id"]
+        .as_i64()
+        .unwrap();
+    let short: &'static [(&'static str, &'static str)] = &[("host", "s.example")];
+
+    for headers in [&[][..], short] {
+        for method in [Method::GET, Method::HEAD] {
+            let answer = world
+                .client()
+                .call_with(method.clone(), "/go+", None, headers)
+                .await;
+            assert_eq!(answer.status, StatusCode::OK);
+            assert!(answer.header(header::LOCATION).is_empty());
+            assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
+            assert_eq!(answer.header(header::REFERRER_POLICY), "no-referrer");
+            assert_eq!(
+                answer.header(header::CONTENT_TYPE),
+                "text/html; charset=utf-8"
+            );
+            let policy = answer.header(header::CONTENT_SECURITY_POLICY);
+            assert!(policy.contains("default-src 'none'"), "{policy}");
+            assert!(!policy.contains("script-src"), "{policy}");
+            if method == Method::GET {
+                let page = String::from_utf8_lossy(&answer.bytes);
+                assert!(page.contains("https://example.com/a?x=1&amp;y=2"), "{page}");
+                assert!(
+                    page.contains("<h1>Tom &amp; &lt;b&gt;Jerry&lt;/b&gt; &quot;&#39;</h1>"),
+                    "{page}"
+                );
+                assert!(page.contains(&format!("Shared in {workspace}")), "{page}");
+                assert!(page.contains(">Continue</a>"), "{page}");
+                assert!(!page.contains("<script"), "{page}");
+                assert!(!page.contains("<b>"), "{page}");
+            }
+        }
+    }
+    // A link without a title has no heading.
+    let answer = world.client().call(Method::GET, "/bare+", None).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&answer.bytes).contains("<h1>"));
+
+    // Nothing is counted: no click, no redirect.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, 0);
+    let bearer = format!("Bearer {token}");
+    let text = world
+        .client()
+        .call_with(Method::GET, "/metrics", None, &[("authorization", &bearer)])
+        .await;
+    let text = String::from_utf8(text.bytes).unwrap();
+    assert!(text.contains("hywarp_redirects_total 0\n"), "{text}");
+
+    // Unknown slugs, reserved names and other shapes are what they are
+    // without the `+`: the frontend on the main host, `404` on the short
+    // host.
+    for path in [
+        "/nobody+", "/api+", "/+", "/go++", "/go+/x", "/g+o", "/go%2B",
+    ] {
+        let main = world.client().call(Method::GET, path, None).await;
+        assert!(
+            !String::from_utf8_lossy(&main.bytes).contains("Continue"),
+            "{path}"
+        );
+        assert!(
+            !main
+                .header(header::CONTENT_SECURITY_POLICY)
+                .contains("default-src 'none'"),
+            "{path}"
+        );
+        let other = world
+            .client()
+            .call_with(Method::GET, path, None, short)
+            .await;
+        problem(&other, StatusCode::NOT_FOUND);
+    }
+    // Only reads.
+    let answer = world
+        .client()
+        .call_with(Method::POST, "/go+", None, short)
+        .await;
+    problem(&answer, StatusCode::NOT_FOUND);
+
+    // An expired or a disabled link answers as its redirect does.
+    let off = ada
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/links/{bare}"),
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::OK);
+    assert_gone(
+        &world.client().call(Method::GET, "/bare+", None).await,
+        "disabled",
+    );
+    world.clock.advance(100);
+    for headers in [&[][..], short] {
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/go+", None, headers)
+            .await;
+        assert_gone(&answer, "expired");
+    }
+
+    // A deleted link is unknown again.
+    let deleted = ada
+        .call(Method::DELETE, &format!("/api/v1/links/{id}"), None)
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let answer = world
+        .client()
+        .call_with(Method::GET, "/go+", None, short)
+        .await;
+    problem(&answer, StatusCode::NOT_FOUND);
+}

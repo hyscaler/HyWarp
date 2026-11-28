@@ -16,7 +16,7 @@ fn by(by: i64, at: i64) -> Change {
 /// Deletes a user, as the build deletes them.
 async fn delete(db: &Db, id: i64, change: &Change) -> bool {
     let deleted = db.delete_user(id, change).await;
-    deleted.unwrap()
+    deleted.unwrap().is_some()
 }
 
 async fn admin(db: &Db, email: &str) -> User {
