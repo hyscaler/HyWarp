@@ -416,6 +416,51 @@ async fn takedowns() {
     }
 }
 
+/// A link in a deleted organization cannot be taken down, so its target
+/// and workspace name stay hidden from a site admin.
+#[tokio::test]
+async fn no_takedown_in_a_deleted_workspace() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let acme = db
+            .create_organization(
+                &crate::NewOrganization {
+                    name: "Acme",
+                    slug: "acme",
+                },
+                ada.id,
+                &by(&ada, NOW),
+            )
+            .await
+            .unwrap();
+        db.create_link(&NewLink {
+            workspace_id: acme.id,
+            slug: "go",
+            target_url: "https://evil.example/x",
+            title: "",
+            expires_at: None,
+            disabled_at: None,
+            tags: &[],
+            change: by(&ada, NOW),
+        })
+        .await
+        .unwrap();
+        assert!(
+            db.delete_organization(acme.id, &by(&ada, NOW))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            db.create_takedown("go", "r", &by(&ada, NOW)).await.unwrap(),
+            None,
+            "{which}"
+        );
+        assert_eq!(db.takedowns().await.unwrap(), [], "{which}");
+    }
+}
+
 #[tokio::test]
 async fn every_method_reports_failure() {
     let t = testkit::sqlite().await;

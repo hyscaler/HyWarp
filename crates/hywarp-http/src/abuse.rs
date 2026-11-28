@@ -35,16 +35,34 @@ pub(crate) async fn blocklist(app: &App, ready: &Ready) -> Result<Arc<Blocklist>
     // Loaded under the write lock: a change that drops the cache waits for
     // a load in flight, so an old list never outlives it.
     let mut slot = app.inner.blocklist.write().await;
+    // Another request may have loaded it while this one waited.
+    if let Some(list) = slot.clone() {
+        return Ok(list);
+    }
     let hosts = ready.db.blocked_hosts().await?;
     let list = Arc::new(Blocklist::new(hosts.iter().map(|host| &host.pattern)));
     *slot = Some(list.clone());
     Ok(list)
 }
 
-/// Drops the blocklist in memory after a change, so the next use loads it
-/// again.
-async fn forget_blocklist(app: &App) {
-    *app.inner.blocklist.write().await = None;
+/// Runs a change to the blocked hosts, then drops the blocklist in memory
+/// so the next use loads it again. Both run in a task of their own: a
+/// request dropped after the change is committed cannot skip the second
+/// step and leave redirects going to a blocked host.
+async fn change_blocklist<T: Send + 'static>(
+    app: &App,
+    change: impl Future<Output = Result<T, DbError>> + Send + 'static,
+) -> Result<T, DbError> {
+    let app = app.clone();
+    tokio::spawn(async move {
+        let result = change.await;
+        *app.inner.blocklist.write().await = None;
+        result
+    })
+    .await
+    .unwrap_or(Err(DbError::Failed(String::from(
+        "a blocked host change stopped",
+    ))))
 }
 
 /// A reason as typed: trimmed, at most [`REASON_MAX`] characters, and not
@@ -127,14 +145,13 @@ pub(crate) async fn block_host(
     let (Some(pattern), Some(reason)) = (pattern, reason) else {
         return Err(ApiError::invalid(errors));
     };
-    match authed
-        .ready
-        .db
-        .create_blocked_host(&pattern, &reason, &authed.change())
-        .await
-    {
+    let (db, change) = (authed.ready.db.clone(), authed.change());
+    let created = change_blocklist(&app, async move {
+        db.create_blocked_host(&pattern, &reason, &change).await
+    })
+    .await;
+    match created {
         Ok(host) => {
-            forget_blocklist(&app).await;
             record(
                 &authed,
                 "blocked_host.created",
@@ -160,15 +177,15 @@ pub(crate) async fn unblock_host(
     Admin(authed): Admin,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    if !authed
-        .ready
-        .db
-        .delete_blocked_host(id, &authed.change())
-        .await?
-    {
+    let (db, change) = (authed.ready.db.clone(), authed.change());
+    let deleted = change_blocklist(
+        &app,
+        async move { db.delete_blocked_host(id, &change).await },
+    )
+    .await?;
+    if !deleted {
         return Err(ApiError::not_found());
     }
-    forget_blocklist(&app).await;
     record(
         &authed,
         "blocked_host.deleted",
@@ -186,14 +203,14 @@ pub(crate) async fn restore_blocked_host(
     Admin(authed): Admin,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    match authed
-        .ready
-        .db
-        .restore_blocked_host(id, &authed.change())
-        .await
-    {
+    let (db, change) = (authed.ready.db.clone(), authed.change());
+    let restored = change_blocklist(
+        &app,
+        async move { db.restore_blocked_host(id, &change).await },
+    )
+    .await;
+    match restored {
         Ok(Some(host)) => {
-            forget_blocklist(&app).await;
             record(
                 &authed,
                 "blocked_host.restored",

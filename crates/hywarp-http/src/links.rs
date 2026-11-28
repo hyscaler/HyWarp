@@ -16,8 +16,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hywarp_config::PublicUrl;
 use hywarp_db::{
-    DayClicks, DbError, Link, LinkPatch, LinkTarget, LinkVersion, NewLink, Tag, Workspace,
-    WorkspaceRole,
+    DayClicks, DbError, Link, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace, WorkspaceRole,
 };
 use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
@@ -49,11 +48,19 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
 /// A link as `authed` sees it in `role`. A takedown in force shows to
 /// every member; its reason only to those who may change the link: its
 /// creator, and the workspace's admins and owners
-/// (docs/adr/0016-abuse-controls.md).
-fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link, tags: &[String]) -> Value {
+/// (docs/adr/0016-abuse-controls.md). Its status is `blocked` while
+/// `blocklist` blocks its target.
+fn link_json(
+    authed: &Authed,
+    role: WorkspaceRole,
+    blocklist: &Blocklist,
+    link: &Link,
+    tags: &[String],
+) -> Value {
     let ready = &authed.ready;
     let status = hywarp_links::link_status(
         link.taken_down_at,
+        blocklist.blocks(&link.target_url),
         link.expires_at,
         link.disabled_at,
         authed.now,
@@ -88,9 +95,15 @@ fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link, tags: &[String])
 }
 
 /// A link as JSON with the names of its tags.
-async fn tagged_json(authed: &Authed, role: WorkspaceRole, link: &Link) -> Result<Value, ApiError> {
+async fn tagged_json(
+    app: &App,
+    authed: &Authed,
+    role: WorkspaceRole,
+    link: &Link,
+) -> Result<Value, ApiError> {
+    let blocklist = crate::abuse::blocklist(app, &authed.ready).await?;
     let tags = authed.ready.db.link_tag_names(link.id).await?;
-    Ok(link_json(authed, role, link, &tags))
+    Ok(link_json(authed, role, &blocklist, link, &tags))
 }
 
 fn version_json(version: &LinkVersion) -> Value {
@@ -108,30 +121,32 @@ fn version_json(version: &LinkVersion) -> Value {
     })
 }
 
-/// A page of links as JSON; `tags` holds the tag names of the links on it.
-fn page_json(
+/// A page of links as JSON, with the tag names of the links on it, read
+/// by their IDs so a link written meanwhile cannot shift them.
+async fn page_json(
+    app: &App,
     authed: &Authed,
-    role: WorkspaceRole,
-    links: &[Link],
-    tags: &HashMap<i64, Vec<String>>,
-    total: i64,
-    number: i64,
-    per_page: i64,
-) -> Response {
+    (workspace_id, role): (i64, WorkspaceRole),
+    (links, total): (Vec<Link>, i64),
+    (number, per_page): (i64, i64),
+) -> Result<Response, ApiError> {
+    let blocklist = crate::abuse::blocklist(app, &authed.ready).await?;
+    let ids: Vec<i64> = links.iter().map(|link| link.id).collect();
+    let tags = authed.ready.db.tag_names_of(workspace_id, &ids).await?;
     let items: Vec<Value> = links
         .iter()
         .map(|link| {
             let names = tags.get(&link.id).map_or(&[][..], Vec::as_slice);
-            link_json(authed, role, link, names)
+            link_json(authed, role, &blocklist, link, names)
         })
         .collect();
-    Json(json!({
+    Ok(Json(json!({
         "items": items,
         "total": total,
         "page": number,
         "per_page": per_page,
     }))
-    .into_response()
+    .into_response())
 }
 
 /// The caller's role in a workspace; `404` when they are not a member.
@@ -279,6 +294,7 @@ pub(crate) struct ListQuery {
 /// links, newest first, for every member; `tag` keeps the links that have
 /// the tag of that name, without regard to case.
 pub(crate) async fn list(
+    State(app): State<App>,
     authed: Authed,
     Path(workspace_id): Path<i64>,
     Query(query): Query<ListQuery>,
@@ -290,8 +306,9 @@ pub(crate) async fn list(
     }
     .resolve();
     let offset = (number - 1) * per_page;
-    let db = &authed.ready.db;
-    let (links, total) = db
+    let page = authed
+        .ready
+        .db
         .list_links(
             workspace_id,
             query.q.as_deref(),
@@ -300,23 +317,20 @@ pub(crate) async fn list(
             offset,
         )
         .await?;
-    let tags = db
-        .page_tag_names(
-            workspace_id,
-            query.q.as_deref(),
-            query.tag.as_deref(),
-            per_page,
-            offset,
-        )
-        .await?;
-    Ok(page_json(
-        &authed, role, &links, &tags, total, number, per_page,
-    ))
+    page_json(
+        &app,
+        &authed,
+        (workspace_id, role),
+        page,
+        (number, per_page),
+    )
+    .await
 }
 
 /// `GET /api/v1/workspaces/{id}/links/deleted`: deleted links, for admins
 /// and owners of the workspace.
 pub(crate) async fn deleted(
+    State(app): State<App>,
     authed: Authed,
     Path(workspace_id): Path<i64>,
     Query(page): Query<Page>,
@@ -329,16 +343,19 @@ pub(crate) async fn deleted(
     }
     let (per_page, number) = page.resolve();
     let offset = (number - 1) * per_page;
-    let db = &authed.ready.db;
-    let (links, total) = db
+    let page = authed
+        .ready
+        .db
         .list_deleted_links(workspace_id, per_page, offset)
         .await?;
-    let tags = db
-        .deleted_page_tag_names(workspace_id, per_page, offset)
-        .await?;
-    Ok(page_json(
-        &authed, role, &links, &tags, total, number, per_page,
-    ))
+    page_json(
+        &app,
+        &authed,
+        (workspace_id, role),
+        page,
+        (number, per_page),
+    )
+    .await
 }
 
 /// An optional field that may be `null`: `None` when absent, `Some(None)`
@@ -353,44 +370,11 @@ fn check_tags(tags: &[String]) -> Result<Vec<String>, ApiError> {
     hywarp_links::check_tags(tags).map_err(|err| ApiError::field("tags", err))
 }
 
-/// The names among `names` the workspace has no live tag for yet: the ones
-/// attaching them to a link creates.
-async fn unknown_tags(
-    authed: &Authed,
-    workspace_id: i64,
-    names: &[String],
-) -> Result<Vec<String>, ApiError> {
-    let mut unknown = Vec::new();
-    for name in names {
-        if authed
-            .ready
-            .db
-            .live_tag_named(workspace_id, name)
-            .await?
-            .is_none()
-        {
-            unknown.push(name.clone());
-        }
-    }
-    Ok(unknown)
-}
-
-/// Records the creation of the tags a link write made, for the names that
-/// were `unknown` before it.
-async fn record_new_tags(authed: &Authed, workspace_id: i64, unknown: &[String]) {
-    for name in unknown {
-        let made: Vec<Tag> = authed
-            .ready
-            .db
-            .live_tag_named(workspace_id, name)
-            .await
-            .ok()
-            .flatten()
-            .into_iter()
-            .collect();
-        for tag in made {
-            crate::tags::record(authed, "tag.created", tag.id).await;
-        }
+/// Records the creation of the tags a link write made, as that write
+/// reported them.
+async fn record_new_tags(authed: &Authed, created: &[i64]) {
+    for &id in created {
+        crate::tags::record(authed, "tag.created", id).await;
     }
 }
 
@@ -451,7 +435,6 @@ pub(crate) async fn create(
             .map_err(ApiError::too_many)?;
         limiter.fail(&key, authed.now);
     }
-    let unknown = unknown_tags(&authed, workspace_id, &tags).await?;
     let fresh = Fresh {
         target_url: &target_url,
         title: &title,
@@ -459,9 +442,9 @@ pub(crate) async fn create(
         disabled: body.disabled == Some(true),
         tags: &tags,
     };
-    let link = insert(&app, &authed, workspace_id, slug, &fresh).await?;
+    let (link, created) = insert(&app, &authed, workspace_id, slug, &fresh).await?;
     record(&authed, "link.created", link.id).await;
-    record_new_tags(&authed, workspace_id, &unknown).await;
+    record_new_tags(&authed, &created).await;
     tracing::info!(
         by = authed.user.id,
         link_id = link.id,
@@ -470,7 +453,7 @@ pub(crate) async fn create(
     );
     Ok((
         StatusCode::CREATED,
-        Json(tagged_json(&authed, role, &link).await?),
+        Json(tagged_json(&app, &authed, role, &link).await?),
     )
         .into_response())
 }
@@ -484,14 +467,15 @@ struct Fresh<'a> {
     tags: &'a [String],
 }
 
-/// Inserts a link with `slug`, or with a generated slug that is free.
+/// Inserts a link with `slug`, or with a generated slug that is free; the
+/// link and the IDs of the tags it created.
 async fn insert(
     app: &App,
     authed: &Authed,
     workspace_id: i64,
     slug: Option<String>,
     fresh: &Fresh<'_>,
-) -> Result<Link, ApiError> {
+) -> Result<(Link, Vec<i64>), ApiError> {
     for _ in 0..ATTEMPTS {
         let candidate = match &slug {
             Some(slug) => slug.clone(),
@@ -500,7 +484,7 @@ async fn insert(
         let created = authed
             .ready
             .db
-            .create_link(&NewLink {
+            .create_link_and_tags(&NewLink {
                 workspace_id,
                 slug: &candidate,
                 target_url: fresh.target_url,
@@ -512,7 +496,7 @@ async fn insert(
             })
             .await;
         match created {
-            Ok(link) => return Ok(link),
+            Ok(written) => return Ok(written),
             Err(DbError::Conflict) if slug.is_some() => {
                 return Err(ApiError::field("slug", "is taken, choose another"));
             }
@@ -524,9 +508,13 @@ async fn insert(
 }
 
 /// `GET /api/v1/links/{id}`: a live link, for every member.
-pub(crate) async fn get_one(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn get_one(
+    State(app): State<App>,
+    authed: Authed,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
     let (link, role) = find(&authed, id, false).await?;
-    Ok(Json(tagged_json(&authed, role, &link).await?).into_response())
+    Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -570,12 +558,6 @@ pub(crate) async fn update(
     {
         check_expiry(expires_at, authed.now)?;
     }
-    let unknown = unknown_tags(
-        &authed,
-        link.workspace_id,
-        tags.as_deref().unwrap_or_default(),
-    )
-    .await?;
     let patch = LinkPatch {
         slug: slug.as_deref(),
         target_url: target_url.as_deref(),
@@ -587,14 +569,14 @@ pub(crate) async fn update(
     match authed
         .ready
         .db
-        .update_link(id, &patch, &authed.change())
+        .update_link_and_tags(id, &patch, &authed.change())
         .await
     {
-        Ok(Some(link)) => {
+        Ok(Some((link, created))) => {
             record(&authed, "link.updated", id).await;
-            record_new_tags(&authed, link.workspace_id, &unknown).await;
+            record_new_tags(&authed, &created).await;
             tracing::info!(by = authed.user.id, link_id = id, "link updated");
-            Ok(Json(tagged_json(&authed, role, &link).await?).into_response())
+            Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
         Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::field("slug", "is taken, choose another")),
@@ -617,14 +599,18 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
 
 /// `POST /api/v1/links/{id}/restore`: by its creator, or an admin or
 /// owner.
-pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn restore(
+    State(app): State<App>,
+    authed: Authed,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
     let (link, role) = find(&authed, id, true).await?;
     may_change(&authed, &link, role)?;
     match authed.ready.db.restore_link(id, &authed.change()).await {
         Ok(Some(link)) => {
             record(&authed, "link.restored", id).await;
             tracing::info!(by = authed.user.id, link_id = id, "link restored");
-            Ok(Json(tagged_json(&authed, role, &link).await?).into_response())
+            Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
         Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::conflict(
@@ -766,21 +752,21 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
     };
     match ready.db.link_target(&slug).await {
         Ok(Some(found)) => {
+            let blocklist = match crate::abuse::blocklist(&app, &ready).await {
+                Ok(blocklist) => blocklist,
+                Err(err) => return err.into_response(),
+            };
             let status = hywarp_links::link_status(
                 found.taken_down_at,
+                blocklist.blocks(&found.target_url),
                 found.expires_at,
                 found.disabled_at,
                 app.now(),
             );
-            // Taken-down, expired, disabled and blocked links count no click
+            // Taken-down, blocked, expired and disabled links count no click
             // and show no target, not even in a preview.
             if status != hywarp_links::LinkStatus::Active {
                 return gone();
-            }
-            match crate::abuse::blocklist(&app, &ready).await {
-                Ok(blocklist) if blocklist.blocks(&found.target_url) => return gone(),
-                Ok(_) => {}
-                Err(err) => return err.into_response(),
             }
             // The preview shows where the link goes and counts nothing; a
             // taken-down or blocked link has none (answered above).
@@ -866,7 +852,7 @@ async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap)
 /// that a site admin took down or whose host is blocked
 /// (docs/adr/0016-abuse-controls.md). Never cached, so a change takes
 /// effect at once.
-pub(crate) fn gone() -> Response {
+fn gone() -> Response {
     const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n\
         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
         <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n</head>\n\

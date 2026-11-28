@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Review fixes for abuse controls and tags
+
+- A blocked host change and the drop of the cached blocklist now run in a task of their own, so a cancelled admin request can no longer leave redirects going to a blocked host; loads that miss the cache together load it once. A link's `status` is `blocked` while its target's host is blocked (below `taken_down`). A takedown needs a live workspace, so a link of a deleted organization stays hidden from site admins ([ADR 0016](docs/adr/0016-abuse-controls.md))
+- A page of links names its tags by the IDs it returned, and `tag.created` audits the tags the link write itself created. Restoring a tag may take a link past 10 tags; that is allowed and documented ([ADR 0017](docs/adr/0017-tags.md))
+- Only the Content Security Policy and Referrer Policy may be set by a handler; the other security headers and the API's `no-store` are forced, so the QR code is `no-store` too
+- A server now writes its pid only once it listens and has its signal handlers, so `service start` reports a server that is up and fails for one that cannot bind, and `service stop` never kills one still starting; this fixes a flaky service test
+
 ## 2026-11-28: Tags
 
 - Links carry tags ([ADR 0017](docs/adr/0017-tags.md)). A tag belongs to one workspace, is unique among its live tags without regard to case (a stored lower-case `name_key` under a unique index, portable to every engine) and is a full record: soft delete, restore and `tags_history`. The join table `link_tags` is the one light exception: it has no history of its own, since every version of a link in `links_history` now keeps the names it had, written in the same transaction. A deleted tag keeps its rows and is only hidden, so a restore brings it back to the same links. Migration 0011, a `tags` fuzz target for the name rules, `?tag=` on the link list, and tag chips, a filter, a tag input and a management dialog in the dashboard

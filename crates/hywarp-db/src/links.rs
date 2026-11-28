@@ -349,6 +349,14 @@ impl Db {
 
     /// Creates a link; [`DbError::Conflict`] when a live link has the slug.
     pub async fn create_link(&self, new: &NewLink<'_>) -> Result<Link, DbError> {
+        self.create_link_and_tags(new).await.map(|(link, _)| link)
+    }
+
+    /// [`Db::create_link`], with the IDs of the tags it created.
+    pub async fn create_link_and_tags(
+        &self,
+        new: &NewLink<'_>,
+    ) -> Result<(Link, Vec<i64>), DbError> {
         let created = async {
             let mut tx = self.pool.begin().await?;
             sqlx::query(self.sql(
@@ -377,13 +385,15 @@ impl Db {
             .bind(new.slug)
             .fetch_one(&mut *tx)
             .await?;
+            let mut tags = Vec::new();
             if !new.tags.is_empty() {
-                self.set_link_tags_in(&mut tx, link.id, new.workspace_id, new.tags, &new.change)
+                tags = self
+                    .set_link_tags_in(&mut tx, link.id, new.workspace_id, new.tags, &new.change)
                     .await?;
             }
             self.keep_link_version(&mut tx, link.id, "created", &new.change)
                 .await?;
-            tx.commit().await.map(|()| link)
+            tx.commit().await.map(|()| (link, tags))
         };
         created.await.map_err(DbError::from)
     }
@@ -515,6 +525,18 @@ impl Db {
         patch: &LinkPatch<'_>,
         change: &Change,
     ) -> Result<Option<Link>, DbError> {
+        self.update_link_and_tags(id, patch, change)
+            .await
+            .map(|updated| updated.map(|(link, _)| link))
+    }
+
+    /// [`Db::update_link`], with the IDs of the tags it created.
+    pub async fn update_link_and_tags(
+        &self,
+        id: i64,
+        patch: &LinkPatch<'_>,
+        change: &Change,
+    ) -> Result<Option<(Link, Vec<i64>)>, DbError> {
         let updated = async {
             let mut tx = self.pool.begin().await?;
             let done = sqlx::query(self.sql(
@@ -541,6 +563,7 @@ impl Db {
             .execute(&mut *tx)
             .await?;
             let updated = done.rows_affected() > 0;
+            let mut created = Vec::new();
             if updated {
                 if let Some(tags) = patch.tags {
                     let workspace_id: i64 = sqlx::query_scalar(
@@ -549,17 +572,21 @@ impl Db {
                     .bind(id)
                     .fetch_one(&mut *tx)
                     .await?;
-                    self.set_link_tags_in(&mut tx, id, workspace_id, tags, change)
+                    created = self
+                        .set_link_tags_in(&mut tx, id, workspace_id, tags, change)
                         .await?;
                 }
                 self.keep_link_version(&mut tx, id, "updated", change)
                     .await?;
             }
-            tx.commit().await.map(|()| updated)
+            tx.commit().await.map(|()| updated.then_some(created))
         };
         match updated.await.map_err(DbError::from) {
-            Ok(true) => self.link(id).await,
-            Ok(false) => Ok(None),
+            Ok(Some(created)) => self
+                .link(id)
+                .await
+                .map(|found| found.map(|link| (link, created))),
+            Ok(None) => Ok(None),
             Err(err) => Err(err),
         }
     }

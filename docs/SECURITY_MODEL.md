@@ -45,7 +45,7 @@ Security is the first priority (ADR 0005). When it conflicts with convenience, s
 
 ## HTTP
 
-- Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS
+- Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS. A handler may set only a stricter Content Security Policy or Referrer Policy of its own (the QR code, the link preview); the other headers, and `no-store` on the API, are always forced
 - API responses are `Cache-Control: no-store`
 - Request bodies are limited to 64 KiB
 - `X-Forwarded-For` is trusted only with `BEHIND_PROXY=true`

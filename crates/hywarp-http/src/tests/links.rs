@@ -958,7 +958,7 @@ async fn a_link_has_a_qr_code_of_its_short_url() {
             let answer = qr(client, id).await;
             assert_eq!(answer.status, StatusCode::OK);
             assert_eq!(answer.header(header::CONTENT_TYPE), "image/svg+xml");
-            assert_eq!(answer.header(header::CACHE_CONTROL), "private");
+            assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
             assert_eq!(answer.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
             assert_eq!(
                 answer.header(header::CONTENT_SECURITY_POLICY),

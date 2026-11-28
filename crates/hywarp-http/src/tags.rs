@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::links::role_in;
 use crate::{ApiError, Authed, Body};
 
-pub(crate) fn tag_json(tag: &Tag) -> Value {
+fn tag_json(tag: &Tag) -> Value {
     json!({
         "id": tag.id,
         "workspace_id": tag.workspace_id,

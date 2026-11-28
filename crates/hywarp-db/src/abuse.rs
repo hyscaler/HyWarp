@@ -319,7 +319,7 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// Takes down the live link with `slug`, whatever its workspace; `None`
+    /// Takes down the live link with `slug` in any live workspace; `None`
     /// when there is no such link, [`DbError::Conflict`] when it is taken
     /// down already.
     pub async fn create_takedown(
@@ -333,8 +333,9 @@ impl Db {
             sqlx::query(self.sql(
                 "INSERT INTO link_takedowns (link_id, slug, target_url, reason, created_at, \
                  updated_at, created_by, updated_by) \
-                 SELECT id, slug, target_url, $1, $2, $3, $4, $5 FROM links \
-                 WHERE slug = $6 AND deleted_at IS NULL",
+                 SELECT l.id, l.slug, l.target_url, $1, $2, $3, $4, $5 FROM links l \
+                 JOIN workspaces w ON w.id = l.workspace_id \
+                 WHERE l.slug = $6 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
             ))
             .bind(reason)
             .bind(change.at)
@@ -347,7 +348,8 @@ impl Db {
             let takedown = sqlx::query_as::<_, Takedown>(self.sql(concat!(
                 "SELECT ",
                 takedown_columns!(),
-                " WHERE l.slug = $1 AND l.deleted_at IS NULL AND t.deleted_at IS NULL",
+                " WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL \
+                 AND t.deleted_at IS NULL",
             )))
             .bind(slug)
             .fetch_optional(&mut *tx)

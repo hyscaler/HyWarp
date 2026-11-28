@@ -450,7 +450,10 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 }
 
 /// Security headers on every answer (docs/SECURITY_MODEL.md), and
-/// `no-store` on the API.
+/// `no-store` on the API. Only the Content Security Policy and the
+/// Referrer Policy may be set by a handler, to a stricter one of its own
+/// (the QR code's, the preview's); the others replace whatever a handler
+/// set.
 async fn security_headers(State(app): State<App>, req: Request, next: Next) -> Response {
     let api = req.uri().path().starts_with("/api/");
     let https = match &*app.inner.mode.read().await {
@@ -459,16 +462,23 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
     };
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
-    let fixed = [
+    let defaults = [
         (
             header::CONTENT_SECURITY_POLICY,
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
              font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; \
              object-src 'none'",
         ),
+        (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
+    ];
+    for (name, value) in defaults {
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
+    }
+    let forced = [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
-        (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
         (
             header::HeaderName::from_static("permissions-policy"),
             "camera=(), microphone=(), geolocation=(), payment=()",
@@ -478,11 +488,8 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
             "same-origin",
         ),
     ];
-    // A handler may set a stricter header of its own (the QR code's).
-    for (name, value) in fixed {
-        headers
-            .entry(name)
-            .or_insert(HeaderValue::from_static(value));
+    for (name, value) in forced {
+        headers.insert(name, HeaderValue::from_static(value));
     }
     if https {
         headers.insert(
@@ -491,9 +498,7 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
         );
     }
     if api {
-        headers
-            .entry(header::CACHE_CONTROL)
-            .or_insert(HeaderValue::from_static("no-store"));
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
 }

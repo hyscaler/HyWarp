@@ -94,8 +94,10 @@ interface Link {
   expires_at: number | null
   // Switched off by hand (ADR 0015)
   disabled: boolean
-  // Derived: "taken_down" wins over "disabled", and "disabled" over "expired"
-  status: "active" | "expired" | "disabled" | "taken_down"
+  // Derived: "taken_down" wins over "blocked" (its target's host is
+  // blocked, ADR 0016), "blocked" over "disabled", and "disabled" over
+  // "expired"
+  status: "active" | "expired" | "disabled" | "blocked" | "taken_down"
   // Clicks counted so far (ADR 0013)
   clicks: number
   // While a site admin has taken the link down (ADR 0016); null otherwise.
@@ -228,7 +230,7 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH`. Taken down: `409` |
 | POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since, or it is taken down: `409` |
 | GET | `/api/v1/links/{id}/stats?days=30` | | Click statistics ([ADR 0013](adr/0013-click-statistics.md)), live or deleted link, every member (viewers too), others `404`: `{"link_id", "total", "from", "to", "range_clicks", "range_bots", "series": [{"day", "clicks", "bots"}], "referrers": [{"host", "clicks"}]}`. `total` is all time; the rest covers the last `days` UTC days (1 to 366, default 30, out of range values are clamped), today included, `from` and `to` as `YYYY-MM-DD`. `series` has one entry per day, zero days included; `bots` are the clicks that look like crawlers, link previews or command line clients. `referrers` are the 10 hosts with most clicks in the range, hosts only. A `days` that is not a number: `400` |
-| GET | `/api/v1/links/{id}/qr.svg` | | The QR code of the link's short URL (`SHORT_URL`, else `PUBLIC_URL`, then the slug) as `image/svg+xml`, for a live link, every member (viewers too), others `404`. Sent with `Cache-Control: private`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` |
+| GET | `/api/v1/links/{id}/qr.svg` | | The QR code of the link's short URL (`SHORT_URL`, else `PUBLIC_URL`, then the slug) as `image/svg+xml`, for a live link, every member (viewers too), others `404`. Sent with `Cache-Control: no-store` like every API answer, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` |
 | GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title", "expires_at", "disabled", "tags"}]}`, oldest first, live or deleted; `tags` are the names the link had then. Every member |
 
 Rules:

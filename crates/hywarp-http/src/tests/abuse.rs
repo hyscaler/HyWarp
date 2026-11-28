@@ -221,6 +221,23 @@ async fn blocked_hosts() {
             )
             .await;
         assert_eq!(renamed.status, StatusCode::OK, "{which}");
+        // Its status says why it answers 410; others stay active.
+        assert_eq!(renamed.json()["status"], "blocked", "{which}");
+        let listed = bob
+            .call(
+                Method::GET,
+                &format!("/api/v1/workspaces/{mine}/links"),
+                None,
+            )
+            .await
+            .json();
+        let statuses: Vec<(&str, &str)> = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| (l["slug"].as_str().unwrap(), l["status"].as_str().unwrap()))
+            .collect();
+        assert_eq!(statuses, [("fine", "active"), ("go", "blocked")], "{which}");
 
         // A link made before answers 410 at once, on both hosts, without
         // its target.
@@ -722,6 +739,71 @@ async fn stocked() -> (World, Client) {
     (world, admin)
 }
 
+/// A block whose request is dropped once the database has it still drops
+/// the blocklist in memory, so the redirect stops.
+#[tokio::test]
+async fn a_dropped_block_request_still_stops_the_redirect() {
+    let world = World::with_env(SHORT).await;
+    let (mut admin, _) = world.signed_in("ada@example.com", Role::Admin).await;
+    let mine = personal(&mut admin).await;
+    let made = create(
+        &mut admin,
+        mine,
+        json!({"slug": "go", "target_url": "https://evil.example/x"}),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED);
+    let mut visitor = world.client();
+    assert_eq!(
+        visitor.call(Method::GET, "/go", None).await.status,
+        StatusCode::FOUND
+    );
+    // Held, so the cache cannot be dropped while the request runs.
+    let held = world.app.inner.blocklist.read().await;
+    let block = admin.call(
+        Method::POST,
+        "/api/v1/admin/blocked-hosts",
+        Some(json!({"pattern": "evil.example"})),
+    );
+    tokio::select! {
+        _ = block => unreachable!("the block finished while the cache was held"),
+        () = async {
+            while world.t.db.blocked_hosts().await.unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    drop(held);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let status = visitor.call(Method::GET, "/go", None).await.status;
+        if status == StatusCode::GONE {
+            break;
+        }
+        assert_eq!(status, StatusCode::FOUND);
+        assert!(tokio::time::Instant::now() < deadline, "still redirected");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// Requests that find no blocklist at the same time load it once.
+#[tokio::test]
+async fn concurrent_loads_share_one_blocklist() {
+    let world = World::new().await;
+    let ready = world.app.ready_state().await.unwrap();
+    let held = world.app.inner.blocklist.write().await;
+    let release = async move {
+        tokio::task::yield_now().await;
+        drop(held);
+    };
+    let (first, second, ()) = tokio::join!(
+        crate::abuse::blocklist(&world.app, &ready),
+        crate::abuse::blocklist(&world.app, &ready),
+        release,
+    );
+    assert!(Arc::ptr_eq(&first.unwrap(), &second.unwrap()));
+}
+
 fn trigger(event: &str) -> &'static str {
     format!("CREATE TRIGGER f {event} BEGIN SELECT RAISE(ABORT, 'fault'); END").leak()
 }
@@ -820,6 +902,14 @@ async fn abuse_routes_failing_mid_request() {
             "/api/v1/links/2",
             Some(json!({"title": "t"})),
         ),
+        // Nor can a link's status be shown.
+        (
+            poison_hosts,
+            Method::GET,
+            "/api/v1/workspaces/1/links",
+            None,
+        ),
+        (poison_hosts, Method::GET, "/api/v1/links/2", None),
     ];
     for (fault, method, path, body) in cases {
         let (world, mut admin) = stocked().await;
