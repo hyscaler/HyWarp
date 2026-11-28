@@ -212,12 +212,33 @@ fn remove_if_present(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// The lock, held for the life of the server, and the pid file it wrote.
-/// The lock is released when the process exits, however it exits.
+/// The lock, held for the life of the server, and the pid file it writes
+/// once the server is up ([`PidLock::announce`]). The lock is released
+/// when the process exits, however it exits.
 #[derive(Debug)]
 pub struct PidLock {
     _file: File,
     pid_file: PathBuf,
+    run_dir: PathBuf,
+}
+
+impl PidLock {
+    /// Writes this process's pid: the server is up. Until then [`status`]
+    /// reports it running without a pid, so [`start`] keeps waiting and
+    /// [`stop`] refuses to signal a server that is still starting.
+    pub fn announce(&self) -> Result<(), Error> {
+        let tmp = self.run_dir.join(format!("{PID_FILE}.tmp"));
+        private_options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)
+            .and_then(|mut tmp_file| {
+                writeln!(tmp_file, "{}", std::process::id()).and_then(|()| tmp_file.sync_all())
+            })
+            .and_then(|()| std::fs::rename(&tmp, &self.pid_file))
+            .map_err(io_error(format_args!("write {}", self.pid_file.display())))
+    }
 }
 
 impl Drop for PidLock {
@@ -228,8 +249,7 @@ impl Drop for PidLock {
     }
 }
 
-/// Takes the lock for this process and writes its pid. Fails if another
-/// server has the lock.
+/// Takes the lock for this process. Fails if another server has the lock.
 pub fn hold(paths: &Paths) -> Result<PidLock, Error> {
     let path = paths.lock_file();
     create_private_dir(&paths.run_dir())?;
@@ -251,23 +271,11 @@ pub fn hold(paths: &Paths) -> Result<PidLock, Error> {
     }
     // A stop request left from an earlier run must not stop this one.
     remove_if_present(&paths.stop_file())?;
-    let pid_file = paths.pid_file();
-    let tmp = paths.run_dir().join(format!("{PID_FILE}.tmp"));
-    let written = private_options()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
-        .and_then(|mut tmp_file| {
-            writeln!(tmp_file, "{}", std::process::id()).and_then(|()| tmp_file.sync_all())
-        })
-        .and_then(|()| std::fs::rename(&tmp, &pid_file));
-    written
-        .map(|()| PidLock {
-            _file: file,
-            pid_file: pid_file.clone(),
-        })
-        .map_err(io_error(format_args!("write {}", pid_file.display())))
+    Ok(PidLock {
+        _file: file,
+        pid_file: paths.pid_file(),
+        run_dir: paths.run_dir(),
+    })
 }
 
 /// File options that create files readable by their owner only.
@@ -410,7 +418,7 @@ impl fmt::Display for Started {
 }
 
 /// Starts `spawn` in the background with output to the log, and waits until
-/// it holds the lock, exits, or `timeout` passes.
+/// it announces its pid, exits, or `timeout` passes.
 pub fn start(paths: &Paths, spawn: &Spawn, timeout: Duration) -> Result<Started, Error> {
     if let Status::Running(pid) = status(paths)? {
         return Ok(Started::Already(pid));
