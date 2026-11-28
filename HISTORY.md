@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: QR codes for short links
+
+- `GET /api/v1/links/{id}/qr.svg` draws a live link's short URL as an SVG QR code with the pure Rust `qrcode` crate (SVG rendering only, no image dependencies), for every member and `404` for others. The response sets `Cache-Control: private` and its own locked down `Content-Security-Policy`, so the security headers middleware now keeps headers a handler already set. The Links page has a QR code action with a preview and SVG and PNG downloads (the PNG is drawn client-side on a canvas)
+
 ## 2026-11-28: Concurrent Owner changes
 
 - Two Owners demoting or removing each other at once on PostgreSQL could both succeed and leave an organization without an Owner: under READ COMMITTED each write counted the other Owner. A role change or removal now locks the organization's row first in the same transaction, so such writes run one after another ([ADR 0012](docs/adr/0012-organization-details.md)). A PostgreSQL test runs both writes at once and failed before the fix with no Owner left

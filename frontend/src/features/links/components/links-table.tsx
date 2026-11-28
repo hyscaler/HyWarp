@@ -38,6 +38,7 @@ type Props = {
   onDelete: (link: ShortLink) => void
   onHistory: (link: ShortLink) => void
   onStats: (link: ShortLink) => void
+  onQr: (link: ShortLink) => void
 }
 
 const COLUMNS = 6
@@ -60,6 +61,7 @@ export function LinksTable({
   onDelete,
   onHistory,
   onStats,
+  onQr,
 }: Props) {
   const me = useCurrentUser()
   const totalPages = page
@@ -140,6 +142,9 @@ export function LinksTable({
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onStats(link)}>
                   Statistics
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onQr(link)}>
+                  QR code
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onHistory(link)}>
                   History

@@ -38,6 +38,7 @@ mod limiter;
 mod links;
 mod metrics;
 mod organizations;
+mod qr;
 mod setup;
 mod sso;
 mod tokens;
@@ -471,8 +472,11 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
             "same-origin",
         ),
     ];
+    // A handler may set a stricter header of its own (the QR code's).
     for (name, value) in fixed {
-        headers.insert(name, HeaderValue::from_static(value));
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
     }
     if https {
         headers.insert(
@@ -481,7 +485,9 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
         );
     }
     if api {
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
     }
     response
 }
@@ -576,6 +582,7 @@ pub fn router(app: App) -> Router {
         .route("/links/{id}/restore", post(links::restore))
         .route("/links/{id}/history", get(links::history))
         .route("/links/{id}/stats", get(links::stats))
+        .route("/links/{id}/qr.svg", get(links::qr))
         .route("/organizations", post(organizations::create))
         .route("/organizations/deleted", get(organizations::deleted))
         .route(

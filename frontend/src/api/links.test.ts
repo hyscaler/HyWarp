@@ -48,6 +48,9 @@ describe('linksApi', () => {
       ['GET', '/api/v1/links/1/stats?days=1'],
       ['GET', '/api/v1/links/1/stats?days=366'],
     ])
+    expect(linksApi.qrUrl(7, 1700000000.9)).toBe(
+      '/api/v1/links/7/qr.svg?v=1700000000'
+    )
     expect(calls[3]?.body).toEqual({ target_url: 'https://e.com', slug: 'go' })
     expect(calls[4]?.body).toEqual({ title: 'New' })
   })

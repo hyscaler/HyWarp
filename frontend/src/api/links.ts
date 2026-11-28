@@ -1,4 +1,4 @@
-import { api } from './client'
+import { API_BASE, api } from './client'
 import type {
   CreateLinkInput,
   LinkStats,
@@ -62,4 +62,10 @@ export const linksApi = {
     const range = Math.min(MAX_STATS_DAYS, Math.max(1, Math.trunc(days)))
     return api.get<LinkStats>(`/links/${id}/stats?days=${range}`, signal)
   },
+  /**
+   * Where a link's QR code (an SVG image) is served. The version, the link's
+   * last change, keeps a cached image from outliving an edited slug.
+   */
+  qrUrl: (id: number, version: number) =>
+    `${API_BASE}/links/${id}/qr.svg?v=${Math.trunc(version)}`,
 }

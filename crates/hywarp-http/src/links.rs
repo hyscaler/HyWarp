@@ -508,6 +508,16 @@ pub(crate) async fn stats(
     .into_response())
 }
 
+/// `GET /api/v1/links/{id}/qr.svg`: the QR code of a live link's short URL
+/// as an SVG image, for every member (viewers too), others `404`. Private to
+/// the browser, and locked down so the image can run nothing if opened on
+/// its own.
+pub(crate) async fn qr(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (link, _) = find(&authed, id, false).await?;
+    let url = format!("{}/{}", authed.ready.config.server.link_base(), link.slug);
+    crate::qr::response(&url)
+}
+
 /// Every path outside the API: a short link's redirect, or the frontend.
 /// Only a `GET` or `HEAD` of a single path segment that could be a slug
 /// reaches the database; reserved names and files never do.
