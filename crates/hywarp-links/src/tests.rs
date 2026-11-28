@@ -372,3 +372,44 @@ fn statuses() {
         assert_eq!(status.as_str(), name);
     }
 }
+
+#[test]
+fn tag_names() {
+    assert_eq!(check_tag("  Promo 2026 ").unwrap(), "Promo 2026");
+    assert_eq!(check_tag("ünï ☃").unwrap(), "ünï ☃");
+    assert_eq!(
+        check_tag(&"é".repeat(TAG_MAX)).unwrap().chars().count(),
+        TAG_MAX
+    );
+    for bad in [
+        "",
+        "   ",
+        "a\nb",
+        "a\u{7}",
+        "a\tb",
+        &"a".repeat(TAG_MAX + 1),
+    ] {
+        let err = check_tag(bad).unwrap_err();
+        assert!(err.starts_with("must be 1 to 32"), "{bad:?}: {err}");
+    }
+    assert_eq!(tag_key("ProMo"), "promo");
+}
+
+#[test]
+fn tag_sets() {
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(check_tags(&[]).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        check_tags(&names(&[" Promo", "news", "PROMO", "News"])).unwrap(),
+        names(&["Promo", "news"])
+    );
+    let ten: Vec<String> = (0..TAGS_PER_LINK_MAX).map(|n| format!("t{n}")).collect();
+    assert_eq!(check_tags(&ten).unwrap().len(), TAGS_PER_LINK_MAX);
+    let mut eleven = ten.clone();
+    eleven.push("more".into());
+    assert_eq!(check_tags(&eleven).unwrap_err(), "at most 10 tags per link");
+    // Repeats do not count twice.
+    eleven.push("T0".into());
+    assert!(check_tags(&eleven).is_err());
+    assert!(check_tags(&names(&["ok", ""])).is_err());
+}

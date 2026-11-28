@@ -21,8 +21,13 @@ describe('linksApi', () => {
       jsonResponse({ total: 0 })
     )
     await workspacesApi.list()
-    await linksApi.list(4, { q: ' Launch post ', page: 2.7, perPage: 500 })
-    await linksApi.list(4, { q: '  ', page: -1, perPage: 0 })
+    await linksApi.list(4, {
+      q: ' Launch post ',
+      tag: ' Promo ',
+      page: 2.7,
+      perPage: 500,
+    })
+    await linksApi.list(4, { q: '  ', tag: ' ', page: -1, perPage: 0 })
     await linksApi.create(4, { target_url: 'https://e.com', slug: 'go' })
     await linksApi.update(1, { title: 'New', expires_at: null, disabled: true })
     await linksApi.remove(1)
@@ -36,7 +41,10 @@ describe('linksApi', () => {
     const calls = fetch.mock.calls.map((_, i) => callOf(fetch, i))
     expect(calls.map((c) => [c.init.method, c.url])).toEqual([
       ['GET', '/api/v1/workspaces'],
-      ['GET', '/api/v1/workspaces/4/links?page=2&per_page=100&q=Launch+post'],
+      [
+        'GET',
+        '/api/v1/workspaces/4/links?page=2&per_page=100&q=Launch+post&tag=Promo',
+      ],
       ['GET', '/api/v1/workspaces/4/links?page=1&per_page=1'],
       ['POST', '/api/v1/workspaces/4/links'],
       ['PATCH', '/api/v1/links/1'],

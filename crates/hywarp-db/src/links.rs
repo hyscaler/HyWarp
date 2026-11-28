@@ -187,6 +187,9 @@ pub struct NewLink<'a> {
     pub expires_at: Option<i64>,
     /// When it was disabled, if it starts disabled.
     pub disabled_at: Option<i64>,
+    /// Its tags, checked and without repeats; the ones the workspace does
+    /// not have yet are created.
+    pub tags: &'a [String],
     /// When, and by whom.
     pub change: Change,
 }
@@ -205,6 +208,9 @@ pub struct LinkPatch<'a> {
     /// Disable (`true`) or enable (`false`) the link. Disabling a link
     /// that is disabled already keeps the time it was first disabled.
     pub disabled: Option<bool>,
+    /// The link's tags from now on, checked and without repeats; the ones
+    /// the workspace does not have yet are created.
+    pub tags: Option<&'a [String]>,
 }
 
 /// One version of a link: its state after a change (ADR 0009).
@@ -228,6 +234,9 @@ pub struct LinkVersion {
     pub expires_at: Option<i64>,
     /// When it was disabled, if it was then.
     pub disabled_at: Option<i64>,
+    /// The names of its tags then, one per line, in name order; empty for
+    /// none.
+    pub tags: String,
 }
 
 /// The columns of a [`Link`].
@@ -352,6 +361,10 @@ impl Db {
             .bind(new.slug)
             .fetch_one(&mut *tx)
             .await?;
+            if !new.tags.is_empty() {
+                self.set_link_tags_in(&mut tx, link.id, new.workspace_id, new.tags, &new.change)
+                    .await?;
+            }
             self.keep_link_version(&mut tx, link.id, "created", &new.change)
                 .await?;
             tx.commit().await.map(|()| link)
@@ -387,27 +400,36 @@ impl Db {
     }
 
     /// A page of a workspace's live links, newest first, matching `search`
-    /// in the slug, target or title without regard to case, and their
-    /// total.
+    /// in the slug, target or title without regard to case, and having the
+    /// tag named `tag` when one is given, and their total.
     pub async fn list_links(
         &self,
         workspace_id: i64,
         search: Option<&str>,
+        tag: Option<&str>,
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<Link>, i64), DbError> {
         let pattern = like_pattern(search);
+        // Tag names are never empty, so an empty key means any tag.
+        let tag_key = tag.map(str::trim).unwrap_or_default().to_lowercase();
         let rows = sqlx::query_as::<_, Link>(self.sql(concat!(
             "SELECT ",
             link_columns!(),
             " FROM links WHERE workspace_id = $1 AND deleted_at IS NULL \
              AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
-             OR LOWER(title) LIKE $4 ESCAPE '!') ORDER BY id DESC LIMIT $5 OFFSET $6",
+             OR LOWER(title) LIKE $4 ESCAPE '!') AND ($5 = '' OR id IN (\
+             SELECT lt.link_id FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
+             WHERE t.workspace_id = $6 AND t.name_key = $7 AND t.deleted_at IS NULL)) \
+             ORDER BY id DESC LIMIT $8 OFFSET $9",
         )))
         .bind(workspace_id)
         .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
+        .bind(&tag_key)
+        .bind(workspace_id)
+        .bind(&tag_key)
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)
@@ -415,12 +437,17 @@ impl Db {
         let total = sqlx::query_scalar(self.sql(
             "SELECT COUNT(*) FROM links WHERE workspace_id = $1 AND deleted_at IS NULL \
              AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
-             OR LOWER(title) LIKE $4 ESCAPE '!')",
+             OR LOWER(title) LIKE $4 ESCAPE '!') AND ($5 = '' OR id IN (\
+             SELECT lt.link_id FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
+             WHERE t.workspace_id = $6 AND t.name_key = $7 AND t.deleted_at IS NULL))",
         ))
         .bind(workspace_id)
         .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
+        .bind(&tag_key)
+        .bind(workspace_id)
+        .bind(&tag_key)
         .fetch_one(&self.pool)
         .await
         .map_err(DbError::from);
@@ -491,9 +518,19 @@ impl Db {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+            let updated = done.rows_affected() > 0;
+            if let (true, Some(tags)) = (updated, patch.tags) {
+                let workspace_id: i64 =
+                    sqlx::query_scalar(self.sql("SELECT workspace_id FROM links WHERE id = $1"))
+                        .bind(id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                self.set_link_tags_in(&mut tx, id, workspace_id, tags, change)
+                    .await?;
+            }
             self.keep_link_version(&mut tx, id, "updated", change)
                 .await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            tx.commit().await.map(|()| updated)
         };
         match updated.await.map_err(DbError::from) {
             Ok(true) => self.link(id).await,
@@ -556,7 +593,7 @@ impl Db {
     pub async fn link_history(&self, id: i64) -> Result<Vec<LinkVersion>, DbError> {
         sqlx::query_as::<_, LinkVersion>(self.sql(
             "SELECT version, change_type, changed_at, changed_by, slug, target_url, title, \
-             expires_at, disabled_at FROM links_history WHERE link_id = $1 ORDER BY version",
+             expires_at, disabled_at, tags FROM links_history WHERE link_id = $1 ORDER BY version",
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -573,19 +610,21 @@ impl Db {
         kind: &str,
         change: &Change,
     ) -> Result<(), sqlx::Error> {
+        let tags = self.link_tag_names_in(tx, id).await?.join("\n");
         sqlx::query(self.sql(
             "INSERT INTO links_history (link_id, version, change_type, changed_at, changed_by, \
              workspace_id, slug, target_url, title, \
-             expires_at, disabled_at) \
+             expires_at, disabled_at, tags) \
              SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM links_history WHERE link_id = $1), \
-             $2, $3, $4, workspace_id, slug, target_url, title, expires_at, disabled_at \
+             $2, $3, $4, workspace_id, slug, target_url, title, expires_at, disabled_at, $5 \
              FROM links \
-             WHERE id = $5 AND deleted_at IS NULL",
+             WHERE id = $6 AND deleted_at IS NULL",
         ))
         .bind(id)
         .bind(kind)
         .bind(change.at)
         .bind(change.by)
+        .bind(tags)
         .bind(id)
         .execute(&mut **tx)
         .await

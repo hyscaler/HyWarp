@@ -107,12 +107,14 @@ describe('session cache helpers', () => {
     queryClient.setQueryData(queryKeys.usersPage(1, 20), { items: [] })
     queryClient.setQueryData(queryKeys.setupStatus, { setup_required: false })
     queryClient.setQueryData(queryKeys.workspaces, { items: [] })
-    queryClient.setQueryData(queryKeys.linksPage(1, '', 1, 20), { items: [] })
+    queryClient.setQueryData(queryKeys.linksPage(1, '', '', 1, 20), {
+      items: [],
+    })
     queryClient.setQueryData(queryKeys.organizationMembers(2), { items: [] })
     clearSession(queryClient)
     expect(queryClient.getQueryData(queryKeys.workspaces)).toBeUndefined()
     expect(
-      queryClient.getQueryData(queryKeys.linksPage(1, '', 1, 20))
+      queryClient.getQueryData(queryKeys.linksPage(1, '', '', 1, 20))
     ).toBeUndefined()
     expect(
       queryClient.getQueryData(queryKeys.organizationMembers(2))

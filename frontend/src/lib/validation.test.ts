@@ -292,6 +292,7 @@ describe('linkSchema', () => {
     title: '',
     expires_at: '',
     disabled: false,
+    tags: [],
   }
 
   it('takes an http or https target, trimmed', () => {
