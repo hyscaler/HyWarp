@@ -16,6 +16,7 @@ hyper-rustls.workspace = true
 hyper-util.workspace = true
 serde_urlencoded = "0.7"
 lettre.workspace = true
+qrcode.workspace = true
 hywarp-auth.workspace = true
 hywarp-config.workspace = true
 hywarp-db.workspace = true

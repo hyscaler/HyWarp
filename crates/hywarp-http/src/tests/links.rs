@@ -929,3 +929,70 @@ async fn faults() {
         assert_eq!(answer.status, status, "{fault}: {method} {path}");
     }
 }
+
+async fn qr(client: &mut Client, id: i64) -> Answer {
+    client
+        .call(Method::GET, &format!("/api/v1/links/{id}/qr.svg"), None)
+        .await
+}
+
+/// The QR code is an SVG of the link's short URL, with locked down headers,
+/// for every member; the short host, when set, is what it encodes.
+#[tokio::test]
+async fn a_link_has_a_qr_code_of_its_short_url() {
+    for (env, base) in [
+        (&[][..], BASE),
+        (
+            &[("SHORT_URL", "https://s.example")][..],
+            "https://s.example",
+        ),
+    ] {
+        let world = World::with_env(env).await;
+        let (mut ada, ada_user) = world.signed_in("ada@example.com", Role::Member).await;
+        let (mut bob, bob_user) = world.signed_in("bob@example.com", Role::Member).await;
+        let org = organization(&world, &[(&ada_user, "owner"), (&bob_user, "viewer")]).await;
+        let id = link(&mut ada, org, "team").await;
+
+        // Every member gets it, a viewer too.
+        for client in [&mut ada, &mut bob] {
+            let answer = qr(client, id).await;
+            assert_eq!(answer.status, StatusCode::OK);
+            assert_eq!(answer.header(header::CONTENT_TYPE), "image/svg+xml");
+            assert_eq!(answer.header(header::CACHE_CONTROL), "private");
+            assert_eq!(answer.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+            assert_eq!(
+                answer.header(header::CONTENT_SECURITY_POLICY),
+                "default-src 'none'; sandbox"
+            );
+            let expected = crate::qr::svg(&format!("{base}/team")).unwrap();
+            assert_eq!(String::from_utf8(answer.bytes).unwrap(), expected);
+        }
+        assert_ne!(
+            crate::qr::svg(&format!("{base}/other")).unwrap(),
+            crate::qr::svg(&format!("{base}/team")).unwrap()
+        );
+    }
+}
+
+/// Others get a `404` as if there were no such link, a site admin too, and
+/// so does a deleted link; a visitor not signed in gets `401`.
+#[tokio::test]
+async fn the_qr_code_follows_the_link_authorization() {
+    let world = World::new().await;
+    let (mut ada, ada_user) = world.signed_in("ada@example.com", Role::Member).await;
+    let (mut eve, _) = world.signed_in("eve@example.com", Role::Admin).await;
+    let org = organization(&world, &[(&ada_user, "owner")]).await;
+    let id = link(&mut ada, org, "team").await;
+
+    problem(&qr(&mut eve, id).await, StatusCode::NOT_FOUND);
+    problem(&qr(&mut ada, id + 100).await, StatusCode::NOT_FOUND);
+    problem(&qr(&mut world.client(), id).await, StatusCode::UNAUTHORIZED);
+    let gone = ada
+        .call(Method::DELETE, &format!("/api/v1/links/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let answer = qr(&mut ada, id).await;
+    problem(&answer, StatusCode::NOT_FOUND);
+    // Errors keep the API's own headers.
+    assert_eq!(answer.header(header::CACHE_CONTROL), "no-store");
+}
