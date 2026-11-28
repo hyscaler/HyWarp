@@ -99,7 +99,7 @@ describe('abuse hooks', () => {
 
   it('write takedowns and refresh them and every list of links', async () => {
     const queryClient = makeQueryClient()
-    const links = queryKeys.linksPage(4, '', 1, 20)
+    const links = queryKeys.linksPage(4, '', '', 1, 20)
     queryClient.setQueryData(queryKeys.liveTakedowns, empty)
     queryClient.setQueryData(links, empty)
     const fetch = mockFetch(

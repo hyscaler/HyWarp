@@ -25,13 +25,22 @@ export const queryKeys = {
   deletedOrganizations: ['organizations', 'deleted'] as const,
   invitation: (token: string) => ['invitations', token] as const,
   links: ['links'] as const,
-  linksPage: (workspaceId: number, q: string, page: number, perPage: number) =>
-    ['links', workspaceId, { q, page, perPage }] as const,
+  linksPage: (
+    workspaceId: number,
+    q: string,
+    tag: string,
+    page: number,
+    perPage: number
+  ) => ['links', workspaceId, { q, tag, page, perPage }] as const,
   deletedLinks: (workspaceId: number, page: number, perPage: number) =>
     ['links', workspaceId, 'deleted', { page, perPage }] as const,
   linkHistory: (id: number) => ['links', 'history', id] as const,
   linkStats: (id: number, days: number) =>
     ['links', 'stats', id, days] as const,
+  tags: ['tags'] as const,
+  workspaceTags: (workspaceId: number) => ['tags', workspaceId] as const,
+  deletedTags: (workspaceId: number) =>
+    ['tags', workspaceId, 'deleted'] as const,
   blockedHosts: ['blocked-hosts'] as const,
   liveBlockedHosts: ['blocked-hosts', 'live'] as const,
   deletedBlockedHosts: ['blocked-hosts', 'deleted'] as const,

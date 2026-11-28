@@ -38,6 +38,7 @@ const link = {
   disabled: false,
   status: 'active' as const,
   clicks: 3,
+  tags: [],
 }
 const page = { items: [link], total: 1, page: 1, per_page: 20 }
 
@@ -53,7 +54,9 @@ describe('link hooks', () => {
     const wrapper = wrapperFor(makeQueryClient())
     const workspaces = renderHook(() => useWorkspaces(), { wrapper })
     await waitFor(() => expect(workspaces.result.current.isSuccess).toBe(true))
-    const links = renderHook(() => useLinks(4, 'go', 1, 20), { wrapper })
+    const links = renderHook(() => useLinks(4, 'go', 'Promo', 1, 20), {
+      wrapper,
+    })
     await waitFor(() => expect(links.result.current.data?.total).toBe(1))
     const deleted = renderHook(() => useDeletedLinks(4, 1, 10, true), {
       wrapper,
@@ -65,7 +68,7 @@ describe('link hooks', () => {
     await waitFor(() => expect(stats.result.current.data?.total).toBe(3))
     expect(fetch.mock.calls.map((_, i) => callOf(fetch, i).url)).toEqual([
       '/api/v1/workspaces',
-      '/api/v1/workspaces/4/links?page=1&per_page=20&q=go',
+      '/api/v1/workspaces/4/links?page=1&per_page=20&q=go&tag=Promo',
       '/api/v1/workspaces/4/links/deleted?page=1&per_page=10',
       '/api/v1/links/7/history',
       '/api/v1/links/7/stats?days=30',
@@ -75,7 +78,9 @@ describe('link hooks', () => {
   it('wait for a workspace, and for permission to see deleted links', () => {
     const fetch = mockFetch()
     const wrapper = wrapperFor(makeQueryClient())
-    const links = renderHook(() => useLinks(undefined, '', 1, 20), { wrapper })
+    const links = renderHook(() => useLinks(undefined, '', '', 1, 20), {
+      wrapper,
+    })
     const deleted = renderHook(() => useDeletedLinks(4, 1, 10, false), {
       wrapper,
     })
@@ -86,8 +91,10 @@ describe('link hooks', () => {
 
   it('write links and refresh every list', async () => {
     const queryClient = makeQueryClient()
-    const key = queryKeys.linksPage(4, '', 1, 20)
+    const key = queryKeys.linksPage(4, '', '', 1, 20)
     queryClient.setQueryData(key, page)
+    const tagsKey = queryKeys.workspaceTags(4)
+    queryClient.setQueryData(tagsKey, { items: [] })
     const fetch = mockFetch(
       jsonResponse(link, 201),
       jsonResponse(link),
@@ -100,6 +107,8 @@ describe('link hooks', () => {
       create.result.current.mutateAsync({ target_url: 'https://e.com' })
     )
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
+    // Tags named on a link may be new.
+    expect(queryClient.getQueryState(tagsKey)?.isInvalidated).toBe(true)
     const update = renderHook(() => useUpdateLink(), { wrapper })
     await act(() =>
       update.result.current.mutateAsync({ id: 7, input: { title: 'x' } })

@@ -213,6 +213,8 @@ export interface ShortLink {
   status: LinkStatus
   /** Clicks counted so far. */
   clicks: number
+  /** Names of its tags, in name order. */
+  tags: string[]
   /** Set while a site admin has taken the link down (ADR 0016). */
   takedown: LinkTakedown | null
 }
@@ -253,6 +255,22 @@ export interface LinkVersion {
   title: string
   expires_at: number | null
   disabled: boolean
+  tags: string[]
+}
+
+/** A tag of a workspace: a label links carry, unique without regard to case. */
+export interface Tag {
+  id: number
+  workspace_id: number
+  name: string
+  /** Live links that have it. */
+  links: number
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+  deleted_at: number | null
+  deleted_by: number | null
 }
 
 /** A new link; without a slug the server generates one. */
@@ -263,6 +281,8 @@ export interface CreateLinkInput {
   /** Must be in the future; `null` (when updating) clears it. */
   expires_at?: number | null
   disabled?: boolean
+  /** Tag names; unknown ones are created. Replaces the tags when updating. */
+  tags?: string[]
 }
 
 export type UpdateLinkInput = Partial<CreateLinkInput>

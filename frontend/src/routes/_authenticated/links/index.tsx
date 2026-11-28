@@ -6,6 +6,7 @@ const searchSchema = z.object({
   workspace: z.number().int().min(1).optional().catch(undefined),
   page: z.number().int().min(1).optional().catch(undefined),
   q: z.string().optional().catch(undefined),
+  tag: z.string().optional().catch(undefined),
 })
 
 export const Route = createFileRoute('/_authenticated/links/')({

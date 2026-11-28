@@ -428,5 +428,50 @@ pub fn link_status(
     }
 }
 
+/// Longest tag name, in characters.
+pub const TAG_MAX: usize = 32;
+
+/// Most tags one link has.
+pub const TAGS_PER_LINK_MAX: usize = 10;
+
+/// A tag name as typed: 1 to [`TAG_MAX`] characters once trimmed, with no
+/// control characters (so a name never breaks a line or a header). Tags
+/// keep their case, but are compared by [`tag_key`].
+pub fn check_tag(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > TAG_MAX || name.chars().any(char::is_control) {
+        Err(format!(
+            "must be 1 to {TAG_MAX} characters, without control characters"
+        ))
+    } else {
+        Ok(name.to_string())
+    }
+}
+
+/// What tag names are compared by: the name lower-cased, so `Promo` and
+/// `promo` are one tag.
+pub fn tag_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// The tags sent for one link, each checked by [`check_tag`], without
+/// repeats (the first spelling of a name wins), at most
+/// [`TAGS_PER_LINK_MAX`] of them.
+pub fn check_tags(names: &[String]) -> Result<Vec<String>, String> {
+    let mut checked: Vec<String> = Vec::new();
+    for name in names {
+        let name = check_tag(name)?;
+        let key = tag_key(&name);
+        if !checked.iter().any(|seen| tag_key(seen) == key) {
+            checked.push(name);
+        }
+    }
+    if checked.len() > TAGS_PER_LINK_MAX {
+        Err(format!("at most {TAGS_PER_LINK_MAX} tags per link"))
+    } else {
+        Ok(checked)
+    }
+}
+
 #[cfg(test)]
 mod tests;

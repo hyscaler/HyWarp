@@ -17,20 +17,21 @@ export function useWorkspaces() {
   })
 }
 
-/** A page of a workspace's live links; nothing is fetched without one. */
+/** A page of a workspace's live links, with the tag named `tag` if it is not empty; nothing is fetched without a workspace. */
 export function useLinks(
   workspaceId: number | undefined,
   q: string,
+  tag: string,
   page: number,
   perPage: number
 ) {
   return useQuery({
-    queryKey: queryKeys.linksPage(workspaceId ?? 0, q, page, perPage),
+    queryKey: queryKeys.linksPage(workspaceId ?? 0, q, tag, page, perPage),
     queryFn:
       workspaceId === undefined
         ? skipToken
         : ({ signal }) =>
-            linksApi.list(workspaceId, { q, page, perPage }, signal),
+            linksApi.list(workspaceId, { q, tag, page, perPage }, signal),
     placeholderData: keepPreviousData,
   })
 }
@@ -67,7 +68,7 @@ export function useLinkStats(id: number, days: number) {
   })
 }
 
-/** Every write changes some list of links: refresh them all. */
+/** Every write changes some list of links, and may make tags: refresh them. */
 function useLinksMutation<TInput, TOutput>(
   mutationFn: (input: TInput) => Promise<TOutput>
 ) {
@@ -75,7 +76,10 @@ function useLinksMutation<TInput, TOutput>(
   return useMutation({
     mutationFn,
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.links }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.links }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
+      ]),
   })
 }
 

@@ -82,6 +82,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tags"
+path = "fuzz_targets/tags.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "blocklist"
 path = "fuzz_targets/blocklist.rs"
 test = false

@@ -236,6 +236,7 @@ async fn links_carry_their_clicks_and_keep_them_when_deleted() {
                 title: "",
                 expires_at: None,
                 disabled_at: None,
+                tags: &[],
                 change,
             };
             links.push(db.create_link(&new).await.unwrap());
@@ -248,7 +249,10 @@ async fn links_carry_their_clicks_and_keep_them_when_deleted() {
                 .unwrap();
         }
         assert_eq!(db.link(one).await.unwrap().unwrap().clicks, 3, "{which}");
-        let (page, _) = db.list_links(workspace.id, None, 10, 0).await.unwrap();
+        let (page, _) = db
+            .list_links(workspace.id, None, None, 10, 0)
+            .await
+            .unwrap();
         let counts: Vec<(&str, i64)> = page.iter().map(|l| (l.slug.as_str(), l.clicks)).collect();
         assert_eq!(counts, [("two", 1), ("one", 3)], "{which}");
         // Deleting a link keeps its counts, and so does restoring it.

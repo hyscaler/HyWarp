@@ -31,6 +31,7 @@ mod sign_up;
 mod soft_delete;
 mod sso;
 mod succession;
+mod tags;
 mod tokens;
 mod units;
 

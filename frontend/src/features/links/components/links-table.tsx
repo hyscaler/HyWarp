@@ -40,9 +40,11 @@ type Props = {
   onHistory: (link: ShortLink) => void
   onStats: (link: ShortLink) => void
   onQr: (link: ShortLink) => void
+  /** Filters the list by a tag. */
+  onTag: (name: string) => void
 }
 
-const COLUMNS = 7
+const COLUMNS = 8
 
 const STATUS_BADGES: Record<
   LinkStatus,
@@ -73,6 +75,7 @@ export function LinksTable({
   onHistory,
   onStats,
   onQr,
+  onTag,
 }: Props) {
   const me = useCurrentUser()
   const totalPages = page
@@ -133,6 +136,21 @@ export function LinksTable({
               <span className='truncate'>{link.target_url}</span>
               <ExternalLink className='size-3 shrink-0' />
             </a>
+          </TableCell>
+          <TableCell>
+            <div className='flex max-w-48 flex-wrap gap-1'>
+              {link.tags.map((name) => (
+                <Badge key={name} variant='outline' asChild>
+                  <button
+                    type='button'
+                    title={`Show only links tagged ${name}`}
+                    onClick={() => onTag(name)}
+                  >
+                    {name}
+                  </button>
+                </Badge>
+              ))}
+            </div>
           </TableCell>
           <TableCell>
             <Badge variant={STATUS_BADGES[link.status].variant}>
@@ -210,6 +228,7 @@ export function LinksTable({
             <TableRow>
               <TableHead>Short link</TableHead>
               <TableHead>Destination</TableHead>
+              <TableHead>Tags</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className='text-end'>Clicks</TableHead>
               <TableHead>Created</TableHead>
