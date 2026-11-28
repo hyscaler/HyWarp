@@ -274,6 +274,33 @@ async fn links_have_tags() {
         let (found, total) = db.list_links(mine.id, None, Some(""), 10, 0).await.unwrap();
         assert_eq!((found.len(), total), (3, 3), "{which}");
 
+        // One query names the tags of a whole page, as the list shows it.
+        let page_tags = db.page_tag_names(mine.id, None, None, 10, 0).await.unwrap();
+        assert_eq!(page_tags.len(), 2, "{which}");
+        assert_eq!(page_tags[&launch.id], ["news", "Promo"]);
+        assert_eq!(page_tags[&both.id], ["Promo", "Web"]);
+        let page_tags = db
+            .page_tag_names(mine.id, None, Some("promo"), 1, 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            page_tags.keys().collect::<Vec<_>>(),
+            [&launch.id],
+            "{which}"
+        );
+        assert_eq!(page_tags[&launch.id], ["news", "Promo"], "{which}");
+        let page_tags = db
+            .page_tag_names(mine.id, Some("both"), Some("web"), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(page_tags.len(), 1, "{which}");
+        assert!(
+            db.page_tag_names(mine.id, None, Some("none"), 10, 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
         // Updating replaces the set; leaving it out keeps it.
         let kept = db
             .update_link(
@@ -334,6 +361,17 @@ async fn links_have_tags() {
         );
         // A deleted link cannot be given tags.
         assert!(db.delete_link(launch.id, &by(&ada, NOW + 4)).await.unwrap());
+        let gone = link(db, &mine, "gone", &["Web", "zed"], by(&ada, NOW + 4)).await;
+        assert!(db.delete_link(gone.id, &by(&ada, NOW + 4)).await.unwrap());
+        let deleted_tags = db.deleted_page_tag_names(mine.id, 10, 0).await.unwrap();
+        assert_eq!(deleted_tags.len(), 1, "{which}");
+        assert_eq!(deleted_tags[&gone.id], ["Web", "zed"], "{which}");
+        assert!(
+            db.deleted_page_tag_names(mine.id, 1, 5)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let late = names(&["late"]);
         assert_eq!(
             db.update_link(
@@ -400,6 +438,8 @@ async fn every_method_reports_failure() {
     failed(db.restore_tag(1, &change).await.map(drop));
     failed(db.tag_history(1).await.map(drop));
     failed(db.link_tag_names(1).await.map(drop));
+    failed(db.page_tag_names(mine.id, None, None, 1, 0).await.map(drop));
+    failed(db.deleted_page_tag_names(mine.id, 1, 0).await.map(drop));
 }
 
 /// A trigger that makes `event` fail.

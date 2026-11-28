@@ -8,7 +8,8 @@
 //! here: a slug is unique among live workspaces, a user has at most one
 //! live membership of a workspace, an invitation is used once, and an
 //! organization never loses its last Owner through a role change or a
-//! removal, even when two of them run at once.
+//! removal, even when two of them run at once, and deleting its last
+//! Owner's account hands it on in the same write.
 
 use crate::links::WorkspaceRow;
 use crate::{Change, Db, DbError, Workspace, WorkspaceKind, WorkspaceRole};
@@ -58,6 +59,42 @@ impl From<DeletedWorkspaceRow> for DeletedWorkspace {
             deleted_by: row.deleted_by,
         }
     }
+}
+
+/// What deleting a user did to the organizations they were the only live
+/// Owner of (ADR 0012).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Succession {
+    /// `(organization, user)`: the member made Owner in their place.
+    pub promoted: Vec<(i64, i64)>,
+    /// Organizations with no other live member, deleted softly with them.
+    pub deleted: Vec<i64>,
+    /// Organizations left with Viewers only, for a site admin to repair.
+    pub ownerless: Vec<i64>,
+}
+
+/// A live organization, as a site admin sees it: no role, no links.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Organization {
+    /// Its ID.
+    pub id: i64,
+    /// Display name.
+    pub name: String,
+    /// Its slug.
+    pub slug: Option<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+/// What a site admin's [`Db::appoint_owner`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appointment {
+    /// The member is Owner now.
+    Done,
+    /// The organization has a live Owner already: nothing changed.
+    HasOwner,
+    /// No such live organization, or no such live member of it.
+    NotFound,
 }
 
 /// One version of a workspace: its state after a change (ADR 0009).
@@ -246,14 +283,14 @@ macro_rules! invitation_select {
 }
 
 /// How many live Owners with live accounts a workspace has, as a subquery
-/// whose only parameter is the workspace.
+/// of the workspace's ID: a parameter such as `"$7"`, or a column.
 macro_rules! owners {
-    ($n:literal) => {
+    ($workspace:literal) => {
         concat!(
-            "(SELECT COUNT(*) FROM workspace_members o JOIN users u ON u.id = o.user_id \
-             WHERE o.workspace_id = $",
-            $n,
-            " AND o.role = 'owner' AND o.deleted_at IS NULL AND u.deleted_at IS NULL)"
+            "(SELECT COUNT(*) FROM workspace_members o JOIN users ou ON ou.id = o.user_id \
+             WHERE o.workspace_id = ",
+            $workspace,
+            " AND o.role = 'owner' AND o.deleted_at IS NULL AND ou.deleted_at IS NULL)"
         )
     };
 }
@@ -385,25 +422,170 @@ impl Db {
     pub async fn delete_organization(&self, id: i64, change: &Change) -> Result<bool, DbError> {
         let deleted = async {
             let mut tx = self.pool.begin().await?;
-            self.keep_workspace_version(&mut tx, id, "deleted", change)
-                .await?;
-            let done = sqlx::query(self.sql(
-                "UPDATE workspaces SET deleted_at = $1, deleted_by = $2, deleted_id = id \
-                 WHERE id = $3 AND kind = 'organization' AND deleted_at IS NULL",
-            ))
-            .bind(change.at)
-            .bind(change.by)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
             // Nothing deleted: dropping the write takes the version back.
-            if done.rows_affected() > 0 {
+            if self.delete_organization_in(&mut tx, id, change).await? {
                 tx.commit().await.map(|()| true)
             } else {
                 Ok(false)
             }
         };
         deleted.await.map_err(DbError::from)
+    }
+
+    /// Deletes a live organization softly inside a write, and keeps the
+    /// version; `false` when there is none.
+    async fn delete_organization_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        id: i64,
+        change: &Change,
+    ) -> Result<bool, sqlx::Error> {
+        self.keep_workspace_version(tx, id, "deleted", change)
+            .await?;
+        sqlx::query(self.sql(
+            "UPDATE workspaces SET deleted_at = $1, deleted_by = $2, deleted_id = id \
+             WHERE id = $3 AND kind = 'organization' AND deleted_at IS NULL",
+        ))
+        .bind(change.at)
+        .bind(change.by)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map(|done| done.rows_affected() > 0)
+    }
+
+    /// Hands on the organizations `user_id` was the only live Owner of,
+    /// inside the write that deletes them, after their row is marked
+    /// deleted (ADR 0012). Each organization is locked first, in ID order
+    /// so two such writes cannot wait on each other, then counted again:
+    /// its longest-standing live Admin, else Member, becomes Owner; with
+    /// no other live member it is deleted softly; with Viewers only it is
+    /// left for a site admin to repair.
+    pub(crate) async fn hand_on_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<Succession, sqlx::Error> {
+        let owned: Vec<i64> = sqlx::query_scalar(self.sql(
+            "SELECT m.workspace_id FROM workspace_members m \
+             JOIN workspaces w ON w.id = m.workspace_id \
+             WHERE m.user_id = $1 AND m.role = 'owner' AND m.deleted_at IS NULL \
+             AND w.kind = 'organization' AND w.deleted_at IS NULL ORDER BY m.workspace_id",
+        ))
+        .bind(user_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut succession = Succession::default();
+        for workspace_id in owned {
+            self.lock_workspace(tx, workspace_id).await?;
+            // Counted after the lock: the Owners left, the heir, and the
+            // live members left.
+            let (owners, heir, members) =
+                sqlx::query_as::<_, (i64, Option<i64>, i64)>(self.sql(concat!(
+                    "SELECT ",
+                    owners!("w.id"),
+                    ", (SELECT m.user_id FROM workspace_members m \
+                     JOIN users u ON u.id = m.user_id \
+                     WHERE m.workspace_id = w.id AND m.role IN ('admin', 'member') \
+                     AND m.deleted_at IS NULL AND u.deleted_at IS NULL \
+                     ORDER BY CASE m.role WHEN 'admin' THEN 0 ELSE 1 END, m.created_at, m.id \
+                     LIMIT 1), \
+                     (SELECT COUNT(*) FROM workspace_members m JOIN users u ON u.id = m.user_id \
+                     WHERE m.workspace_id = w.id AND m.deleted_at IS NULL AND u.deleted_at IS NULL) \
+                     FROM workspaces w WHERE w.id = $1 AND w.deleted_at IS NULL",
+                )))
+                .bind(workspace_id)
+                .fetch_one(&mut **tx)
+                .await?;
+            if owners > 0 {
+                continue;
+            }
+            if let Some(heir) = heir {
+                self.make_owner_in(tx, workspace_id, heir, change).await?;
+                succession.promoted.push((workspace_id, heir));
+            } else if members > 0 {
+                succession.ownerless.push(workspace_id);
+            } else {
+                self.delete_organization_in(tx, workspace_id, change)
+                    .await?;
+                succession.deleted.push(workspace_id);
+            }
+        }
+        Ok(succession)
+    }
+
+    /// Makes a live member Owner inside a write, and keeps the version.
+    async fn make_owner_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        workspace_id: i64,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(self.sql(
+            "UPDATE workspace_members SET role = 'owner', updated_at = $1, updated_by = $2 \
+             WHERE workspace_id = $3 AND user_id = $4 AND deleted_at IS NULL",
+        ))
+        .bind(change.at)
+        .bind(change.by)
+        .bind(workspace_id)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+        self.keep_member_version(tx, workspace_id, user_id, "updated", change)
+            .await
+    }
+
+    /// The live organizations without a live Owner whose account is live,
+    /// by name: those a site admin repairs.
+    pub async fn ownerless_organizations(&self) -> Result<Vec<Organization>, DbError> {
+        sqlx::query_as::<_, Organization>(self.sql(concat!(
+            "SELECT w.id, w.name, w.slug, w.created_at FROM workspaces w \
+             WHERE w.kind = 'organization' AND w.deleted_at IS NULL AND ",
+            owners!("w.id"),
+            " = 0 ORDER BY w.name, w.id",
+        )))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// A site admin makes a live member of a live organization its Owner,
+    /// only while it has no live Owner (ADR 0012).
+    pub async fn appoint_owner(
+        &self,
+        workspace_id: i64,
+        user_id: i64,
+        change: &Change,
+    ) -> Result<Appointment, DbError> {
+        let appointed = async {
+            let mut tx = self.pool.begin().await?;
+            self.lock_workspace(&mut tx, workspace_id).await?;
+            // Counted after the lock: whether they are a member, and the
+            // Owners.
+            let found = sqlx::query_as::<_, (i64, i64)>(self.sql(concat!(
+                "SELECT (SELECT COUNT(*) FROM workspace_members m \
+                 JOIN users u ON u.id = m.user_id WHERE m.workspace_id = w.id \
+                 AND m.user_id = $1 AND m.deleted_at IS NULL AND u.deleted_at IS NULL), ",
+                owners!("w.id"),
+                " FROM workspaces w WHERE w.id = $2 AND w.kind = 'organization' \
+                 AND w.deleted_at IS NULL",
+            )))
+            .bind(user_id)
+            .bind(workspace_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match found {
+                Some((member, 0)) if member > 0 => {}
+                Some((member, _)) if member > 0 => return Ok(Appointment::HasOwner),
+                _ => return Ok(Appointment::NotFound),
+            }
+            self.make_owner_in(&mut tx, workspace_id, user_id, change)
+                .await?;
+            tx.commit().await.map(|()| Appointment::Done)
+        };
+        appointed.await.map_err(DbError::from)
     }
 
     /// The deleted organizations `user_id` is a live Owner of, most
@@ -535,7 +717,7 @@ impl Db {
                 "UPDATE workspace_members SET role = $1, updated_at = $2, updated_by = $3 \
                  WHERE workspace_id = $4 AND user_id = $5 AND deleted_at IS NULL \
                  AND (role <> 'owner' OR $6 = 'owner' OR ",
-                owners!(7),
+                owners!("$7"),
                 " > 1)",
             )))
             .bind(role.as_str())
@@ -574,7 +756,7 @@ impl Db {
                 "UPDATE workspace_members SET deleted_at = $1, deleted_by = $2, deleted_id = id \
                  WHERE workspace_id = $3 AND user_id = $4 AND deleted_at IS NULL \
                  AND (role <> 'owner' OR ",
-                owners!(5),
+                owners!("$5"),
                 " > 1)",
             )))
             .bind(change.at)

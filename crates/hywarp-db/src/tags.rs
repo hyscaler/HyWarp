@@ -7,6 +7,9 @@
 //! `link_tags`, and every version of the link keeps the names it had.
 //! Callers check the user's role in the workspace first.
 
+use std::collections::HashMap;
+
+use crate::links::like_pattern;
 use crate::{Change, Db, DbError};
 
 /// A tag, live or deleted.
@@ -71,6 +74,15 @@ const LIVE_TAG_ID: &str =
 /// `hywarp_links::tag_key`).
 fn key_of(name: &str) -> String {
     name.to_lowercase()
+}
+
+/// Rows of `(link ID, tag name)` as the names of each link, in row order.
+fn group(rows: Vec<(i64, String)>) -> HashMap<i64, Vec<String>> {
+    let mut names: HashMap<i64, Vec<String>> = HashMap::new();
+    for (link_id, name) in rows {
+        names.entry(link_id).or_default().push(name);
+    }
+    names
 }
 
 impl Db {
@@ -261,6 +273,66 @@ impl Db {
             .fetch_all(&self.pool)
             .await
             .map_err(DbError::from)
+    }
+
+    /// The tag names of every link on the page [`Db::list_links`] answers
+    /// for the same arguments, in one query, by link ID. Links without
+    /// tags are missing from the map.
+    pub async fn page_tag_names(
+        &self,
+        workspace_id: i64,
+        search: Option<&str>,
+        tag: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<HashMap<i64, Vec<String>>, DbError> {
+        let pattern = like_pattern(search);
+        let tag_key = tag.map(str::trim).unwrap_or_default().to_lowercase();
+        let rows = sqlx::query_as::<_, (i64, String)>(self.sql(
+            "SELECT lt.link_id, t.name FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
+             WHERE t.deleted_at IS NULL AND lt.link_id IN (SELECT id FROM links \
+             WHERE workspace_id = $1 AND deleted_at IS NULL \
+             AND (LOWER(slug) LIKE $2 ESCAPE '!' OR LOWER(target_url) LIKE $3 ESCAPE '!' \
+             OR LOWER(title) LIKE $4 ESCAPE '!') AND ($5 = '' OR id IN (\
+             SELECT lt2.link_id FROM link_tags lt2 JOIN tags t2 ON t2.id = lt2.tag_id \
+             WHERE t2.workspace_id = $6 AND t2.name_key = $7 AND t2.deleted_at IS NULL)) \
+             ORDER BY id DESC LIMIT $8 OFFSET $9) ORDER BY lt.link_id, t.name_key, t.id",
+        ))
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&tag_key)
+        .bind(workspace_id)
+        .bind(&tag_key)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(group(rows))
+    }
+
+    /// The tag names of every link on the page [`Db::list_deleted_links`]
+    /// answers for the same arguments, in one query, by link ID.
+    pub async fn deleted_page_tag_names(
+        &self,
+        workspace_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<HashMap<i64, Vec<String>>, DbError> {
+        let rows = sqlx::query_as::<_, (i64, String)>(self.sql(
+            "SELECT lt.link_id, t.name FROM link_tags lt JOIN tags t ON t.id = lt.tag_id \
+             WHERE t.deleted_at IS NULL AND lt.link_id IN (SELECT id FROM links \
+             WHERE workspace_id = $1 AND deleted_at IS NOT NULL \
+             ORDER BY deleted_at DESC, id DESC LIMIT $2 OFFSET $3) \
+             ORDER BY lt.link_id, t.name_key, t.id",
+        ))
+        .bind(workspace_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(group(rows))
     }
 
     /// The names of a link's live tags, by name, inside a transaction.

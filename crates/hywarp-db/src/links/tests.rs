@@ -238,6 +238,8 @@ async fn links() {
                 target_url: "https://example.com/launch".into(),
                 expires_at: None,
                 disabled_at: None,
+                title: "Launch post".into(),
+                workspace_name: mine.name.clone(),
             }),
             "{which}"
         );

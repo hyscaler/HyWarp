@@ -673,11 +673,17 @@ async fn tag_names_that_cannot_be_read() {
     // reads the names before it, the response after it.
     const POISON_AT_VERSION: &str = "CREATE TRIGGER f AFTER INSERT ON links_history \
          BEGIN UPDATE tags SET name = x'ff'; END";
-    let cases: [(&str, Method, &str, Option<Value>); 4] = [
+    let cases: [(&str, Method, &str, Option<Value>); 5] = [
         (
             POISON_NAMES,
             Method::GET,
             "/api/v1/workspaces/{w}/links",
+            None,
+        ),
+        (
+            POISON_NAMES,
+            Method::GET,
+            "/api/v1/workspaces/{w}/links/deleted",
             None,
         ),
         (
