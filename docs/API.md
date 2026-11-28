@@ -167,7 +167,9 @@ Passwords: at least 12 characters, at most 256.
 | GET | `/api/v1/users?page=1&per_page=20` | | `{"items": User[], "total": 42, "page": 1, "per_page": 20}`; `per_page` at most 100 |
 | POST | `/api/v1/users` | `{"email", "name", "role", "password"}` | `201 User`. Email taken: `409` |
 | PATCH | `/api/v1/users/{id}` | any of `{"name", "role", "disabled"}` | `User`. Disabling a user ends their sessions. An admin cannot demote or disable themselves, and the last active admin cannot be demoted or disabled: `409` |
-| DELETE | `/api/v1/users/{id}` | | `204`. Deleting yourself or the last active admin: `409` |
+| DELETE | `/api/v1/users/{id}` | | `204`. Deleting yourself or the last active admin: `409`. In the same write, each live organization the user was the only live Owner of passes to its longest-standing live Admin, else Member (never a Viewer); with no other live member it is deleted softly with them; with Viewers only it is left without an Owner for the repair below ([ADR 0012](adr/0012-organization-details.md)). Restoring the user undoes none of this |
+| GET | `/api/v1/admin/organizations/ownerless` | | `{"items": [{"id", "name", "slug", "created_at", "members": Member[]}]}`: live organizations without a live Owner, by name, with their live members. Never their links |
+| POST | `/api/v1/admin/organizations/{id}/owner` | `{"user_id"}` | `204`: that live member becomes Owner. The organization has a live Owner: `409`; a missing or deleted organization, or not a live member: `404` |
 | GET | `/api/v1/users/deleted?page=1&per_page=20` | | `{"items": [{"user": User, "deleted_at", "deleted_by"}], "total", "page", "per_page"}`, most recently deleted first |
 | POST | `/api/v1/users/{id}/restore` | | `User`. Not deleted: `404`; a live user has the email now: `409` |
 | GET | `/api/v1/users/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "email", "name", "role", "totp_enabled", "disabled"}]}`, oldest first; `change` is `created`, `updated`, `deleted` or `restored`. No versions: `404` |
@@ -176,7 +178,7 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `invitation.created`, `invitation.revoked` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `member.promoted`, `member.owner_appointed`, `organization.ownerless`, `invitation.created`, `invitation.revoked` |
 
 ## Workspaces and links
 
@@ -204,7 +206,7 @@ Rules:
 
 ## Organizations
 
-An organization is a workspace with members ([ADR 0011](adr/0011-organizations.md), [ADR 0012](adr/0012-organization-details.md)). Every route checks the caller's membership and role on the server; a personal workspace, a deleted organization (except where stated) or one the caller is not a member of answers `404`, for site admins too. API tokens act as their owner.
+An organization is a workspace with members ([ADR 0011](adr/0011-organizations.md), [ADR 0012](adr/0012-organization-details.md)). Every route checks the caller's membership and role on the server; a personal workspace, a deleted organization (except where stated) or one the caller is not a member of answers `404`, for site admins too. The site admins' repair of an organization without an Owner is listed under Users. API tokens act as their owner.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |

@@ -126,6 +126,18 @@ export interface Member {
   updated_by: number | null
 }
 
+/**
+ * An organization without a live owner, as site admins see it to repair:
+ * its members, never its links.
+ */
+export interface OwnerlessOrganization {
+  id: number
+  name: string
+  slug: string | null
+  created_at: number
+  members: Member[]
+}
+
 /** An invitation not accepted or revoked yet; expired ones are listed too. */
 export interface Invitation {
   id: number

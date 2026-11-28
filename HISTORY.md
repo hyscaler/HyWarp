@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Last Owner deleted
+
+- Deleting a user's account now hands on, in the same write, every organization they were the only live Owner of: the longest-standing live Admin becomes Owner, else the longest-standing live Member; Viewers never are. An organization with nobody else left is deleted softly with the user and can be restored. One with Viewers only waits for a site admin, who lists such organizations and makes an existing member Owner (`/api/v1/admin/organizations`, refused while there is an Owner); the Users page shows them. Restoring the user undoes no promotion ([ADR 0012](docs/adr/0012-organization-details.md)). Each organization is locked before it is counted, and a PostgreSQL test deleting two co-Owners at once failed without the lock
+
 ## 2026-11-28: Link expiry and disabling
 
 - A link can carry an expiry and be switched off ([ADR 0015](docs/adr/0015-link-expiry.md)): both answer `410 Gone` with a small page that never names the target, on the main and the short host, `GET` and `HEAD`, count no click, and keep the slug (an expired link stays owned, so nobody else can take an address people still have). Status (`active`, `expired`, `disabled`) is derived by one pure function, so the redirect and the JSON agree, and the redirect is still one query. Migration 0009 adds `expires_at` and `disabled_at` to `links` and `links_history`. The dashboard shows a status badge and the link dialog has an expiry picker and a Disabled switch
