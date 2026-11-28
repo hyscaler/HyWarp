@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Last Owner deleted
+
+- Deleting a user's account now hands on, in the same write, every organization they were the only live Owner of: the longest-standing live Admin becomes Owner, else the longest-standing live Member; Viewers never are. An organization with nobody else left is deleted softly with the user and can be restored. One with Viewers only waits for a site admin, who lists such organizations and makes an existing member Owner (`/api/v1/admin/organizations`, refused while there is an Owner); the Users page shows them. Restoring the user undoes no promotion ([ADR 0012](docs/adr/0012-organization-details.md)). Each organization is locked before it is counted, and a PostgreSQL test deleting two co-Owners at once failed without the lock
+
 ## 2026-11-28: Concurrent Owner changes
 
 - Two Owners demoting or removing each other at once on PostgreSQL could both succeed and leave an organization without an Owner: under READ COMMITTED each write counted the other Owner. A role change or removal now locks the organization's row first in the same transaction, so such writes run one after another ([ADR 0012](docs/adr/0012-organization-details.md)). A PostgreSQL test runs both writes at once and failed before the fix with no Owner left

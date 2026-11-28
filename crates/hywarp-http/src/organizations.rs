@@ -7,22 +7,24 @@
 //! organization first. A personal workspace, a deleted organization or
 //! one the caller is not a member of answers `404`, as if it did not
 //! exist; site admins are no exception. Only then is the caller's role
-//! checked, and a role too low answers `403`.
+//! checked, and a role too low answers `403`. The one exception is the
+//! site admins' repair of an organization without an Owner, which sees
+//! its members and never its links.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use hywarp_db::{
-    DbError, Invitation, Member, NewInvitation, NewOrganization, OrganizationPatch, User,
-    Workspace, WorkspaceKind, WorkspaceRole,
+    Appointment, DbError, Invitation, Member, NewInvitation, NewOrganization, OrganizationPatch,
+    User, Workspace, WorkspaceKind, WorkspaceRole,
 };
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::links::workspace_json;
-use crate::{ApiError, App, Authed, Body, Ready};
+use crate::{Admin, ApiError, App, Authed, Body, Ready};
 
 /// How long an invitation works: a week, long enough to be seen after a
 /// weekend away, short enough that a forgotten one stops working.
@@ -607,6 +609,67 @@ pub(crate) async fn remove(
         user_id,
         action,
         "membership ended"
+    );
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /api/v1/admin/organizations/ownerless`: for site admins, the live
+/// organizations without a live Owner and their members, never their
+/// links (ADR 0012).
+pub(crate) async fn ownerless(Admin(authed): Admin) -> Result<Response, ApiError> {
+    let mut found = Vec::new();
+    for organization in authed.ready.db.ownerless_organizations().await? {
+        let members = authed.ready.db.members(organization.id).await?;
+        found.push(json!({
+            "id": organization.id,
+            "name": organization.name,
+            "slug": organization.slug,
+            "created_at": organization.created_at,
+            "members": members.iter().map(member_json).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(items(found))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Appoint {
+    user_id: i64,
+}
+
+/// `POST /api/v1/admin/organizations/{id}/owner`: a site admin makes a
+/// live member Owner of an organization that has no live Owner, such as
+/// one whose last Owner's account was deleted with only Viewers left.
+pub(crate) async fn appoint(
+    Admin(authed): Admin,
+    Path(id): Path<i64>,
+    Body(body): Body<Appoint>,
+) -> Result<Response, ApiError> {
+    let user_id = body.user_id;
+    match authed
+        .ready
+        .db
+        .appoint_owner(id, user_id, &authed.change())
+        .await?
+    {
+        Appointment::Done => {}
+        Appointment::HasOwner => {
+            return Err(ApiError::conflict(
+                "This organization has an owner, who manages its members.",
+            ));
+        }
+        Appointment::NotFound => return Err(ApiError::not_found()),
+    }
+    record(
+        &authed,
+        "member.owner_appointed",
+        &format!("organization:{id}:user:{user_id}"),
+    )
+    .await;
+    tracing::info!(
+        by = authed.user.id,
+        workspace_id = id,
+        user_id,
+        "owner appointed"
     );
     Ok(StatusCode::NO_CONTENT.into_response())
 }

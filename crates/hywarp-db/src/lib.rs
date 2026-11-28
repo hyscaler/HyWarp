@@ -728,9 +728,14 @@ impl Db {
         }
     }
 
-    /// Deletes a live user and ends their sessions; `false` when there is
-    /// none.
-    pub async fn delete_user(&self, id: i64, change: &Change) -> Result<bool, DbError> {
+    /// Deletes a live user and ends their sessions, and in the same write
+    /// hands on the organizations they were the only Owner of (ADR 0012);
+    /// `None` when there is no such live user.
+    pub async fn delete_user(
+        &self,
+        id: i64,
+        change: &Change,
+    ) -> Result<Option<Succession>, DbError> {
         let deleted = async {
             let mut tx = self.pool.begin().await?;
             self.keep_version(&mut tx, id, "deleted", change).await?;
@@ -743,11 +748,15 @@ impl Db {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+            if done.rows_affected() == 0 {
+                return Ok(None);
+            }
             sqlx::query(self.sql("DELETE FROM sessions WHERE user_id = $1"))
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            let succession = self.hand_on_in(&mut tx, id, change).await?;
+            tx.commit().await.map(|()| Some(succession))
         };
         deleted.await.map_err(DbError::from)
     }
@@ -1254,8 +1263,8 @@ pub use links::{Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceKind,
 
 mod organizations;
 pub use organizations::{
-    DeletedWorkspace, Invitation, Member, MemberVersion, NewInvitation, NewOrganization,
-    OrganizationPatch, WorkspaceVersion,
+    Appointment, DeletedWorkspace, Invitation, Member, MemberVersion, NewInvitation,
+    NewOrganization, Organization, OrganizationPatch, Succession, WorkspaceVersion,
 };
 
 #[cfg(any(test, feature = "testkit"))]

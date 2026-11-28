@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { DeletedUsers } from './components/deleted-users'
+import { OwnerlessOrganizations } from './components/ownerless-organizations'
 import { UserCreateDialog } from './components/user-create-dialog'
 import { UserDeleteDialog } from './components/user-delete-dialog'
 import { UserEditDialog } from './components/user-edit-dialog'
@@ -54,6 +55,7 @@ export function Users() {
           onDelete={(user) => setDialog({ kind: 'delete', user })}
           onHistory={(user) => setDialog({ kind: 'history', user })}
         />
+        <OwnerlessOrganizations />
         <DeletedUsers />
       </Main>
 

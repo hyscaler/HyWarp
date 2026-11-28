@@ -605,6 +605,14 @@ pub fn router(app: App) -> Router {
         )
         .route("/invitations/lookup", post(organizations::lookup))
         .route("/invitations/accept", post(organizations::accept))
+        .route(
+            "/admin/organizations/ownerless",
+            get(organizations::ownerless),
+        )
+        .route(
+            "/admin/organizations/{id}/owner",
+            post(organizations::appoint),
+        )
         .fallback(api_not_found);
     let api = api.route_layer(middleware::from_fn_with_state(app.clone(), metrics::track));
     let routes = Router::new()
