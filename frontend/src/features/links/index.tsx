@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Plus, Search, Settings } from 'lucide-react'
+import { Download, Plus, Search, Settings, Upload } from 'lucide-react'
+import { linksApi } from '@/api/links'
 import type { ShortLink } from '@/api/types'
 import { canChangeAnyLink, canCreateLinks } from '@/lib/permissions'
 import { useLinks, useWorkspaces } from '@/hooks/use-links'
@@ -13,6 +14,7 @@ import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
 import { LinkDialog } from './components/link-dialog'
 import { LinkHistoryDialog } from './components/link-history-dialog'
+import { LinkImportDialog } from './components/link-import-dialog'
 import { LinkQrDialog } from './components/link-qr-dialog'
 import { LinkStatsDialog } from './components/link-stats-dialog'
 import { LinksTable } from './components/links-table'
@@ -23,6 +25,7 @@ const PER_PAGE = 20
 
 type DialogState =
   | { kind: 'create' }
+  | { kind: 'import' }
   | { kind: 'organization' }
   | { kind: 'edit'; link: ShortLink }
   | { kind: 'delete'; link: ShortLink }
@@ -77,6 +80,21 @@ export function Links() {
                 >
                   <Settings /> Organization
                 </Link>
+              </Button>
+            )}
+            {workspace && (
+              <Button asChild variant='outline'>
+                <a href={linksApi.exportUrl(workspace.id)} download>
+                  <Download /> Export
+                </a>
+              </Button>
+            )}
+            {workspace && canCreateLinks(workspace.role) && (
+              <Button
+                variant='outline'
+                onClick={() => setDialog({ kind: 'import' })}
+              >
+                <Upload /> Import
               </Button>
             )}
             {workspace && canCreateLinks(workspace.role) && (
@@ -145,6 +163,9 @@ export function Links() {
       )}
       {workspace && dialog?.kind === 'create' && (
         <LinkDialog workspaceId={workspace.id} onClose={close} />
+      )}
+      {workspace && dialog?.kind === 'import' && (
+        <LinkImportDialog workspaceId={workspace.id} onClose={close} />
       )}
       {workspace && dialog?.kind === 'edit' && (
         <LinkDialog

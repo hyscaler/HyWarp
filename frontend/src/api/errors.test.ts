@@ -93,6 +93,27 @@ describe('parseProblem', () => {
     expect(parseProblem({ errors: { a: 1 } })).toEqual({})
     expect(parseProblem({ errors: null })).toEqual({})
   })
+
+  it('keeps the rows of an import only when every row is well formed', () => {
+    const rows = [
+      { row: 2, column: 'slug', message: 'is taken' },
+      { row: 3, column: null, message: 'has 2 fields' },
+    ]
+    expect(parseProblem({ rows })).toEqual({ rows })
+    expect(new ApiError(422, { rows }).rows).toEqual(rows)
+    expect(new ApiError(422).rows).toEqual([])
+    for (const bad of [
+      'rows',
+      [null],
+      [{ row: '2', column: null, message: 'x' }],
+      [{ row: 2, column: 1, message: 'x' }],
+      [{ row: 2, message: 'x' }],
+      [{ row: 2, column: 'slug', message: 1 }],
+      [...rows, 'x'],
+    ]) {
+      expect(parseProblem({ rows: bad })).toEqual({})
+    }
+  })
 })
 
 describe('errorMessage', () => {

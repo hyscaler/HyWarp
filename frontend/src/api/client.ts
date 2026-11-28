@@ -14,6 +14,8 @@ const UNSAFE_METHODS: ReadonlySet<Method> = new Set([
 
 export interface RequestOptions {
   body?: unknown
+  /** A body sent as it is, such as a file, instead of JSON. */
+  raw?: { body: Blob | string; contentType: string }
   signal?: AbortSignal
 }
 
@@ -47,7 +49,14 @@ export async function request<T>(
   options: RequestOptions = {}
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  let body: Blob | string | undefined
+  if (options.raw) {
+    headers['Content-Type'] = options.raw.contentType
+    body = options.raw.body
+  } else if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(options.body)
+  }
   if (UNSAFE_METHODS.has(method)) {
     const token = useAuthStore.getState().csrfToken
     if (token) headers['X-CSRF-Token'] = token
@@ -59,8 +68,7 @@ export async function request<T>(
       method,
       headers,
       credentials: 'same-origin',
-      body:
-        options.body === undefined ? undefined : JSON.stringify(options.body),
+      body,
       signal: options.signal,
     })
   } catch (error) {

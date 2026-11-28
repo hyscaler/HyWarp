@@ -2,6 +2,12 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: CSV import and export of links
+
+- `GET` and `POST /api/v1/workspaces/{id}/links.csv` ([ADR 0018](docs/adr/0018-csv-import-export.md)): the export is every member's, with cells a spreadsheet would run as formulas prefixed with `'`; the import is for Members and up, reads columns by header, checks every row by the create path's rules (slugs unique within the file too), and creates every link with its history in one transaction or none, answering `422` with per-row errors. 1 MiB and 5000 rows at most, every row counted against `LINK_CREATE_PER_HOUR`, one `link.imported` audit event
+- The RFC 4180 reader and writer are our own, in `hywarp-links` with no dependency, with a `csv` fuzz target that checks the round trip; `hywarp-links` also gained `utc_label` and `parse_utc`
+- The Links page has Export and Import buttons; the import dialog lists the rows to fix
+
 ## 2026-11-28: Link expiry and disabling
 
 - A link can carry an expiry and be switched off ([ADR 0015](docs/adr/0015-link-expiry.md)): both answer `410 Gone` with a small page that never names the target, on the main and the short host, `GET` and `HEAD`, count no click, and keep the slug (an expired link stays owned, so nobody else can take an address people still have). Status (`active`, `expired`, `disabled`) is derived by one pure function, so the redirect and the JSON agree, and the redirect is still one query. Migration 0009 adds `expires_at` and `disabled_at` to `links` and `links_history`. The dashboard shows a status badge and the link dialog has an expiry picker and a Disabled switch

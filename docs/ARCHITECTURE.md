@@ -11,7 +11,7 @@ The workspace is a stack: each crate depends only on the ones below it.
 | `hywarp-setup` | db, auth, config | The wizard's checks and `install`, shared by the browser and terminal wizards |
 | `hywarp-db` | config | `Db`: every query and both migration sets |
 | `hywarp-auth` | | Argon2id, tokens, TOTP; no I/O |
-| `hywarp-links` | | Short link rules: slugs, reserved names, target URLs, generated slugs, organization slugs; no I/O |
+| `hywarp-links` | | Short link rules: slugs, reserved names, target URLs, generated slugs, organization slugs, UTC times and the CSV reader and writer of link imports and exports; no I/O |
 | `hywarp-config` | | `.env` loading, validation and atomic writing |
 | `hywarp-service` | | Lock, pid and stop files, signals, spawning, log rotation and tailing |
 | `hywarp-web` | | `build.rs` embeds `frontend/dist`, gzipped, with ETags |

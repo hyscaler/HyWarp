@@ -244,3 +244,8 @@ export interface CreateLinkInput {
 }
 
 export type UpdateLinkInput = Partial<CreateLinkInput>
+
+/** What a CSV import created. */
+export interface ImportResult {
+  created: number
+}

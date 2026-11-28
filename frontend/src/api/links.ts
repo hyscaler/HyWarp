@@ -1,6 +1,7 @@
-import { API_BASE, api } from './client'
+import { API_BASE, api, request } from './client'
 import type {
   CreateLinkInput,
+  ImportResult,
   LinkStats,
   LinkVersion,
   Page,
@@ -20,6 +21,12 @@ function pageParams(page: number, perPage: number): URLSearchParams {
 
 /** Most days of statistics the server answers. */
 export const MAX_STATS_DAYS = 366
+
+/** Largest CSV file the server imports, in bytes. */
+export const MAX_IMPORT_BYTES = 1024 * 1024
+
+/** Most links one import creates. */
+export const MAX_IMPORT_ROWS = 5000
 
 export const workspacesApi = {
   list: (signal?: AbortSignal) =>
@@ -68,4 +75,12 @@ export const linksApi = {
    */
   qrUrl: (id: number, version: number) =>
     `${API_BASE}/links/${id}/qr.svg?v=${Math.trunc(version)}`,
+  /** Where a workspace's live links are served as a CSV download. */
+  exportUrl: (workspaceId: number) =>
+    `${API_BASE}/workspaces/${workspaceId}/links.csv`,
+  /** Creates a link for every row of a CSV file, or none. */
+  importCsv: (workspaceId: number, file: Blob | string) =>
+    request<ImportResult>('POST', `/workspaces/${workspaceId}/links.csv`, {
+      raw: { body: file, contentType: 'text/csv' },
+    }),
 }

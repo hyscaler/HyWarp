@@ -458,6 +458,149 @@ async fn every_method_reports_failure() {
     failed(db.delete_link(1, &change).await.map(drop));
     failed(db.restore_link(1, &change).await.map(drop));
     failed(db.link_history(1).await.map(drop));
+    failed(
+        db.import_links(&[new_link(&mine, "a", "https://e.com", change)])
+            .await
+            .map(drop),
+    );
+    failed(db.workspace_links(mine.id).await.map(drop));
+}
+
+/// An import creates every link, each with its first version, or none.
+#[tokio::test]
+async fn imports_are_all_or_nothing() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let mine = personal(db, &ada).await;
+        let bobs = personal(db, &bob).await;
+        let change = by(&ada, NOW);
+        db.create_link(&new_link(&bobs, "taken", "https://e.com", by(&bob, NOW)))
+            .await
+            .unwrap();
+        let gone = db
+            .create_link(&new_link(&mine, "gone", "https://e.com", change))
+            .await
+            .unwrap();
+        assert!(db.delete_link(gone.id, &change).await.unwrap());
+
+        // A slug live anywhere stops the whole import; a deleted one does
+        // not count.
+        let batch = [
+            new_link(&mine, "a", "https://e.com/a", change),
+            new_link(&mine, "taken", "https://e.com/t", change),
+            new_link(&mine, "gone", "https://e.com/g", change),
+            new_link(&bobs, "taken", "https://e.com/t", change),
+        ];
+        assert_eq!(
+            db.import_links(&batch).await.unwrap(),
+            Imported::Taken(vec![1, 3]),
+            "{which}"
+        );
+        assert_eq!(db.link_target("a").await.unwrap(), None, "{which}");
+
+        // The same slug twice is a conflict, and nothing is created.
+        let twice = [
+            new_link(&mine, "a", "https://e.com/a", change),
+            new_link(&mine, "a", "https://e.com/a", change),
+        ];
+        assert_eq!(
+            db.import_links(&twice).await,
+            Err(DbError::Conflict),
+            "{which}"
+        );
+        assert_eq!(db.link_target("a").await.unwrap(), None, "{which}");
+
+        let batch = [
+            NewLink {
+                title: "First",
+                expires_at: Some(NOW + 60),
+                ..new_link(&mine, "a", "https://e.com/a", change)
+            },
+            NewLink {
+                disabled_at: Some(NOW),
+                ..new_link(&mine, "gone", "https://e.com/g", change)
+            },
+        ];
+        let Imported::Created(created) = db.import_links(&batch).await.unwrap() else {
+            panic!("{which}: not created");
+        };
+        let made: Vec<String> = created
+            .iter()
+            .map(|link| {
+                format!(
+                    "{} {:?} {:?} {:?} {:?}",
+                    link.slug, link.title, link.expires_at, link.disabled_at, link.created_by
+                )
+            })
+            .collect();
+        assert_eq!(
+            made,
+            [
+                format!("a \"First\" Some({}) None Some({})", NOW + 60, ada.id),
+                format!("gone \"\" None Some({NOW}) Some({})", ada.id),
+            ],
+            "{which}"
+        );
+        for link in &created {
+            let history = db.link_history(link.id).await.unwrap();
+            assert_eq!(history.len(), 1, "{which}");
+            assert_eq!(history[0].change_type, "created", "{which}");
+        }
+        assert_eq!(
+            db.import_links(&[]).await.unwrap(),
+            Imported::Created(Vec::new()),
+            "{which}"
+        );
+
+        // The export: live links of the workspace, oldest first.
+        let exported: Vec<i64> = db
+            .workspace_links(mine.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|link| link.id)
+            .collect();
+        assert_eq!(exported, [created[0].id, created[1].id], "{which}");
+        assert_eq!(db.workspace_links(bobs.id).await.unwrap().len(), 1);
+    }
+}
+
+/// An import that fails part way creates nothing.
+#[tokio::test]
+async fn imports_failing_part_way() {
+    for trigger in [
+        "DROP TABLE links_history",
+        fault("BEFORE INSERT ON links WHEN NEW.slug = 'b'"),
+    ] {
+        let t = testkit::sqlite().await;
+        let db = &t.db;
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+        let change = by(&ada, NOW);
+        db.execute_raw_for_tests(trigger).await;
+        let batch = [
+            new_link(&mine, "a", "https://e.com", change),
+            new_link(&mine, "b", "https://e.com", change),
+        ];
+        let imported = db.import_links(&batch).await;
+        assert!(matches!(imported, Err(DbError::Failed(_))), "{imported:?}");
+        assert!(
+            db.workspace_links(mine.id).await.unwrap().is_empty(),
+            "{trigger}"
+        );
+    }
+    // The slugs cannot even be looked up.
+    let t = testkit::sqlite().await;
+    let ada = user(&t.db, "ada@example.com").await;
+    let mine = personal(&t.db, &ada).await;
+    t.db.execute_raw_for_tests("DROP TABLE links").await;
+    let imported =
+        t.db.import_links(&[new_link(&mine, "a", "https://e.com", by(&ada, NOW))])
+            .await;
+    assert!(matches!(imported, Err(DbError::Failed(_))), "{imported:?}");
 }
 
 /// A trigger that makes `event` fail.

@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A workspace's links as CSV, out and in (docs/API.md,
+//! docs/adr/0018-csv-import-export.md).
+//!
+//! The export is every member's; the import is for members who create
+//! links, checks every row by the rules of creating one link, and creates
+//! all of them or none.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{FromRequest, Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hywarp_db::{DbError, Imported, NewLink};
+use hywarp_links::csv::{self, CsvError, Record};
+use serde_json::{Value, json};
+
+use crate::links::{self, Checked};
+use crate::{ApiError, App, Authed};
+
+/// Largest file an import takes, in bytes.
+pub(crate) const BODY_MAX: usize = 1024 * 1024;
+
+/// Most links one import creates.
+pub(crate) const ROWS_MAX: usize = 5000;
+
+/// Most problems one answer lists.
+const PROBLEMS_SHOWN: usize = 100;
+
+/// The columns, in the order the export writes them. An import reads them
+/// in any order, without regard to case; `created_at` is ignored there.
+const COLUMNS: [&str; 6] = [
+    "slug",
+    "target_url",
+    "title",
+    "expires_at",
+    "disabled",
+    "created_at",
+];
+
+/// `GET /api/v1/workspaces/{id}/links.csv`: the workspace's live links,
+/// oldest first, for every member. Cells that a spreadsheet would run as a
+/// formula start with `'`.
+pub(crate) async fn export(
+    authed: Authed,
+    Path(workspace_id): Path<i64>,
+) -> Result<Response, ApiError> {
+    links::role_in(&authed, workspace_id).await?;
+    let found = authed.ready.db.workspace_links(workspace_id).await?;
+    // A byte order mark, so spreadsheets read the file as UTF-8.
+    let mut out = String::from("\u{feff}");
+    csv::write_record(&mut out, &COLUMNS);
+    for link in &found {
+        let expires_at = link
+            .expires_at
+            .map(hywarp_links::utc_label)
+            .unwrap_or_default();
+        let disabled = if link.disabled_at.is_some() {
+            "true"
+        } else {
+            "false"
+        };
+        let created_at = hywarp_links::utc_label(link.created_at);
+        csv::write_record(
+            &mut out,
+            &[
+                &link.slug,
+                &link.target_url,
+                &link.title,
+                &expires_at,
+                disabled,
+                &created_at,
+            ],
+        );
+    }
+    // Computed outside the macro, which skips its fields when nothing logs.
+    let count = found.len();
+    tracing::info!(by = authed.user.id, workspace_id, count, "links exported");
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"links.csv\""),
+            ),
+        ],
+        out,
+    )
+        .into_response())
+}
+
+/// The raw body of an import; its problems, a body over [`BODY_MAX`]
+/// above all, answer as problem+json.
+pub(crate) struct Upload(Bytes);
+
+impl<S: Send + Sync> FromRequest<S> for Upload {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Upload, ApiError> {
+        Bytes::from_request(req, state)
+            .await
+            .map(Upload)
+            .map_err(|rejection| ApiError::new(rejection.status(), rejection.body_text()))
+    }
+}
+
+/// Something wrong in the file: its row, the column when one is to blame,
+/// and a message of ours, never the file's own text.
+struct Problem {
+    row: usize,
+    column: Option<&'static str>,
+    message: String,
+}
+
+impl Problem {
+    fn new(row: usize, column: Option<&'static str>, message: impl Into<String>) -> Problem {
+        Problem {
+            row,
+            column,
+            message: message.into(),
+        }
+    }
+}
+
+/// `422` with `detail` and the first [`PROBLEMS_SHOWN`] problems in
+/// `rows`.
+fn rejected(detail: &str, problems: &[Problem]) -> Response {
+    let rows: Vec<Value> = problems
+        .iter()
+        .take(PROBLEMS_SHOWN)
+        .map(|problem| {
+            json!({
+                "row": problem.row,
+                "column": problem.column,
+                "message": problem.message,
+            })
+        })
+        .collect();
+    let body = json!({
+        "type": "about:blank",
+        "title": "Unprocessable Entity",
+        "status": 422,
+        "detail": detail,
+        "rows": rows,
+    });
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        )],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// `422` for rows that did not pass: nothing was imported.
+fn refused(problems: &[Problem]) -> Response {
+    let detail = format!("Nothing was imported. Problems found: {}.", problems.len());
+    rejected(&detail, problems)
+}
+
+/// Which field each known column is in, from the header row; what is wrong
+/// with the header goes to `problems`.
+fn read_header(header: &Record, problems: &mut Vec<Problem>) -> HashMap<&'static str, usize> {
+    let mut found = HashMap::new();
+    for (index, name) in header.fields.iter().enumerate() {
+        let name = name.trim().to_ascii_lowercase();
+        match COLUMNS.iter().find(|column| **column == name) {
+            Some(column) => {
+                if found.insert(*column, index).is_some() {
+                    problems.push(Problem::new(header.row, Some(*column), "appears twice"));
+                }
+            }
+            None => problems.push(Problem::new(
+                header.row,
+                None,
+                format!("column {} is not one of {}", index + 1, COLUMNS.join(", ")),
+            )),
+        }
+    }
+    if !found.contains_key("target_url") {
+        problems.push(Problem::new(header.row, Some("target_url"), "is required"));
+    }
+    found
+}
+
+/// A `disabled` cell: empty, `false`, `no` or `0` for an enabled link,
+/// `true`, `yes` or `1` for a disabled one, in any case.
+fn flag(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "" | "false" | "no" | "0" => Some(false),
+        "true" | "yes" | "1" => Some(true),
+        _ => None,
+    }
+}
+
+/// A row that passed every check.
+struct Row {
+    row: usize,
+    slug: Option<String>,
+    target_url: String,
+    title: String,
+    expires_at: Option<i64>,
+    disabled: bool,
+}
+
+/// Checks one data row by the rules of creating a link; its problems go
+/// to `problems`.
+fn check_row(
+    authed: &Authed,
+    columns: &HashMap<&'static str, usize>,
+    width: usize,
+    record: &Record,
+    problems: &mut Vec<Problem>,
+) -> Option<Row> {
+    let row = record.row;
+    if record.fields.len() != width {
+        problems.push(Problem::new(
+            row,
+            None,
+            format!(
+                "has {} fields where the header has {width}",
+                record.fields.len()
+            ),
+        ));
+        return None;
+    }
+    let cell = |name: &str| {
+        columns
+            .get(name)
+            .and_then(|index| record.fields.get(*index))
+            .map(String::as_str)
+    };
+    let before = problems.len();
+    let checked = links::check(
+        &authed.ready,
+        cell("slug"),
+        Some(cell("target_url").unwrap_or_default()),
+        cell("title"),
+    );
+    let checked = checked
+        .map_err(|err| {
+            for (column, message) in err.errors.unwrap_or_default() {
+                problems.push(Problem::new(row, Some(column), message));
+            }
+        })
+        .ok();
+    let expires_at = match cell("expires_at").map(str::trim).unwrap_or_default() {
+        "" => None,
+        text => match hywarp_links::parse_utc(text) {
+            Some(at) if at > authed.now => Some(at),
+            Some(_) => {
+                problems.push(Problem::new(
+                    row,
+                    Some("expires_at"),
+                    "must be in the future",
+                ));
+                None
+            }
+            None => {
+                problems.push(Problem::new(
+                    row,
+                    Some("expires_at"),
+                    "must be a UTC date and time such as 2030-12-31T23:59:59Z",
+                ));
+                None
+            }
+        },
+    };
+    let disabled = flag(cell("disabled").unwrap_or_default()).unwrap_or_else(|| {
+        problems.push(Problem::new(row, Some("disabled"), "must be true or false"));
+        false
+    });
+    let Checked {
+        slug,
+        target_url,
+        title,
+    } = checked.filter(|_| problems.len() == before)?;
+    Some(Row {
+        row,
+        slug,
+        target_url: target_url.unwrap_or_default(),
+        title: title.unwrap_or_default(),
+        expires_at,
+        disabled,
+    })
+}
+
+/// A generated slug that no other link of the import has.
+fn fresh(app: &App, used: &mut HashSet<String>) -> Result<String, ApiError> {
+    for _ in 0..links::ATTEMPTS {
+        let slug = hywarp_links::generate_slug(&app.random()?);
+        if used.insert(slug.clone()) {
+            return Ok(slug);
+        }
+    }
+    Err(ApiError::internal("no free generated slug"))
+}
+
+/// `POST /api/v1/workspaces/{id}/links.csv`: creates a link for every row
+/// of a CSV file, or none. Not for viewers.
+pub(crate) async fn import(
+    State(app): State<App>,
+    authed: Authed,
+    Path(workspace_id): Path<i64>,
+    Upload(body): Upload,
+) -> Result<Response, ApiError> {
+    let role = links::role_in(&authed, workspace_id).await?;
+    if !role.can_create() {
+        return Err(ApiError::forbidden("Viewers cannot import links."));
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return Ok(rejected("The file must be UTF-8 text.", &[]));
+    };
+    let records = match csv::parse(text, ROWS_MAX + 1) {
+        Ok(records) => records,
+        Err(CsvError::TooManyRecords) => {
+            let detail = format!("A file may hold at most {ROWS_MAX} links.");
+            return Ok(rejected(&detail, &[]));
+        }
+        Err(CsvError::Malformed { row, message }) => {
+            let problem = Problem::new(row, None, message);
+            return Ok(rejected("The file is not valid CSV.", &[problem]));
+        }
+    };
+    let mut records = records.iter();
+    let Some(header) = records.next() else {
+        return Ok(rejected(
+            "The file is empty. Its first row names the columns, such as slug,target_url,title.",
+            &[],
+        ));
+    };
+    let mut problems = Vec::new();
+    let columns = read_header(header, &mut problems);
+    // Rows read by a wrong header would only repeat its problems.
+    if !problems.is_empty() {
+        return Ok(refused(&problems));
+    }
+    let mut rows = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for record in records {
+        let Some(row) = check_row(
+            &authed,
+            &columns,
+            header.fields.len(),
+            record,
+            &mut problems,
+        ) else {
+            continue;
+        };
+        if let Some(slug) = &row.slug {
+            match seen.get(slug) {
+                Some(first) => problems.push(Problem::new(
+                    row.row,
+                    Some("slug"),
+                    format!("is on row {first} already"),
+                )),
+                None => {
+                    seen.insert(slug.clone(), row.row);
+                }
+            }
+        }
+        rows.push(row);
+    }
+    if !problems.is_empty() {
+        return Ok(refused(&problems));
+    }
+    if rows.is_empty() {
+        return Ok(rejected("The file has no links.", &[]));
+    }
+
+    let key = format!("link:{}", authed.user.id);
+    {
+        let max = authed.ready.config.link_create_per_hour;
+        let mut limiter = app.inner.link_limiter.lock().await;
+        // Room for every row: what was made within the hour, and the rows,
+        // within the limit.
+        limiter
+            .check(
+                &key,
+                max.saturating_add(1).saturating_sub(rows.len()),
+                authed.now,
+            )
+            .map_err(ApiError::too_many)?;
+        for _ in &rows {
+            limiter.fail(&key, authed.now);
+        }
+    }
+
+    let mut used: HashSet<String> = rows.iter().filter_map(|row| row.slug.clone()).collect();
+    let mut slugs = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let slug = match &row.slug {
+            Some(slug) => slug.clone(),
+            None => fresh(&app, &mut used)?,
+        };
+        slugs.push(slug);
+    }
+    for _ in 0..links::ATTEMPTS {
+        let news: Vec<NewLink> = rows
+            .iter()
+            .zip(&slugs)
+            .map(|(row, slug)| NewLink {
+                workspace_id,
+                slug,
+                target_url: &row.target_url,
+                title: &row.title,
+                expires_at: row.expires_at,
+                disabled_at: row.disabled.then_some(authed.now),
+                change: authed.change(),
+            })
+            .collect();
+        let imported = authed.ready.db.import_links(&news).await;
+        drop(news);
+        match imported {
+            Ok(Imported::Created(created)) => {
+                return Ok(imported_answer(&authed, workspace_id, created.len()).await);
+            }
+            Ok(Imported::Taken(taken)) => {
+                let taken: HashSet<usize> = taken.into_iter().collect();
+                let mut problems = Vec::new();
+                let pairs = rows.iter().zip(slugs.iter_mut()).enumerate();
+                for (_, (row, slot)) in pairs.filter(|(index, _)| taken.contains(index)) {
+                    if row.slug.is_some() {
+                        problems.push(Problem::new(
+                            row.row,
+                            Some("slug"),
+                            "is taken, choose another",
+                        ));
+                    } else {
+                        // A generated slug someone has: another one.
+                        *slot = fresh(&app, &mut used)?;
+                    }
+                }
+                if !problems.is_empty() {
+                    return Ok(refused(&problems));
+                }
+            }
+            // A slug was taken while the links were written: look again.
+            Err(DbError::Conflict) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(ApiError::conflict(
+        "Other links took some of the slugs while importing. Try again.",
+    ))
+}
+
+/// The answer to an import that created `count` links, recorded as one
+/// audit event.
+async fn imported_answer(authed: &Authed, workspace_id: i64, count: usize) -> Response {
+    let target = format!("workspace:{workspace_id}:links:{count}");
+    crate::audit::record(
+        &authed.ready,
+        authed.now,
+        Some(&authed.user),
+        "link.imported",
+        Some(&target),
+        &authed.ip.0,
+    )
+    .await;
+    tracing::info!(by = authed.user.id, workspace_id, count, "links imported");
+    (StatusCode::CREATED, Json(json!({ "created": count }))).into_response()
+}

@@ -1,8 +1,40 @@
-import { callOf, jsonResponse, mockFetch, noContent } from '@/test/helpers'
+import {
+  callOf,
+  jsonResponse,
+  makeSession,
+  mockFetch,
+  noContent,
+  problemResponse,
+} from '@/test/helpers'
 import { describe, expect, it } from 'vitest'
+import { useAuthStore } from '@/stores/auth-store'
 import { linksApi, workspacesApi } from './links'
 
 const page = { items: [], total: 0, page: 1, per_page: 20 }
+
+describe('linksApi.importCsv', () => {
+  it('posts the file as it is, with the CSRF token', async () => {
+    useAuthStore.getState().setSession(makeSession())
+    const fetch = mockFetch(jsonResponse({ created: 2 }, 201))
+    const file = new Blob(['target_url\nhttps://e.com\n'], { type: 'text/csv' })
+    await expect(linksApi.importCsv(4, file)).resolves.toEqual({ created: 2 })
+    const call = callOf(fetch)
+    expect([call.init.method, call.url]).toEqual([
+      'POST',
+      '/api/v1/workspaces/4/links.csv',
+    ])
+    expect(call.init.body).toBe(file)
+    expect(call.headers['Content-Type']).toBe('text/csv')
+    expect(call.headers['X-CSRF-Token']).toBe('csrf-1')
+  })
+
+  it('carries the rows of a refused file', async () => {
+    const rows = [{ row: 2, column: 'slug', message: 'is taken' }]
+    mockFetch(problemResponse(422, { detail: 'Nothing was imported.', rows }))
+    const error = await linksApi.importCsv(4, 'x').catch((e: unknown) => e)
+    expect(error).toMatchObject({ status: 422, rows })
+  })
+})
 
 describe('linksApi', () => {
   it('calls every link endpoint as documented', async () => {
@@ -51,6 +83,7 @@ describe('linksApi', () => {
     expect(linksApi.qrUrl(7, 1700000000.9)).toBe(
       '/api/v1/links/7/qr.svg?v=1700000000'
     )
+    expect(linksApi.exportUrl(4)).toBe('/api/v1/workspaces/4/links.csv')
     expect(calls[3]?.body).toEqual({ target_url: 'https://e.com', slug: 'go' })
     expect(calls[4]?.body).toEqual({
       title: 'New',
