@@ -10,12 +10,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs them only for tags. Push a `tes
 | --- | --- | --- |
 | Rust tests | `cargo test --workspace` | All pass, on SQLite and every supported database server |
 | Coverage | `cargo llvm-cov --workspace --ignore-filename-regex '/tests/\|/tests\.rs$\|/testkit\.rs$\|/tty\.rs$' --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100` | 100% of lines, regions and functions |
-| Mutation | `cargo mutants --workspace --in-diff <diff>` | No surviving mutant in changed code |
+| Mutation | `env -u CARGO_TARGET_DIR -u HYWARP_TEST_POSTGRES_URL cargo mutants --workspace --in-diff <diff>` | No surviving mutant in changed code |
 | Fuzzing | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=60` | No crash; CI runs each target for a minute |
 | Frontend | `cd frontend && npm run lint && npm run typecheck && npm run test:coverage` | 100% of `src/api`, `src/lib`, `src/stores`, `src/hooks` |
 | Lints | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `scripts/check-spdx.sh` | Clean |
 | Supply chain | `cargo deny check`, `cargo audit`, `cargo vet`, gitleaks | Clean |
 | Release | `scripts/package.sh` and `scripts/smoke-test.sh` | The archive installs, sets up and serves |
+
+Mutation testing builds each job in its own copy of the tree under `TMPDIR` (in RAM after `scripts/ram-target.sh`), so `CARGO_TARGET_DIR` must be unset for it: with one shared target folder, parallel jobs overwrite each other's builds and a job can test another mutant. It runs on SQLite alone, since every mutant runs the whole suite and each PostgreSQL test makes a database; the PostgreSQL paths are held by the tests and the coverage run.
 
 Coverage needs `llvm-tools-preview` (rustup) or, with Homebrew's Rust, `LLVM_COV` and `LLVM_PROFDATA` pointing at `$(brew --prefix llvm)/bin`.
 

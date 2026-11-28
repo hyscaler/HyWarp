@@ -9,6 +9,9 @@
 #                                       in /dev/shm
 #   scripts/ram-target.sh clean         remove them when done
 #
+# Unset CARGO_TARGET_DIR for cargo mutants: it builds each job in its own
+# copy under TMPDIR, and a shared target folder mixes the jobs' builds.
+#
 # TMPDIR matters too: the tests' SQLite databases, cargo install and other
 # tools write their temporary files there, and /tmp is often on disk.
 #

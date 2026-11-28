@@ -26,7 +26,7 @@ These instructions override the NestJS conventions in the parent folder's CLAUDE
 - Coverage gate: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$' --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100`
 - Lints: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `scripts/check-spdx.sh`
 - Supply chain: `cargo deny check`, `cargo audit`, `cargo vet`
-- Mutation testing: `cargo mutants --workspace`
+- Mutation testing: `env -u CARGO_TARGET_DIR -u HYWARP_TEST_POSTGRES_URL cargo mutants --workspace` (docs/TESTING.md)
 - Fuzzing (nightly): `cd fuzz && cargo +nightly fuzz run <target>`
 - Run it: `cd frontend && npm run build`, then `cargo run -p hywarp` (setup mode on first start) and `npm run dev` in `frontend/` for live reload against it
 - Release archive: `scripts/package.sh x86_64-unknown-linux-musl dist`, then `scripts/smoke-test.sh dist/hywarp_*_linux_amd64.tar.gz`
