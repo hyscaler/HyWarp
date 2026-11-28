@@ -90,6 +90,15 @@ fn records_are_read() {
         .map(|record| record.row)
         .collect();
     assert_eq!(rows, [1, 4]);
+    // A lone CR and a CRLF inside quotes are one line break each.
+    for text in ["\"a\rb\"\nc", "\"a\r\nb\"\nc", "\"a\nb\"\nc"] {
+        let rows: Vec<usize> = parse(text, 10)
+            .unwrap()
+            .iter()
+            .map(|record| record.row)
+            .collect();
+        assert_eq!(rows, [1, 3], "{text:?}");
+    }
 }
 
 #[test]
