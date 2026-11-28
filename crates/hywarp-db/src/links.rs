@@ -157,6 +157,11 @@ pub struct Link {
     pub disabled_at: Option<i64>,
     /// Clicks counted so far (docs/adr/0013-click-statistics.md).
     pub clicks: i64,
+    /// Unix seconds a site admin took it down at; `None` unless a takedown
+    /// is in force (docs/adr/0016-abuse-controls.md).
+    pub taken_down_at: Option<i64>,
+    /// Why it was taken down.
+    pub takedown_reason: Option<String>,
 }
 
 /// What the public redirect needs to know about a link.
@@ -170,6 +175,9 @@ pub struct LinkTarget {
     pub expires_at: Option<i64>,
     /// Unix seconds it was disabled at; `None` while enabled.
     pub disabled_at: Option<i64>,
+    /// Unix seconds a site admin took it down at; `None` unless a takedown
+    /// is in force (docs/adr/0016-abuse-controls.md).
+    pub taken_down_at: Option<i64>,
     /// The link's title; empty when it has none.
     pub title: String,
     /// The name of the workspace the link is in.
@@ -249,7 +257,11 @@ macro_rules! link_columns {
         "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
          updated_by, deleted_at, deleted_by, expires_at, disabled_at, \
          (SELECT COALESCE(CAST(SUM(clicks) AS BIGINT), 0) FROM link_clicks \
-         WHERE link_id = links.id) AS clicks"
+         WHERE link_id = links.id) AS clicks, \
+         (SELECT t.created_at FROM link_takedowns t WHERE t.link_id = links.id \
+         AND t.deleted_at IS NULL) AS taken_down_at, \
+         (SELECT t.reason FROM link_takedowns t WHERE t.link_id = links.id \
+         AND t.deleted_at IS NULL) AS takedown_reason"
     };
 }
 
@@ -391,10 +403,14 @@ impl Db {
 
     /// The destination and state of the live link with this slug, when its
     /// workspace is live too: the public redirect, in one query. The caller
-    /// decides from `expires_at` and `disabled_at` whether to redirect.
+    /// decides from `taken_down_at`, `expires_at` and `disabled_at` whether
+    /// to redirect.
     pub async fn link_target(&self, slug: &str) -> Result<Option<LinkTarget>, DbError> {
         sqlx::query_as(self.sql(
-            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.title, w.name AS workspace_name FROM links l JOIN workspaces w ON w.id = l.workspace_id \
+            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.title, \
+             w.name AS workspace_name, (SELECT t.created_at FROM link_takedowns t \
+             WHERE t.link_id = l.id AND t.deleted_at IS NULL) AS taken_down_at \
+             FROM links l JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(slug)
@@ -490,7 +506,8 @@ impl Db {
             .and_then(|rows| total.map(|total| (rows, total)))
     }
 
-    /// Applies `patch` to a live link; `None` when there is none,
+    /// Applies `patch` to a live link; `None` when there is none or a
+    /// takedown is in force on it (docs/adr/0016-abuse-controls.md),
     /// [`DbError::Conflict`] when another live link has the new slug.
     pub async fn update_link(
         &self,
@@ -507,7 +524,8 @@ impl Db {
                  disabled_at = CASE WHEN $6 = 1 THEN COALESCE(disabled_at, $7) \
                  WHEN $8 = 1 THEN NULL ELSE disabled_at END, \
                  updated_at = $9, updated_by = $10 \
-                 WHERE id = $11 AND deleted_at IS NULL",
+                 WHERE id = $11 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
+                 WHERE t.link_id = links.id AND t.deleted_at IS NULL)",
             ))
             .bind(patch.slug)
             .bind(patch.target_url)
@@ -523,17 +541,20 @@ impl Db {
             .execute(&mut *tx)
             .await?;
             let updated = done.rows_affected() > 0;
-            if let (true, Some(tags)) = (updated, patch.tags) {
-                let workspace_id: i64 =
-                    sqlx::query_scalar(self.sql("SELECT workspace_id FROM links WHERE id = $1"))
-                        .bind(id)
-                        .fetch_one(&mut *tx)
+            if updated {
+                if let Some(tags) = patch.tags {
+                    let workspace_id: i64 = sqlx::query_scalar(
+                        self.sql("SELECT workspace_id FROM links WHERE id = $1"),
+                    )
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    self.set_link_tags_in(&mut tx, id, workspace_id, tags, change)
                         .await?;
-                self.set_link_tags_in(&mut tx, id, workspace_id, tags, change)
+                }
+                self.keep_link_version(&mut tx, id, "updated", change)
                     .await?;
             }
-            self.keep_link_version(&mut tx, id, "updated", change)
-                .await?;
             tx.commit().await.map(|()| updated)
         };
         match updated.await.map_err(DbError::from) {
@@ -543,7 +564,8 @@ impl Db {
         }
     }
 
-    /// Deletes a live link softly; `false` when there is none.
+    /// Deletes a live link softly; `false` when there is none or a takedown
+    /// is in force on it.
     pub async fn delete_link(&self, id: i64, change: &Change) -> Result<bool, DbError> {
         let deleted = async {
             let mut tx = self.pool.begin().await?;
@@ -551,26 +573,35 @@ impl Db {
                 .await?;
             let done = sqlx::query(self.sql(
                 "UPDATE links SET deleted_at = $1, deleted_by = $2, deleted_id = id \
-                 WHERE id = $3 AND deleted_at IS NULL",
+                 WHERE id = $3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
+                 WHERE t.link_id = links.id AND t.deleted_at IS NULL)",
             ))
             .bind(change.at)
             .bind(change.by)
             .bind(id)
             .execute(&mut *tx)
             .await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            // Nothing deleted: the version kept above is undone too.
+            if done.rows_affected() > 0 {
+                tx.commit().await.map(|()| true)
+            } else {
+                tx.rollback().await.map(|()| false)
+            }
         };
         deleted.await.map_err(DbError::from)
     }
 
-    /// Restores a deleted link; `None` when there is no such deleted link,
+    /// Restores a deleted link; `None` when there is no such deleted link or
+    /// a takedown is in force on it,
     /// [`DbError::Conflict`] when a live link has taken its slug since.
     pub async fn restore_link(&self, id: i64, change: &Change) -> Result<Option<Link>, DbError> {
         let restored = async {
             let mut tx = self.pool.begin().await?;
             let done = sqlx::query(self.sql(
                 "UPDATE links SET deleted_at = NULL, deleted_by = NULL, deleted_id = 0, \
-                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL",
+                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM link_takedowns t WHERE t.link_id = links.id \
+                 AND t.deleted_at IS NULL)",
             ))
             .bind(change.at)
             .bind(change.by)

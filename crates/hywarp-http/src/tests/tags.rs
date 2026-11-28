@@ -733,3 +733,70 @@ async fn tag_names_that_cannot_be_read() {
         );
     }
 }
+
+/// Tags named on a link never get around the abuse controls: a blocked
+/// destination or a taken down link makes no tag.
+#[tokio::test]
+async fn tags_do_not_get_around_abuse_controls() {
+    let world = World::new().await;
+    let (mut admin, _) = world.signed_in("root@example.com", Role::Admin).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let blocked = admin
+        .call(
+            Method::POST,
+            "/api/v1/admin/blocked-hosts",
+            Some(json!({"pattern": "evil.example"})),
+        )
+        .await;
+    assert_eq!(blocked.status, StatusCode::CREATED, "{:?}", blocked.json());
+
+    // A blocked destination: no link and no tag, on create and on update.
+    let refused = create(
+        &mut ada,
+        mine,
+        json!({"slug": "bad", "target_url": "https://evil.example/x", "tags": ["sneaky"]}),
+    )
+    .await;
+    problem(&refused, StatusCode::UNPROCESSABLE_ENTITY);
+    let id = link(&mut ada, mine, "fine").await;
+    let refused = ada
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/links/{id}"),
+            Some(json!({"target_url": "https://evil.example/y", "tags": ["sneaky"]})),
+        )
+        .await;
+    problem(&refused, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(tag_list(&mut ada, &tags_path(mine)).await.is_empty());
+
+    // A taken down link keeps its tags until the takedown is lifted.
+    ada.call(
+        Method::PATCH,
+        &format!("/api/v1/links/{id}"),
+        Some(json!({"tags": ["kept"]})),
+    )
+    .await;
+    let down = admin
+        .call(
+            Method::POST,
+            "/api/v1/admin/takedowns",
+            Some(json!({"slug": "fine", "reason": "phishing"})),
+        )
+        .await;
+    assert_eq!(down.status, StatusCode::CREATED, "{:?}", down.json());
+    let refused = ada
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/links/{id}"),
+            Some(json!({"tags": ["late"]})),
+        )
+        .await;
+    problem(&refused, StatusCode::CONFLICT);
+    assert_eq!(tag_list(&mut ada, &tags_path(mine)).await, ["kept"]);
+    let one = ada
+        .call(Method::GET, &format!("/api/v1/links/{id}"), None)
+        .await
+        .json();
+    assert_eq!(names(&one), ["kept"]);
+}

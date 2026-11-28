@@ -27,6 +27,7 @@ use hywarp_db::{Db, Session, User};
 use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex, RwLock, watch};
 
+mod abuse;
 mod assets;
 mod audit;
 mod auth;
@@ -146,6 +147,9 @@ struct Inner {
     sso_pending: Mutex<HashMap<String, sso::Pending>>,
     metrics: Arc<Mutex<metrics::Metrics>>,
     clicks: click_queue::Clicks,
+    /// The blocked hosts, loaded on first use and dropped when an admin
+    /// changes them (docs/adr/0016-abuse-controls.md).
+    blocklist: RwLock<Option<Arc<hywarp_links::Blocklist>>>,
     started_at: i64,
     runtime: Runtime,
     installed: watch::Sender<Option<Ready>>,
@@ -174,6 +178,7 @@ impl App {
                 sso_pending: Mutex::new(HashMap::new()),
                 clicks: click_queue::Clicks::new(metrics.clone()),
                 metrics,
+                blocklist: RwLock::new(None),
                 started_at: (runtime.clock)(),
                 runtime,
                 installed: watch::channel(None).0,
@@ -618,6 +623,37 @@ pub fn router(app: App) -> Router {
         )
         .route("/invitations/lookup", post(organizations::lookup))
         .route("/invitations/accept", post(organizations::accept))
+        .route(
+            "/admin/blocked-hosts",
+            get(abuse::blocked_hosts).post(abuse::block_host),
+        )
+        .route(
+            "/admin/blocked-hosts/deleted",
+            get(abuse::deleted_blocked_hosts),
+        )
+        .route("/admin/blocked-hosts/{id}", delete(abuse::unblock_host))
+        .route(
+            "/admin/blocked-hosts/{id}/restore",
+            post(abuse::restore_blocked_host),
+        )
+        .route(
+            "/admin/blocked-hosts/{id}/history",
+            get(abuse::blocked_host_history),
+        )
+        .route(
+            "/admin/takedowns",
+            get(abuse::takedowns).post(abuse::take_down),
+        )
+        .route("/admin/takedowns/lifted", get(abuse::lifted_takedowns))
+        .route("/admin/takedowns/{id}", delete(abuse::lift))
+        .route(
+            "/admin/takedowns/{id}/restore",
+            post(abuse::restore_takedown),
+        )
+        .route(
+            "/admin/takedowns/{id}/history",
+            get(abuse::takedown_history),
+        )
         .route(
             "/admin/organizations/ownerless",
             get(organizations::ownerless),

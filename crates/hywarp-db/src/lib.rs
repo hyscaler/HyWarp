@@ -1256,6 +1256,8 @@ impl Db {
     }
 }
 
+mod abuse;
+pub use abuse::{BlockedHost, BlockedHostVersion, Takedown, TakedownVersion};
 mod clicks;
 pub use clicks::{Click, DayClicks, HostClicks, MAX_HOSTS_PER_DAY};
 mod links;
