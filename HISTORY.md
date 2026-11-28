@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Test databases cleaned up
+
+- The test PostgreSQL filled its RAM disk with 126 GB of test databases, since tests never drop their own (their pool is still open when they end), and every PostgreSQL run then failed. The first test of each run now drops test databases more than 30 minutes old, and `scripts/test-db.sh` caps each server's RAM disk at `HYWARP_TEST_DB_RAM` (default 48g) so it can never take the host's memory. A generic fix for the template
+
 ## 2026-11-28: Abuse controls
 
 - Site admins block target hosts and take down links by slug ([ADR 0016](docs/adr/0016-abuse-controls.md), migration 0010). A pattern is a lower-case ASCII host name and blocks its subdomains too; it is refused on link create and update (`422`, "That destination is blocked.") and makes existing links answer `410 Gone`. The blocklist lives in memory, loaded on first use and dropped after each change, so redirects never query it

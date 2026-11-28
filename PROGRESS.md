@@ -18,4 +18,4 @@ Last updated: 2026-11-28
 
 ## Next actions
 
-1. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, test database data in tmpfs and 1 GB shared memory in `scripts/test-db.sh`, the `restore_user` versioning fix, and the database URL masking fix with the exact `config_values` fuzz check
+1. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, test database data in tmpfs with a size cap and 1 GB shared memory in `scripts/test-db.sh`, the stale test database sweep in `testkit.rs`, the `restore_user` versioning fix, and the database URL masking fix with the exact `config_values` fuzz check
