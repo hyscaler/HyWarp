@@ -18,6 +18,7 @@ use hywarp_config::PublicUrl;
 use hywarp_db::{
     DayClicks, DbError, Link, LinkPatch, LinkVersion, NewLink, Workspace, WorkspaceRole,
 };
+use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,7 +45,19 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
     })
 }
 
-fn link_json(ready: &Ready, link: &Link) -> Value {
+/// A link as `authed` sees it in `role`. A takedown in force shows to
+/// every member; its reason only to those who may change the link: its
+/// creator, and the workspace's admins and owners
+/// (docs/adr/0016-abuse-controls.md).
+fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link) -> Value {
+    let ready = &authed.ready;
+    let takedown = link.taken_down_at.map(|at| {
+        let reason = role
+            .can_change(link.created_by, authed.user.id)
+            .then_some(link.takedown_reason.as_deref())
+            .flatten();
+        json!({ "taken_down_at": at, "reason": reason })
+    });
     json!({
         "id": link.id,
         "workspace_id": link.workspace_id,
@@ -59,6 +72,7 @@ fn link_json(ready: &Ready, link: &Link) -> Value {
         "deleted_at": link.deleted_at,
         "deleted_by": link.deleted_by,
         "clicks": link.clicks,
+        "takedown": takedown,
     })
 }
 
@@ -74,8 +88,18 @@ fn version_json(version: &LinkVersion) -> Value {
     })
 }
 
-fn page_json(ready: &Ready, links: &[Link], total: i64, number: i64, per_page: i64) -> Response {
-    let items: Vec<Value> = links.iter().map(|link| link_json(ready, link)).collect();
+fn page_json(
+    authed: &Authed,
+    role: WorkspaceRole,
+    links: &[Link],
+    total: i64,
+    number: i64,
+    per_page: i64,
+) -> Response {
+    let items: Vec<Value> = links
+        .iter()
+        .map(|link| link_json(authed, role, link))
+        .collect();
     Json(json!({
         "items": items,
         "total": total,
@@ -110,14 +134,19 @@ async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Link, Workspac
     Ok((link, role))
 }
 
-/// `403` unless the caller may change `link` in `role`.
+/// `403` unless the caller may change `link` in `role`; `409` while a
+/// takedown is in force on it, which only a site admin lifts.
 fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), ApiError> {
-    if role.can_change(link.created_by, authed.user.id) {
-        Ok(())
-    } else {
+    if !role.can_change(link.created_by, authed.user.id) {
         Err(ApiError::forbidden(
             "You can change only the links you created.",
         ))
+    } else if link.taken_down_at.is_some() {
+        Err(ApiError::conflict(
+            "A site admin took this link down. It cannot be changed until the takedown is lifted.",
+        ))
+    } else {
+        Ok(())
     }
 }
 
@@ -145,6 +174,7 @@ struct Checked {
 /// generated, or the slug stays as it is.
 fn check(
     ready: &Ready,
+    blocklist: &Blocklist,
     slug: Option<&str>,
     target_url: Option<&str>,
     title: Option<&str>,
@@ -176,14 +206,22 @@ fn check(
             Some(title.to_string())
         }
     });
-    if errors.is_empty() {
+    let blocked = target_url
+        .as_deref()
+        .is_some_and(|target| blocklist.blocks(target));
+    if !errors.is_empty() {
+        Err(ApiError::invalid(errors))
+    } else if blocked {
+        Err(ApiError {
+            detail: "That destination is blocked.".into(),
+            ..ApiError::field("target_url", "is blocked")
+        })
+    } else {
         Ok(Checked {
             slug,
             target_url,
             title,
         })
-    } else {
-        Err(ApiError::invalid(errors))
     }
 }
 
@@ -209,7 +247,7 @@ pub(crate) async fn list(
     Path(workspace_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
-    role_in(&authed, workspace_id).await?;
+    let role = role_in(&authed, workspace_id).await?;
     let (per_page, number) = Page {
         page: query.page,
         per_page: query.per_page,
@@ -225,7 +263,7 @@ pub(crate) async fn list(
             (number - 1) * per_page,
         )
         .await?;
-    Ok(page_json(&authed.ready, &links, total, number, per_page))
+    Ok(page_json(&authed, role, &links, total, number, per_page))
 }
 
 /// `GET /api/v1/workspaces/{id}/links/deleted`: deleted links, for admins
@@ -247,7 +285,7 @@ pub(crate) async fn deleted(
         .db
         .list_deleted_links(workspace_id, per_page, (number - 1) * per_page)
         .await?;
-    Ok(page_json(&authed.ready, &links, total, number, per_page))
+    Ok(page_json(&authed, role, &links, total, number, per_page))
 }
 
 #[derive(Deserialize)]
@@ -275,6 +313,7 @@ pub(crate) async fn create(
         title,
     } = check(
         &authed.ready,
+        &*crate::abuse::blocklist(&app, &authed.ready).await?,
         body.slug.as_deref(),
         Some(&body.target_url),
         body.title.as_deref(),
@@ -297,7 +336,7 @@ pub(crate) async fn create(
         workspace_id,
         "link created"
     );
-    Ok((StatusCode::CREATED, Json(link_json(&authed.ready, &link))).into_response())
+    Ok((StatusCode::CREATED, Json(link_json(&authed, role, &link))).into_response())
 }
 
 /// Inserts a link with `slug`, or with a generated slug that is free.
@@ -339,8 +378,8 @@ async fn insert(
 
 /// `GET /api/v1/links/{id}`: a live link, for every member.
 pub(crate) async fn get_one(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
-    let (link, _) = find(&authed, id, false).await?;
-    Ok(Json(link_json(&authed.ready, &link)).into_response())
+    let (link, role) = find(&authed, id, false).await?;
+    Ok(Json(link_json(&authed, role, &link)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -353,6 +392,7 @@ pub(crate) struct Update {
 /// `PATCH /api/v1/links/{id}`: by its creator, or an admin or owner. An
 /// empty slug leaves the slug as it is.
 pub(crate) async fn update(
+    State(app): State<App>,
     authed: Authed,
     Path(id): Path<i64>,
     Body(body): Body<Update>,
@@ -365,6 +405,7 @@ pub(crate) async fn update(
         title,
     } = check(
         &authed.ready,
+        &*crate::abuse::blocklist(&app, &authed.ready).await?,
         body.slug.as_deref(),
         body.target_url.as_deref(),
         body.title.as_deref(),
@@ -383,7 +424,7 @@ pub(crate) async fn update(
         Ok(Some(link)) => {
             record(&authed, "link.updated", id).await;
             tracing::info!(by = authed.user.id, link_id = id, "link updated");
-            Ok(Json(link_json(&authed.ready, &link)).into_response())
+            Ok(Json(link_json(&authed, role, &link)).into_response())
         }
         // Deleted in the meantime.
         Ok(None) => Err(ApiError::not_found()),
@@ -414,7 +455,7 @@ pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Respo
         Ok(Some(link)) => {
             record(&authed, "link.restored", id).await;
             tracing::info!(by = authed.user.id, link_id = id, "link restored");
-            Ok(Json(link_json(&authed.ready, &link)).into_response())
+            Ok(Json(link_json(&authed, role, &link)).into_response())
         }
         // Restored in the meantime.
         Ok(None) => Err(ApiError::not_found()),
@@ -534,7 +575,13 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
         return other(req).await;
     };
     match ready.db.link_target(&slug).await {
-        Ok(Some((link_id, target))) => {
+        Ok(Some((_, _, true))) => gone(),
+        Ok(Some((link_id, target, false))) => {
+            match crate::abuse::blocklist(&app, &ready).await {
+                Ok(blocklist) if blocklist.blocks(&target) => return gone(),
+                Ok(_) => {}
+                Err(err) => return err.into_response(),
+            }
             app.inner.metrics.lock().await.redirected();
             // A `HEAD` asks what a `GET` would answer; nobody was sent.
             if req.method() == Method::GET {
@@ -545,6 +592,30 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
         Ok(None) => other(req).await,
         Err(err) => ApiError::from(err).into_response(),
     }
+}
+
+/// `410 Gone` for a link that may not redirect: taken down by a site
+/// admin, or pointing at a blocked host (docs/adr/0016-abuse-controls.md).
+/// The target is never shown, and nothing is counted.
+fn gone() -> Response {
+    const PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        <title>Link unavailable</title></head><body style=\"font-family: system-ui, \
+        sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem\">\
+        <h1>This link is unavailable</h1>\
+        <p>It was disabled for breaking the rules of this service.</p></body></html>";
+    (
+        StatusCode::GONE,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        PAGE,
+    )
+        .into_response()
 }
 
 /// Marks a request that came in on the short host and may only redirect.

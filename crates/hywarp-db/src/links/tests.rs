@@ -200,6 +200,8 @@ async fn links() {
                 deleted_at: None,
                 deleted_by: None,
                 clicks: 0,
+                taken_down_at: None,
+                takedown_reason: None,
             },
             "{which}"
         );
@@ -228,7 +230,7 @@ async fn links() {
         assert_eq!(db.link(-1).await.unwrap(), None);
         assert_eq!(
             db.link_target("Launch").await.unwrap(),
-            Some((launch.id, "https://example.com/launch".into())),
+            Some((launch.id, "https://example.com/launch".into(), false)),
             "{which}"
         );
         assert_eq!(db.link_target("LAUNCH").await.unwrap(), None, "{which}");
@@ -360,7 +362,7 @@ async fn links() {
             db.link_target("go")
                 .await
                 .unwrap()
-                .map(|(_, target)| target),
+                .map(|(_, target, _)| target),
             Some("https://example.com/new".into())
         );
         assert_eq!(

@@ -348,3 +348,99 @@ fn days() {
     let _ = day_label(i64::MAX);
     let _ = day_label(i64::MIN);
 }
+
+#[test]
+fn host_patterns() {
+    let long = format!(
+        "{}.{}.{}.{}",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61)
+    );
+    for (pattern, normal) in [
+        (" Example.COM ", "example.com"),
+        ("evil.example.", "evil.example"),
+        ("zip", "zip"),
+        ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ("a-1.b2", "a-1.b2"),
+        (&long, &long),
+    ] {
+        assert_eq!(check_host_pattern(pattern).as_deref(), Ok(normal));
+    }
+    for bad in [
+        "",
+        " ",
+        ".",
+        "example..com",
+        ".example.com",
+        "-a.com",
+        "a-.com",
+        "a_b.com",
+        "*.example.com",
+        "ex\u{e4}mple.com",
+        "example.com/path",
+        "example.com:80",
+        "https://example.com",
+        "user@example.com",
+        "10.0.0.1",
+        "example.123",
+        "[::1]",
+        &format!("{}.com", "a".repeat(64)),
+        &format!("{long}x"),
+    ] {
+        let err = check_host_pattern(bad).unwrap_err();
+        assert!(err.starts_with("must be a host name"), "{bad}: {err}");
+    }
+}
+
+#[test]
+fn target_hosts() {
+    for (target, host) in [
+        ("https://Evil.Example/a?b#c", "evil.example"),
+        ("http://evil.example:8080", "evil.example"),
+        ("https://evil.example./x", "evil.example"),
+        ("https://user@evil.example/x", "evil.example"),
+        ("https://[::1]:80/", "::1"),
+        ("evil.example/x", "evil.example"),
+        ("https://", ""),
+    ] {
+        assert_eq!(target_host(target), host, "{target}");
+    }
+}
+
+#[test]
+fn blocklists() {
+    let list = Blocklist::new(["Evil.example", "bad.co.uk.", "not a host", "zip"]);
+    assert_eq!(list, Blocklist::new(["zip", "bad.co.uk", "evil.example"]));
+    for blocked in [
+        "evil.example",
+        "EVIL.example.",
+        "a.evil.example",
+        "a.b.c.evil.example",
+        "bad.co.uk",
+        "x.bad.co.uk",
+        "files.zip",
+        "zip",
+    ] {
+        assert!(list.blocks_host(blocked), "{blocked}");
+    }
+    for free in [
+        "",
+        "example",
+        "notevil.example",
+        "evil.example.org",
+        "co.uk",
+        "uk",
+        "zipped",
+        "evil-example",
+        "not a host",
+    ] {
+        assert!(!list.blocks_host(free), "{free}");
+    }
+    assert!(list.blocks("https://A.Evil.Example:8443/path?q#f"));
+    assert!(list.blocks("http://user@evil.example/"));
+    assert!(!list.blocks("https://example.com/evil.example"));
+    assert!(!list.blocks("https://example.com/?u=https://evil.example"));
+    assert!(!Blocklist::default().blocks("https://evil.example"));
+}

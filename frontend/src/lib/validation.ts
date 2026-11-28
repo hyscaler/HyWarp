@@ -196,6 +196,41 @@ export const linkSchema = z.object({
     .max(TITLE_MAX, `Use at most ${TITLE_MAX} characters.`),
 })
 
+/** Mirrors crates/hywarp-links and the abuse routes (ADR 0016). */
+export const REASON_MAX = 500
+
+export const blockHostSchema = z.object({
+  pattern: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      /^[a-z0-9-]+(\.[a-z0-9-]+)*\.?$/,
+      'Enter a host name such as example.com, without https:// or a path.'
+    )
+    .max(253, 'Use at most 253 characters.'),
+  reason: z
+    .string()
+    .trim()
+    .max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
+})
+
+export const takedownSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .regex(
+      /^[A-Za-z0-9_-]+$/,
+      'Enter the slug: letters, digits, dashes or underscores.'
+    )
+    .max(SLUG_MAX, `Use at most ${SLUG_MAX} characters.`),
+  reason: z
+    .string()
+    .trim()
+    .min(1, "Say why, for the link's owners.")
+    .max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
+})
+
 export type SignInValues = z.infer<typeof signInSchema>
 export type SetupServerValues = z.input<typeof setupServerSchema>
 export type SetupDatabaseValues = z.infer<typeof setupDatabaseSchema>
@@ -207,3 +242,5 @@ export type OrganizationValues = z.infer<typeof organizationSchema>
 export type SignUpValues = z.infer<typeof signUpSchema>
 export type InviteValues = z.infer<typeof inviteSchema>
 export type LinkValues = z.infer<typeof linkSchema>
+export type BlockHostValues = z.infer<typeof blockHostSchema>
+export type TakedownValues = z.infer<typeof takedownSchema>

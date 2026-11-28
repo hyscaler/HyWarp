@@ -153,6 +153,11 @@ pub struct Link {
     pub deleted_by: Option<i64>,
     /// Clicks counted so far (docs/adr/0013-click-statistics.md).
     pub clicks: i64,
+    /// Unix seconds a site admin took it down at; `None` unless a takedown
+    /// is in force (docs/adr/0016-abuse-controls.md).
+    pub taken_down_at: Option<i64>,
+    /// Why it was taken down.
+    pub takedown_reason: Option<String>,
 }
 
 /// What creating a link needs, already checked.
@@ -206,7 +211,11 @@ macro_rules! link_columns {
         "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
          updated_by, deleted_at, deleted_by, \
          (SELECT COALESCE(CAST(SUM(clicks) AS BIGINT), 0) FROM link_clicks \
-         WHERE link_id = links.id) AS clicks"
+         WHERE link_id = links.id) AS clicks, \
+         (SELECT t.created_at FROM link_takedowns t WHERE t.link_id = links.id \
+         AND t.deleted_at IS NULL) AS taken_down_at, \
+         (SELECT t.reason FROM link_takedowns t WHERE t.link_id = links.id \
+         AND t.deleted_at IS NULL) AS takedown_reason"
     };
 }
 
@@ -340,15 +349,19 @@ impl Db {
     }
 
     /// The ID and the destination of the live link with this slug, when its
-    /// workspace is live too: the public redirect.
-    pub async fn link_target(&self, slug: &str) -> Result<Option<(i64, String)>, DbError> {
-        sqlx::query_as(self.sql(
-            "SELECT l.id, l.target_url FROM links l JOIN workspaces w ON w.id = l.workspace_id \
+    /// workspace is live too, and whether a takedown is in force on it: the
+    /// public redirect.
+    pub async fn link_target(&self, slug: &str) -> Result<Option<(i64, String, bool)>, DbError> {
+        sqlx::query_as::<_, (i64, String, i64)>(self.sql(
+            "SELECT l.id, l.target_url, (SELECT COUNT(*) FROM link_takedowns t \
+             WHERE t.link_id = l.id AND t.deleted_at IS NULL) FROM links l \
+             JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(slug)
         .fetch_optional(&self.pool)
         .await
+        .map(|row| row.map(|(id, target, takedowns)| (id, target, takedowns > 0)))
         .map_err(DbError::from)
     }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { databaseServers } from './database-servers'
 import {
+  blockHostSchema,
   changePasswordSchema,
   createUserSchema,
   editUserSchema,
@@ -15,6 +16,7 @@ import {
   setupServerSchema,
   signInSchema,
   signUpSchema,
+  takedownSchema,
   toDatabaseInput,
   totpDisableSchema,
   totpFormSchema,
@@ -320,5 +322,57 @@ describe('linkSchema', () => {
     expect(
       firstMessage(linkSchema.safeParse({ ...valid, title: 't'.repeat(201) }))
     ).toBe('Use at most 200 characters.')
+  })
+})
+
+describe('blockHostSchema', () => {
+  it('takes a host name, lower-cased, and an optional reason', () => {
+    expect(
+      blockHostSchema.parse({ pattern: ' Evil.Example ', reason: ' spam ' })
+    ).toEqual({ pattern: 'evil.example', reason: 'spam' })
+    expect(blockHostSchema.parse({ pattern: 'zip', reason: '' }).pattern).toBe(
+      'zip'
+    )
+    for (const pattern of ['', 'https://e.com', 'e.com/x', 'a b', 'a..b']) {
+      expect(
+        firstMessage(blockHostSchema.safeParse({ pattern, reason: '' }))
+      ).toBe(
+        'Enter a host name such as example.com, without https:// or a path.'
+      )
+    }
+    expect(
+      firstMessage(
+        blockHostSchema.safeParse({ pattern: 'a'.repeat(254), reason: '' })
+      )
+    ).toBe('Use at most 253 characters.')
+    expect(
+      firstMessage(
+        blockHostSchema.safeParse({ pattern: 'e.com', reason: 'r'.repeat(501) })
+      )
+    ).toBe('Use at most 500 characters.')
+  })
+})
+
+describe('takedownSchema', () => {
+  it('takes a slug and a reason', () => {
+    expect(
+      takedownSchema.parse({ slug: ' go ', reason: ' phishing ' })
+    ).toEqual({ slug: 'go', reason: 'phishing' })
+    expect(
+      firstMessage(takedownSchema.safeParse({ slug: 'a/b', reason: 'r' }))
+    ).toBe('Enter the slug: letters, digits, dashes or underscores.')
+    expect(
+      firstMessage(
+        takedownSchema.safeParse({ slug: 'a'.repeat(65), reason: 'r' })
+      )
+    ).toBe('Use at most 64 characters.')
+    expect(
+      firstMessage(takedownSchema.safeParse({ slug: 'go', reason: ' ' }))
+    ).toBe("Say why, for the link's owners.")
+    expect(
+      firstMessage(
+        takedownSchema.safeParse({ slug: 'go', reason: 'r'.repeat(501) })
+      )
+    ).toBe('Use at most 500 characters.')
   })
 })

@@ -10,6 +10,7 @@ import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
 import { formatTimestamp } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -79,12 +80,21 @@ export function LinksTable({
     )
   } else {
     body = page.items.map((link) => {
-      const changeable = canChangeLink(role, link, me?.id)
+      // A takedown is lifted only by a site admin (ADR 0016).
+      const changeable = canChangeLink(role, link, me?.id) && !link.takedown
       return (
         <TableRow key={link.id}>
           <TableCell>
             <div className='flex items-center gap-1'>
               <span className='font-mono font-medium'>{link.slug}</span>
+              {link.takedown && (
+                <Badge
+                  variant='destructive'
+                  title={link.takedown.reason ?? undefined}
+                >
+                  Taken down
+                </Badge>
+              )}
               <Button
                 variant='ghost'
                 size='icon'
@@ -97,6 +107,14 @@ export function LinksTable({
             </div>
             {link.title && (
               <div className='text-xs text-muted-foreground'>{link.title}</div>
+            )}
+            {link.takedown && (
+              <div className='text-xs text-destructive'>
+                Disabled by a site admin on{' '}
+                {formatTimestamp(link.takedown.taken_down_at)}
+                {link.takedown.reason && `: ${link.takedown.reason}`}. It
+                answers 410 Gone.
+              </div>
             )}
           </TableCell>
           <TableCell className='max-w-80'>

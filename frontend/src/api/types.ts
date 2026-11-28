@@ -195,6 +195,15 @@ export interface ShortLink {
   deleted_by: number | null
   /** Clicks counted so far. */
   clicks: number
+  /** Set while a site admin has taken the link down (ADR 0016). */
+  takedown: LinkTakedown | null
+}
+
+/** A takedown in force on a link, as its workspace's members see it. */
+export interface LinkTakedown {
+  taken_down_at: number
+  /** Shown to the link's creator and the workspace's admins and owners only. */
+  reason: string | null
 }
 
 /** A link's clicks over the last days, in UTC days (no visitor data is kept). */

@@ -2,6 +2,12 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Abuse controls
+
+- Site admins block target hosts and take down links by slug ([ADR 0016](docs/adr/0016-abuse-controls.md), migration 0010). A pattern is a lower-case ASCII host name and blocks its subdomains too; it is refused on link create and update (`422`, "That destination is blocked.") and makes existing links answer `410 Gone`. The blocklist lives in memory, loaded on first use and dropped after each change, so redirects never query it
+- A takedown makes one link answer `410` on the main and short hosts; the admin sees only its slug, target and workspace name. The link's creator and its workspace's Admins and Owners see the reason; nobody in the workspace can change, delete or restore it until an admin lifts the takedown
+- Both keep authors, soft deletes with restore, history and audit events. New fuzz target `blocklist`; admin pages Blocked hosts and Takedowns in the dashboard
+
 ## 2026-11-28: Concurrent Owner changes
 
 - Two Owners demoting or removing each other at once on PostgreSQL could both succeed and leave an organization without an Owner: under READ COMMITTED each write counted the other Owner. A role change or removal now locks the organization's row first in the same transaction, so such writes run one after another ([ADR 0012](docs/adr/0012-organization-details.md)). A PostgreSQL test runs both writes at once and failed before the fix with no Owner left

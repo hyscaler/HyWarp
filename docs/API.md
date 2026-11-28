@@ -92,6 +92,39 @@ interface Link {
   deleted_by: number | null
   // Clicks counted so far (ADR 0013)
   clicks: number
+  // While a site admin has taken the link down (ADR 0016); null otherwise.
+  // `reason` is shown to the link's creator and the workspace's admins and
+  // owners, null for everyone else
+  takedown: { taken_down_at: number; reason: string | null } | null
+}
+
+// A blocked host pattern (ADR 0016)
+interface BlockedHost {
+  id: number
+  pattern: string
+  reason: string
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+  deleted_at: number | null
+  deleted_by: number | null
+}
+
+// A takedown of one link: only its slug, target and workspace name
+interface Takedown {
+  id: number
+  link_id: number
+  slug: string
+  target_url: string
+  workspace_name: string
+  reason: string
+  created_at: number
+  updated_at: number
+  created_by: number | null
+  updated_by: number | null
+  lifted_at: number | null
+  lifted_by: number | null
 }
 ```
 
@@ -170,7 +203,7 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `invitation.created`, `invitation.revoked` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `invitation.created`, `invitation.revoked`, `blocked_host.created`, `blocked_host.deleted`, `blocked_host.restored`, `takedown.created`, `takedown.lifted`, `takedown.restored` |
 
 ## Workspaces and links
 
@@ -180,12 +213,12 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | --- | --- | --- | --- |
 | GET | `/api/v1/workspaces` | | `{"items": Workspace[]}`, the personal workspace first, then organizations by name |
 | GET | `/api/v1/workspaces/{id}/links?q=&page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, live links newest first; `q` matches the slug, target or title without regard to case. Every member |
-| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
+| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors`; a target on a blocked host: `422` with the detail "That destination is blocked." and `errors.target_url`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
 | GET | `/api/v1/workspaces/{id}/links/deleted?page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, most recently deleted first. Admins and owners; others `403` |
 | GET | `/api/v1/links/{id}` | | `Link`; deleted links `404` |
-| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken: `422` |
-| DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH` |
-| POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since: `409` |
+| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken or a blocked target: `422`. Taken down: `409` |
+| DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH`. Taken down: `409` |
+| POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since, or it is taken down: `409` |
 | GET | `/api/v1/links/{id}/stats?days=30` | | Click statistics ([ADR 0013](adr/0013-click-statistics.md)), live or deleted link, every member (viewers too), others `404`: `{"link_id", "total", "from", "to", "range_clicks", "range_bots", "series": [{"day", "clicks", "bots"}], "referrers": [{"host", "clicks"}]}`. `total` is all time; the rest covers the last `days` UTC days (1 to 366, default 30, out of range values are clamped), today included, `from` and `to` as `YYYY-MM-DD`. `series` has one entry per day, zero days included; `bots` are the clicks that look like crawlers, link previews or command line clients. `referrers` are the 10 hosts with most clicks in the range, hosts only. A `days` that is not a number: `400` |
 | GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title"}]}`, oldest first, live or deleted. Every member |
 
@@ -223,8 +256,27 @@ Rules:
 - Organization names: 1 to 100 characters. Slugs: 3 to 40 lower-case letters, digits or `-`, starting and ending with a letter or digit, unique among live workspaces, and not one of the reserved names of link slugs. Sent slugs are lower-cased
 - Invitations are single use, bound to the invited email, and stored only as the SHA-256 of their token; the token is never shown to the inviter
 
+## Abuse controls (site admins only, `403` otherwise)
+
+Blocked hosts and takedowns ([ADR 0016](adr/0016-abuse-controls.md)). Site admins still see no list of an organization's links: a takedown is made by slug and shows only that link's slug, target and workspace name.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/v1/admin/blocked-hosts` | | `{"items": BlockedHost[]}`, in force, by pattern |
+| POST | `/api/v1/admin/blocked-hosts` | `{"pattern", "reason"?}` | `201 BlockedHost`. The pattern is a host name, trimmed and lower-cased, in ASCII (an international name in its `xn--` form), without scheme, port, path, wildcard or trailing dot, not an IP address; it blocks that host and every subdomain at once, for new and changed links and for the redirect. Reason at most 500 characters. Invalid: `422` with `errors`; blocked already: `409` |
+| GET | `/api/v1/admin/blocked-hosts/deleted` | | `{"items": BlockedHost[]}`, removed ones, most recently removed first |
+| DELETE | `/api/v1/admin/blocked-hosts/{id}` | | `204`, a soft removal: the host is allowed again. None in force: `404` |
+| POST | `/api/v1/admin/blocked-hosts/{id}/restore` | | `BlockedHost`, in force again. Not removed: `404`; the pattern is blocked again since: `409` |
+| GET | `/api/v1/admin/blocked-hosts/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "pattern", "reason"}]}`, oldest first; `change` is `created`, `deleted` or `restored`. No versions: `404` |
+| GET | `/api/v1/admin/takedowns` | | `{"items": Takedown[]}`, in force, newest first |
+| POST | `/api/v1/admin/takedowns` | `{"slug", "reason"}` | `201 Takedown`: the live link with this slug, in any workspace, answers `410` from now on, and cannot be changed, deleted or restored by its workspace. Reason 1 to 500 characters. Invalid, or no live link has the slug: `422` with `errors`; taken down already: `409` |
+| GET | `/api/v1/admin/takedowns/lifted` | | `{"items": Takedown[]}`, lifted ones, most recently lifted first |
+| DELETE | `/api/v1/admin/takedowns/{id}` | | `204`: lifted, the link redirects again. None in force: `404` |
+| POST | `/api/v1/admin/takedowns/{id}/restore` | | `Takedown`, in force again. Not lifted: `404`; the link is taken down again since: `409` |
+| GET | `/api/v1/admin/takedowns/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "link_id", "slug", "target_url", "reason"}]}`, oldest first; `change` is `created`, `lifted` or `restored`. No versions: `404` |
+
 ## Redirects
 
-`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
+`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). A link taken down by a site admin, or whose target's host is blocked, answers `410 Gone` with a short HTML page, `Cache-Control: no-store`, no `Location` and no target, and counts no click ([ADR 0016](adr/0016-abuse-controls.md)). Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
 
 With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer; everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.

@@ -15,6 +15,7 @@ use tower::ServiceExt;
 
 use super::*;
 
+mod abuse;
 mod api;
 mod audit;
 mod clicks;
