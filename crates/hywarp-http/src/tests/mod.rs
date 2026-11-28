@@ -30,6 +30,7 @@ mod setup_flow;
 mod sign_up;
 mod soft_delete;
 mod sso;
+mod succession;
 mod tokens;
 mod units;
 

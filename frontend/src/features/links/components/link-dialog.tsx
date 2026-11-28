@@ -3,6 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
 import type { ShortLink } from '@/api/types'
 import { applyFieldErrors } from '@/lib/form-errors'
+import { fromLocalInput, toLocalInput } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { type LinkValues, linkSchema } from '@/lib/validation'
 import { useCreateLink, useUpdateLink } from '@/hooks/use-links'
@@ -25,8 +26,9 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 
-const FIELDS = ['target_url', 'slug', 'title'] as const
+const FIELDS = ['target_url', 'slug', 'title', 'expires_at'] as const
 
 type Props = {
   workspaceId: number
@@ -45,6 +47,8 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
       target_url: link?.target_url ?? '',
       slug: link?.slug ?? '',
       title: link?.title ?? '',
+      expires_at: toLocalInput(link?.expires_at),
+      disabled: link?.disabled ?? false,
     },
   })
   const pending = createLink.isPending || updateLink.isPending
@@ -56,8 +60,23 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
 
   function onSubmit(data: LinkValues) {
     if (link) {
+      // The picker has minutes only: an expiry left alone is not sent, so
+      // an expired link can still be edited.
+      const expiry =
+        data.expires_at === toLocalInput(link.expires_at)
+          ? {}
+          : { expires_at: fromLocalInput(data.expires_at) }
       updateLink.mutate(
-        { id: link.id, input: data },
+        {
+          id: link.id,
+          input: {
+            target_url: data.target_url,
+            slug: data.slug,
+            title: data.title,
+            disabled: data.disabled,
+            ...expiry,
+          },
+        },
         {
           onSuccess: () => {
             toast.success('Link saved.')
@@ -73,6 +92,8 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
         target_url: data.target_url,
         ...(data.slug && { slug: data.slug }),
         ...(data.title && { title: data.title }),
+        ...(data.expires_at && { expires_at: fromLocalInput(data.expires_at) }),
+        ...(data.disabled && { disabled: true }),
       },
       {
         onSuccess: (made) => {
@@ -155,6 +176,43 @@ export function LinkDialog({ workspaceId, link, onClose }: Props) {
                     />
                   </FormControl>
                   <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='expires_at'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Expires</FormLabel>
+                  <FormControl>
+                    <Input type='datetime-local' {...field} />
+                  </FormControl>
+                  <FormDescription>
+                    Optional, in your time zone. After it the link answers 410
+                    Gone and keeps its slug.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='disabled'
+              render={({ field }) => (
+                <FormItem className='flex flex-row items-center justify-between rounded-lg border p-3'>
+                  <div className='space-y-0.5'>
+                    <FormLabel>Disabled</FormLabel>
+                    <FormDescription>
+                      A disabled link answers 410 Gone until it is enabled.
+                    </FormDescription>
+                  </div>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
                 </FormItem>
               )}
             />

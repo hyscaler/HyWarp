@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTimestamp } from './format'
+import { formatTimestamp, fromLocalInput, toLocalInput } from './format'
 
 describe('formatTimestamp', () => {
   it('reads null and undefined as Never', () => {
@@ -11,5 +11,25 @@ describe('formatTimestamp', () => {
     const text = formatTimestamp(1_700_000_000, 'en-US')
     expect(text).toContain('2023')
     expect(text).toContain('Nov')
+  })
+})
+
+describe('datetime-local values', () => {
+  it('reads null and undefined as empty', () => {
+    expect(toLocalInput(null)).toBe('')
+    expect(toLocalInput(undefined)).toBe('')
+  })
+
+  it('round trips to the minute, in local time', () => {
+    const seconds = Math.floor(new Date(2026, 10, 28, 9, 5, 0).getTime() / 1000)
+    expect(toLocalInput(seconds)).toBe('2026-11-28T09:05')
+    expect(fromLocalInput('2026-11-28T09:05')).toBe(seconds)
+    // Seconds are dropped going out.
+    expect(toLocalInput(seconds + 42)).toBe('2026-11-28T09:05')
+  })
+
+  it('reads an empty or invalid value as no time', () => {
+    expect(fromLocalInput('')).toBeNull()
+    expect(fromLocalInput('not a date')).toBeNull()
   })
 })

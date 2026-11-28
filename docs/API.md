@@ -90,6 +90,12 @@ interface Link {
   updated_by: number | null
   deleted_at: number | null
   deleted_by: number | null
+  // Unix seconds the link stops redirecting at; null for never (ADR 0015)
+  expires_at: number | null
+  // Switched off by hand (ADR 0015)
+  disabled: boolean
+  // Derived: "taken_down" wins over "disabled", and "disabled" over "expired"
+  status: "active" | "expired" | "disabled" | "taken_down"
   // Clicks counted so far (ADR 0013)
   clicks: number
   // While a site admin has taken the link down (ADR 0016); null otherwise.
@@ -194,7 +200,9 @@ Passwords: at least 12 characters, at most 256.
 | GET | `/api/v1/users?page=1&per_page=20` | | `{"items": User[], "total": 42, "page": 1, "per_page": 20}`; `per_page` at most 100 |
 | POST | `/api/v1/users` | `{"email", "name", "role", "password"}` | `201 User`. Email taken: `409` |
 | PATCH | `/api/v1/users/{id}` | any of `{"name", "role", "disabled"}` | `User`. Disabling a user ends their sessions. An admin cannot demote or disable themselves, and the last active admin cannot be demoted or disabled: `409` |
-| DELETE | `/api/v1/users/{id}` | | `204`. Deleting yourself or the last active admin: `409` |
+| DELETE | `/api/v1/users/{id}` | | `204`. Deleting yourself or the last active admin: `409`. In the same write, each live organization the user was the only live Owner of passes to its longest-standing live Admin, else Member (never a Viewer); with no other live member it is deleted softly with them; with Viewers only it is left without an Owner for the repair below ([ADR 0012](adr/0012-organization-details.md)). Restoring the user undoes none of this |
+| GET | `/api/v1/admin/organizations/ownerless` | | `{"items": [{"id", "name", "slug", "created_at", "members": Member[]}]}`: live organizations without a live Owner, by name, with their live members. Never their links |
+| POST | `/api/v1/admin/organizations/{id}/owner` | `{"user_id"}` | `204`: that live member becomes Owner. The organization has a live Owner: `409`; a missing or deleted organization, or not a live member: `404` |
 | GET | `/api/v1/users/deleted?page=1&per_page=20` | | `{"items": [{"user": User, "deleted_at", "deleted_by"}], "total", "page", "per_page"}`, most recently deleted first |
 | POST | `/api/v1/users/{id}/restore` | | `User`. Not deleted: `404`; a live user has the email now: `409` |
 | GET | `/api/v1/users/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "email", "name", "role", "totp_enabled", "disabled"}]}`, oldest first; `change` is `created`, `updated`, `deleted` or `restored`. No versions: `404` |
@@ -203,7 +211,7 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `invitation.created`, `invitation.revoked`, `blocked_host.created`, `blocked_host.deleted`, `blocked_host.restored`, `takedown.created`, `takedown.lifted`, `takedown.restored` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `member.promoted`, `member.owner_appointed`, `organization.ownerless`, `invitation.created`, `invitation.revoked`, `blocked_host.created`, `blocked_host.deleted`, `blocked_host.restored`, `takedown.created`, `takedown.lifted`, `takedown.restored` |
 
 ## Workspaces and links
 
@@ -213,14 +221,15 @@ Every link belongs to a workspace: the caller's personal workspace, or an organi
 | --- | --- | --- | --- |
 | GET | `/api/v1/workspaces` | | `{"items": Workspace[]}`, the personal workspace first, then organizations by name |
 | GET | `/api/v1/workspaces/{id}/links?q=&page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, live links newest first; `q` matches the slug, target or title without regard to case. Every member |
-| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. Viewers: `403`; invalid or a slug taken: `422` with `errors`; a target on a blocked host: `422` with the detail "That destination is blocked." and `errors.target_url`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
+| POST | `/api/v1/workspaces/{id}/links` | `{"target_url", "slug"?, "title"?, "expires_at"?, "disabled"?}` | `201 Link`. Without a slug, or with an empty one, a 7 character slug is generated. `expires_at` (Unix seconds, or `null` for none) must be in the future: `422` on `expires_at` otherwise; `disabled: true` creates the link switched off ([ADR 0015](adr/0015-link-expiry.md)). Viewers: `403`; invalid or a slug taken: `422` with `errors`; a target on a blocked host: `422` with the detail "That destination is blocked." and `errors.target_url`. More than `LINK_CREATE_PER_HOUR` (default 120) creations by the same user in an hour, by session and API tokens together: `429` with `Retry-After` |
 | GET | `/api/v1/workspaces/{id}/links/deleted?page=1&per_page=20` | | `{"items": Link[], "total", "page", "per_page"}`, most recently deleted first. Admins and owners; others `403` |
 | GET | `/api/v1/links/{id}` | | `Link`; deleted links `404` |
-| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title"}` | `Link`. An empty slug leaves the slug as it is. Its creator, or an admin or owner; others `403`. A slug taken or a blocked target: `422`. Taken down: `409` |
+| PATCH | `/api/v1/links/{id}` | any of `{"slug", "target_url", "title", "expires_at", "disabled"}` | `Link`. An empty slug leaves the slug as it is. `expires_at` sets the expiry, or clears it with `null`; a value that differs from the link's current expiry must be in the future (`422` on `expires_at`), and one that equals it is accepted, so an expired link can be edited. `disabled` switches the link off (`true`) or on (`false`). Its creator, or an admin or owner; others `403`. A slug taken: `422`. A blocked target: `422` as on create. Taken down by a site admin: `409`, also when the takedown lands while the request runs (ADR 0016) |
 | DELETE | `/api/v1/links/{id}` | | `204`; the link stops redirecting and its slug is free. Same permission as `PATCH`. Taken down: `409` |
 | POST | `/api/v1/links/{id}/restore` | | `Link`. Same permission as `PATCH`. Not deleted: `404`; its slug was taken since, or it is taken down: `409` |
 | GET | `/api/v1/links/{id}/stats?days=30` | | Click statistics ([ADR 0013](adr/0013-click-statistics.md)), live or deleted link, every member (viewers too), others `404`: `{"link_id", "total", "from", "to", "range_clicks", "range_bots", "series": [{"day", "clicks", "bots"}], "referrers": [{"host", "clicks"}]}`. `total` is all time; the rest covers the last `days` UTC days (1 to 366, default 30, out of range values are clamped), today included, `from` and `to` as `YYYY-MM-DD`. `series` has one entry per day, zero days included; `bots` are the clicks that look like crawlers, link previews or command line clients. `referrers` are the 10 hosts with most clicks in the range, hosts only. A `days` that is not a number: `400` |
-| GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title"}]}`, oldest first, live or deleted. Every member |
+| GET | `/api/v1/links/{id}/qr.svg` | | The QR code of the link's short URL (`SHORT_URL`, else `PUBLIC_URL`, then the slug) as `image/svg+xml`, for a live link, every member (viewers too), others `404`. Sent with `Cache-Control: private`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` |
+| GET | `/api/v1/links/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "slug", "target_url", "title", "expires_at", "disabled"}]}`, oldest first, live or deleted. Every member |
 
 Rules:
 
@@ -230,7 +239,7 @@ Rules:
 
 ## Organizations
 
-An organization is a workspace with members ([ADR 0011](adr/0011-organizations.md), [ADR 0012](adr/0012-organization-details.md)). Every route checks the caller's membership and role on the server; a personal workspace, a deleted organization (except where stated) or one the caller is not a member of answers `404`, for site admins too. API tokens act as their owner.
+An organization is a workspace with members ([ADR 0011](adr/0011-organizations.md), [ADR 0012](adr/0012-organization-details.md)). Every route checks the caller's membership and role on the server; a personal workspace, a deleted organization (except where stated) or one the caller is not a member of answers `404`, for site admins too. The site admins' repair of an organization without an Owner is listed under Users. API tokens act as their owner.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
@@ -277,6 +286,6 @@ Blocked hosts and takedowns ([ADR 0016](adr/0016-abuse-controls.md)). Site admin
 
 ## Redirects
 
-`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). A link taken down by a site admin, or whose target's host is blocked, answers `410 Gone` with a short HTML page, `Cache-Control: no-store`, no `Location` and no target, and counts no click ([ADR 0016](adr/0016-abuse-controls.md)). Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
+`GET` or `HEAD` `/{slug}` for a live link in a live workspace answers `302` with `Location: <target_url>` and `Cache-Control: no-store`, so a changed target takes effect at once. A `GET` counts one click for the link, per UTC day, referrer host and bot flag and nothing else: no address, user agent or full referrer is kept. A `HEAD` is not counted. The counting happens after the answer is decided and never changes it; a click that cannot be recorded, or that finds the bounded click queue full during a flood, is counted in `hywarp_clicks_lost_total` (and logged only now and then). A link that has expired or been disabled ([ADR 0015](adr/0015-link-expiry.md)), that a site admin took down, or whose target's host is blocked ([ADR 0016](adr/0016-abuse-controls.md)) answers `410 Gone` instead, for `GET` and `HEAD`, with a small fixed HTML page (`text/html`, `Cache-Control: no-store`) that does not name the target; no click is counted and `hywarp_redirects_total` does not move. Its slug stays taken. Anything else outside the API (other methods, deeper paths, reserved names, unknown or deleted slugs) is the frontend, which shows its own not found page.
 
-With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer; everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.
+With `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)) the redirect is also answered on that host, whose `Host` header is matched without regard to case, port or a trailing dot. There only `GET` or `HEAD` of `/healthz` and of a slug answer (an expired or disabled link answers `410` there too); everything else, an unknown slug included, is `404` with no cookie. The dashboard host answers as before, redirects included. A target pointing at either host is refused with `422`.

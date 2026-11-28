@@ -34,6 +34,9 @@ const link = {
   updated_by: 1,
   deleted_at: null,
   deleted_by: null,
+  expires_at: null,
+  disabled: false,
+  status: 'active' as const,
   clicks: 3,
 }
 const page = { items: [link], total: 1, page: 1, per_page: 20 }

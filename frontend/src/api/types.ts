@@ -126,6 +126,18 @@ export interface Member {
   updated_by: number | null
 }
 
+/**
+ * An organization without a live owner, as site admins see it to repair:
+ * its members, never its links.
+ */
+export interface OwnerlessOrganization {
+  id: number
+  name: string
+  slug: string | null
+  created_at: number
+  members: Member[]
+}
+
 /** An invitation not accepted or revoked yet; expired ones are listed too. */
 export interface Invitation {
   id: number
@@ -193,6 +205,12 @@ export interface ShortLink {
   updated_by: number | null
   deleted_at: number | null
   deleted_by: number | null
+  /** Unix seconds the link stops redirecting at; `null` for never. */
+  expires_at: number | null
+  /** Switched off by hand: it answers 410 like an expired link. */
+  disabled: boolean
+  /** Worked out by the server: disabled wins over expired. */
+  status: LinkStatus
   /** Clicks counted so far. */
   clicks: number
   /** Set while a site admin has taken the link down (ADR 0016). */
@@ -205,6 +223,9 @@ export interface LinkTakedown {
   /** Shown to the link's creator and the workspace's admins and owners only. */
   reason: string | null
 }
+
+/** `taken_down` wins over `disabled`, and `disabled` over `expired`. */
+export type LinkStatus = 'active' | 'expired' | 'disabled' | 'taken_down'
 
 /** A link's clicks over the last days, in UTC days (no visitor data is kept). */
 export interface LinkStats {
@@ -230,6 +251,8 @@ export interface LinkVersion {
   slug: string
   target_url: string
   title: string
+  expires_at: number | null
+  disabled: boolean
 }
 
 /** A new link; without a slug the server generates one. */
@@ -237,6 +260,9 @@ export interface CreateLinkInput {
   target_url: string
   slug?: string
   title?: string
+  /** Must be in the future; `null` (when updating) clears it. */
+  expires_at?: number | null
+  disabled?: boolean
 }
 
 export type UpdateLinkInput = Partial<CreateLinkInput>

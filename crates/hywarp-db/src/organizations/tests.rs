@@ -355,7 +355,12 @@ async fn members() {
                 .await
                 .unwrap()
         );
-        assert!(db.delete_user(cy.id, &by(&ada, NOW + 6)).await.unwrap());
+        assert!(
+            db.delete_user(cy.id, &by(&ada, NOW + 6))
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(
             !db.remove_member(acme.id, ada.id, &by(&ada, NOW + 7))
                 .await
@@ -731,6 +736,8 @@ async fn every_method_reports_failure() {
     );
     failed(db.remove_member(acme.id, ada.id, &change).await.map(drop));
     failed(db.member_history(acme.id).await.map(drop));
+    failed(db.ownerless_organizations().await.map(drop));
+    failed(db.appoint_owner(acme.id, ada.id, &change).await.map(drop));
     let new = NewInvitation {
         workspace_id: acme.id,
         email: "c@example.com",
@@ -1014,3 +1021,5 @@ async fn organization_writes_fail_as_a_whole() {
         }
     }
 }
+
+mod succession;

@@ -151,6 +151,10 @@ pub struct Link {
     pub deleted_at: Option<i64>,
     /// Who deleted it.
     pub deleted_by: Option<i64>,
+    /// Unix seconds it stops redirecting at; `None` for never.
+    pub expires_at: Option<i64>,
+    /// Unix seconds it was disabled at; `None` while enabled.
+    pub disabled_at: Option<i64>,
     /// Clicks counted so far (docs/adr/0013-click-statistics.md).
     pub clicks: i64,
     /// Unix seconds a site admin took it down at; `None` unless a takedown
@@ -158,6 +162,22 @@ pub struct Link {
     pub taken_down_at: Option<i64>,
     /// Why it was taken down.
     pub takedown_reason: Option<String>,
+}
+
+/// What the public redirect needs to know about a link.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct LinkTarget {
+    /// The link's ID.
+    pub id: i64,
+    /// Where it redirects.
+    pub target_url: String,
+    /// Unix seconds it stops redirecting at; `None` for never.
+    pub expires_at: Option<i64>,
+    /// Unix seconds it was disabled at; `None` while enabled.
+    pub disabled_at: Option<i64>,
+    /// Unix seconds a site admin took it down at; `None` unless a takedown
+    /// is in force (docs/adr/0016-abuse-controls.md).
+    pub taken_down_at: Option<i64>,
 }
 
 /// What creating a link needs, already checked.
@@ -171,6 +191,10 @@ pub struct NewLink<'a> {
     pub target_url: &'a str,
     /// Its title.
     pub title: &'a str,
+    /// When it stops redirecting, if ever.
+    pub expires_at: Option<i64>,
+    /// When it was disabled, if it starts disabled.
+    pub disabled_at: Option<i64>,
     /// When, and by whom.
     pub change: Change,
 }
@@ -184,6 +208,11 @@ pub struct LinkPatch<'a> {
     pub target_url: Option<&'a str>,
     /// New title.
     pub title: Option<&'a str>,
+    /// New expiry: `Some(None)` clears it.
+    pub expires_at: Option<Option<i64>>,
+    /// Disable (`true`) or enable (`false`) the link. Disabling a link
+    /// that is disabled already keeps the time it was first disabled.
+    pub disabled: Option<bool>,
 }
 
 /// One version of a link: its state after a change (ADR 0009).
@@ -203,13 +232,17 @@ pub struct LinkVersion {
     pub target_url: String,
     /// Title then.
     pub title: String,
+    /// Expiry then.
+    pub expires_at: Option<i64>,
+    /// When it was disabled, if it was then.
+    pub disabled_at: Option<i64>,
 }
 
 /// The columns of a [`Link`].
 macro_rules! link_columns {
     () => {
         "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
-         updated_by, deleted_at, deleted_by, \
+         updated_by, deleted_at, deleted_by, expires_at, disabled_at, \
          (SELECT COALESCE(CAST(SUM(clicks) AS BIGINT), 0) FROM link_clicks \
          WHERE link_id = links.id) AS clicks, \
          (SELECT t.created_at FROM link_takedowns t WHERE t.link_id = links.id \
@@ -307,7 +340,8 @@ impl Db {
             let mut tx = self.pool.begin().await?;
             sqlx::query(self.sql(
                 "INSERT INTO links (workspace_id, slug, target_url, title, created_at, updated_at, \
-                 created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 created_by, updated_by, expires_at, disabled_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             ))
             .bind(new.workspace_id)
             .bind(new.slug)
@@ -317,6 +351,8 @@ impl Db {
             .bind(new.change.at)
             .bind(new.change.by)
             .bind(new.change.by)
+            .bind(new.expires_at)
+            .bind(new.disabled_at)
             .execute(&mut *tx)
             .await?;
             // Read back by the unique slug, as users are.
@@ -348,20 +384,21 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// The ID and the destination of the live link with this slug, when its
-    /// workspace is live too, and whether a takedown is in force on it: the
-    /// public redirect.
-    pub async fn link_target(&self, slug: &str) -> Result<Option<(i64, String, bool)>, DbError> {
-        sqlx::query_as::<_, (i64, String, i64)>(self.sql(
-            "SELECT l.id, l.target_url, (SELECT COUNT(*) FROM link_takedowns t \
-             WHERE t.link_id = l.id AND t.deleted_at IS NULL) FROM links l \
-             JOIN workspaces w ON w.id = l.workspace_id \
+    /// The destination and state of the live link with this slug, when its
+    /// workspace is live too: the public redirect, in one query. The caller
+    /// decides from `taken_down_at`, `expires_at` and `disabled_at` whether
+    /// to redirect.
+    pub async fn link_target(&self, slug: &str) -> Result<Option<LinkTarget>, DbError> {
+        sqlx::query_as(self.sql(
+            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, \
+             (SELECT t.created_at FROM link_takedowns t WHERE t.link_id = l.id \
+             AND t.deleted_at IS NULL) AS taken_down_at \
+             FROM links l JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(slug)
         .fetch_optional(&self.pool)
         .await
-        .map(|row| row.map(|(id, target, takedowns)| (id, target, takedowns > 0)))
         .map_err(DbError::from)
     }
 
@@ -438,7 +475,8 @@ impl Db {
             .and_then(|rows| total.map(|total| (rows, total)))
     }
 
-    /// Applies `patch` to a live link; `None` when there is none,
+    /// Applies `patch` to a live link; `None` when there is none or a
+    /// takedown is in force on it (docs/adr/0016-abuse-controls.md),
     /// [`DbError::Conflict`] when another live link has the new slug.
     pub async fn update_link(
         &self,
@@ -450,20 +488,33 @@ impl Db {
             let mut tx = self.pool.begin().await?;
             let done = sqlx::query(self.sql(
                 "UPDATE links SET slug = COALESCE($1, slug), target_url = COALESCE($2, target_url), \
-                 title = COALESCE($3, title), updated_at = $4, updated_by = $5 \
-                 WHERE id = $6 AND deleted_at IS NULL",
+                 title = COALESCE($3, title), \
+                 expires_at = CASE WHEN $4 = 1 THEN $5 ELSE expires_at END, \
+                 disabled_at = CASE WHEN $6 = 1 THEN COALESCE(disabled_at, $7) \
+                 WHEN $8 = 1 THEN NULL ELSE disabled_at END, \
+                 updated_at = $9, updated_by = $10 \
+                 WHERE id = $11 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
+                 WHERE t.link_id = links.id AND t.deleted_at IS NULL)",
             ))
             .bind(patch.slug)
             .bind(patch.target_url)
             .bind(patch.title)
+            .bind(i64::from(patch.expires_at.is_some()))
+            .bind(patch.expires_at.flatten())
+            .bind(i64::from(patch.disabled == Some(true)))
+            .bind(change.at)
+            .bind(i64::from(patch.disabled == Some(false)))
             .bind(change.at)
             .bind(change.by)
             .bind(id)
             .execute(&mut *tx)
             .await?;
-            self.keep_link_version(&mut tx, id, "updated", change)
-                .await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            let updated = done.rows_affected() > 0;
+            if updated {
+                self.keep_link_version(&mut tx, id, "updated", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| updated)
         };
         match updated.await.map_err(DbError::from) {
             Ok(true) => self.link(id).await,
@@ -472,7 +523,8 @@ impl Db {
         }
     }
 
-    /// Deletes a live link softly; `false` when there is none.
+    /// Deletes a live link softly; `false` when there is none or a takedown
+    /// is in force on it.
     pub async fn delete_link(&self, id: i64, change: &Change) -> Result<bool, DbError> {
         let deleted = async {
             let mut tx = self.pool.begin().await?;
@@ -480,26 +532,35 @@ impl Db {
                 .await?;
             let done = sqlx::query(self.sql(
                 "UPDATE links SET deleted_at = $1, deleted_by = $2, deleted_id = id \
-                 WHERE id = $3 AND deleted_at IS NULL",
+                 WHERE id = $3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
+                 WHERE t.link_id = links.id AND t.deleted_at IS NULL)",
             ))
             .bind(change.at)
             .bind(change.by)
             .bind(id)
             .execute(&mut *tx)
             .await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            // Nothing deleted: the version kept above is undone too.
+            if done.rows_affected() > 0 {
+                tx.commit().await.map(|()| true)
+            } else {
+                tx.rollback().await.map(|()| false)
+            }
         };
         deleted.await.map_err(DbError::from)
     }
 
-    /// Restores a deleted link; `None` when there is no such deleted link,
+    /// Restores a deleted link; `None` when there is no such deleted link or
+    /// a takedown is in force on it,
     /// [`DbError::Conflict`] when a live link has taken its slug since.
     pub async fn restore_link(&self, id: i64, change: &Change) -> Result<Option<Link>, DbError> {
         let restored = async {
             let mut tx = self.pool.begin().await?;
             let done = sqlx::query(self.sql(
                 "UPDATE links SET deleted_at = NULL, deleted_by = NULL, deleted_id = 0, \
-                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL",
+                 updated_at = $1, updated_by = $2 WHERE id = $3 AND deleted_at IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM link_takedowns t WHERE t.link_id = links.id \
+                 AND t.deleted_at IS NULL)",
             ))
             .bind(change.at)
             .bind(change.by)
@@ -525,8 +586,8 @@ impl Db {
     /// Every version of a link, deleted or not, oldest first.
     pub async fn link_history(&self, id: i64) -> Result<Vec<LinkVersion>, DbError> {
         sqlx::query_as::<_, LinkVersion>(self.sql(
-            "SELECT version, change_type, changed_at, changed_by, slug, target_url, title \
-             FROM links_history WHERE link_id = $1 ORDER BY version",
+            "SELECT version, change_type, changed_at, changed_by, slug, target_url, title, \
+             expires_at, disabled_at FROM links_history WHERE link_id = $1 ORDER BY version",
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -545,9 +606,11 @@ impl Db {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(self.sql(
             "INSERT INTO links_history (link_id, version, change_type, changed_at, changed_by, \
-             workspace_id, slug, target_url, title) \
+             workspace_id, slug, target_url, title, \
+             expires_at, disabled_at) \
              SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM links_history WHERE link_id = $1), \
-             $2, $3, $4, workspace_id, slug, target_url, title FROM links \
+             $2, $3, $4, workspace_id, slug, target_url, title, expires_at, disabled_at \
+             FROM links \
              WHERE id = $5 AND deleted_at IS NULL",
         ))
         .bind(id)

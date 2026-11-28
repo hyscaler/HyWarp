@@ -20,7 +20,7 @@ use hywarp_db::{
 };
 use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::click_queue::Pending;
@@ -51,6 +51,12 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
 /// (docs/adr/0016-abuse-controls.md).
 fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link) -> Value {
     let ready = &authed.ready;
+    let status = hywarp_links::link_status(
+        link.taken_down_at,
+        link.expires_at,
+        link.disabled_at,
+        authed.now,
+    );
     let takedown = link.taken_down_at.map(|at| {
         let reason = role
             .can_change(link.created_by, authed.user.id)
@@ -71,6 +77,9 @@ fn link_json(authed: &Authed, role: WorkspaceRole, link: &Link) -> Value {
         "updated_by": link.updated_by,
         "deleted_at": link.deleted_at,
         "deleted_by": link.deleted_by,
+        "expires_at": link.expires_at,
+        "disabled": link.disabled_at.is_some(),
+        "status": status.as_str(),
         "clicks": link.clicks,
         "takedown": takedown,
     })
@@ -85,6 +94,8 @@ fn version_json(version: &LinkVersion) -> Value {
         "slug": version.slug,
         "target_url": version.target_url,
         "title": version.title,
+        "expires_at": version.expires_at,
+        "disabled": version.disabled_at.is_some(),
     })
 }
 
@@ -134,19 +145,28 @@ async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Link, Workspac
     Ok((link, role))
 }
 
-/// `403` unless the caller may change `link` in `role`; `409` while a
-/// takedown is in force on it, which only a site admin lifts.
+/// `403` unless the caller may change `link` in `role`.
 fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), ApiError> {
-    if !role.can_change(link.created_by, authed.user.id) {
+    if role.can_change(link.created_by, authed.user.id) {
+        Ok(())
+    } else {
         Err(ApiError::forbidden(
             "You can change only the links you created.",
         ))
-    } else if link.taken_down_at.is_some() {
-        Err(ApiError::conflict(
+    }
+}
+
+/// Why a write changed no link: `409` while a takedown is in force on it,
+/// which only a site admin lifts (the writes refuse such a link in the same
+/// statement, so a takedown landing after the checks still holds,
+/// docs/adr/0016-abuse-controls.md); `404` when it was deleted or restored
+/// in the meantime.
+async fn unwritten(authed: &Authed, id: i64) -> ApiError {
+    match authed.ready.db.link(id).await {
+        Ok(Some(link)) if link.taken_down_at.is_some() => ApiError::conflict(
             "A site admin took this link down. It cannot be changed until the takedown is lifted.",
-        ))
-    } else {
-        Ok(())
+        ),
+        _ => ApiError::not_found(),
     }
 }
 
@@ -288,11 +308,28 @@ pub(crate) async fn deleted(
     Ok(page_json(&authed, role, &links, total, number, per_page))
 }
 
+/// An optional field that may be `null`: `None` when absent, `Some(None)`
+/// when `null`, so a patch can tell "leave it" from "clear it".
+fn nullable<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(deserializer).map(Some)
+}
+
+/// `422` on `expires_at` unless `expires_at` is in the future at `now`.
+fn check_expiry(expires_at: i64, now: i64) -> Result<(), ApiError> {
+    if expires_at > now {
+        Ok(())
+    } else {
+        Err(ApiError::field("expires_at", "must be in the future"))
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Create {
     target_url: String,
     slug: Option<String>,
     title: Option<String>,
+    expires_at: Option<i64>,
+    disabled: Option<bool>,
 }
 
 /// `POST /api/v1/workspaces/{id}/links`: a new link, with the slug sent or
@@ -320,6 +357,9 @@ pub(crate) async fn create(
     )?;
     let target_url = target_url.unwrap_or_default();
     let title = title.unwrap_or_default();
+    if let Some(expires_at) = body.expires_at {
+        check_expiry(expires_at, authed.now)?;
+    }
     let key = format!("link:{}", authed.user.id);
     {
         let mut limiter = app.inner.link_limiter.lock().await;
@@ -328,7 +368,13 @@ pub(crate) async fn create(
             .map_err(ApiError::too_many)?;
         limiter.fail(&key, authed.now);
     }
-    let link = insert(&app, &authed, workspace_id, slug, &target_url, &title).await?;
+    let fresh = Fresh {
+        target_url: &target_url,
+        title: &title,
+        expires_at: body.expires_at,
+        disabled: body.disabled == Some(true),
+    };
+    let link = insert(&app, &authed, workspace_id, slug, &fresh).await?;
     record(&authed, "link.created", link.id).await;
     tracing::info!(
         by = authed.user.id,
@@ -339,14 +385,21 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, Json(link_json(&authed, role, &link))).into_response())
 }
 
+/// What a new link has besides its workspace and slug, checked.
+struct Fresh<'a> {
+    target_url: &'a str,
+    title: &'a str,
+    expires_at: Option<i64>,
+    disabled: bool,
+}
+
 /// Inserts a link with `slug`, or with a generated slug that is free.
 async fn insert(
     app: &App,
     authed: &Authed,
     workspace_id: i64,
     slug: Option<String>,
-    target_url: &str,
-    title: &str,
+    fresh: &Fresh<'_>,
 ) -> Result<Link, ApiError> {
     for _ in 0..ATTEMPTS {
         let candidate = match &slug {
@@ -359,8 +412,10 @@ async fn insert(
             .create_link(&NewLink {
                 workspace_id,
                 slug: &candidate,
-                target_url,
-                title,
+                target_url: fresh.target_url,
+                title: fresh.title,
+                expires_at: fresh.expires_at,
+                disabled_at: fresh.disabled.then_some(authed.now),
                 change: authed.change(),
             })
             .await;
@@ -387,10 +442,15 @@ pub(crate) struct Update {
     slug: Option<String>,
     target_url: Option<String>,
     title: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    expires_at: Option<Option<i64>>,
+    disabled: Option<bool>,
 }
 
 /// `PATCH /api/v1/links/{id}`: by its creator, or an admin or owner. An
-/// empty slug leaves the slug as it is.
+/// empty slug leaves the slug as it is; a `null` `expires_at` clears the
+/// expiry, and one that is sent must be in the future unless it is the
+/// expiry the link has already.
 pub(crate) async fn update(
     State(app): State<App>,
     authed: Authed,
@@ -410,10 +470,17 @@ pub(crate) async fn update(
         body.target_url.as_deref(),
         body.title.as_deref(),
     )?;
+    if let Some(expires_at) = body.expires_at.flatten()
+        && link.expires_at != Some(expires_at)
+    {
+        check_expiry(expires_at, authed.now)?;
+    }
     let patch = LinkPatch {
         slug: slug.as_deref(),
         target_url: target_url.as_deref(),
         title: title.as_deref(),
+        expires_at: body.expires_at,
+        disabled: body.disabled,
     };
     match authed
         .ready
@@ -426,8 +493,7 @@ pub(crate) async fn update(
             tracing::info!(by = authed.user.id, link_id = id, "link updated");
             Ok(Json(link_json(&authed, role, &link)).into_response())
         }
-        // Deleted in the meantime.
-        Ok(None) => Err(ApiError::not_found()),
+        Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::field("slug", "is taken, choose another")),
         Err(err) => Err(err.into()),
     }
@@ -439,7 +505,7 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
     let (link, role) = find(&authed, id, false).await?;
     may_change(&authed, &link, role)?;
     if !authed.ready.db.delete_link(id, &authed.change()).await? {
-        return Err(ApiError::not_found());
+        return Err(unwritten(&authed, id).await);
     }
     record(&authed, "link.deleted", id).await;
     tracing::info!(by = authed.user.id, link_id = id, "link deleted");
@@ -457,8 +523,7 @@ pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Respo
             tracing::info!(by = authed.user.id, link_id = id, "link restored");
             Ok(Json(link_json(&authed, role, &link)).into_response())
         }
-        // Restored in the meantime.
-        Ok(None) => Err(ApiError::not_found()),
+        Ok(None) => Err(unwritten(&authed, id).await),
         Err(DbError::Conflict) => Err(ApiError::conflict(
             "Another link has taken its slug since. Change that one first.",
         )),
@@ -549,6 +614,16 @@ pub(crate) async fn stats(
     .into_response())
 }
 
+/// `GET /api/v1/links/{id}/qr.svg`: the QR code of a live link's short URL
+/// as an SVG image, for every member (viewers too), others `404`. Private to
+/// the browser, and locked down so the image can run nothing if opened on
+/// its own.
+pub(crate) async fn qr(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (link, _) = find(&authed, id, false).await?;
+    let url = format!("{}/{}", authed.ready.config.server.link_base(), link.slug);
+    crate::qr::response(&url)
+}
+
 /// Every path outside the API: a short link's redirect, or the frontend.
 /// Only a `GET` or `HEAD` of a single path segment that could be a slug
 /// reaches the database; reserved names and files never do.
@@ -575,47 +650,33 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
         return other(req).await;
     };
     match ready.db.link_target(&slug).await {
-        Ok(Some((_, _, true))) => gone(),
-        Ok(Some((link_id, target, false))) => {
+        Ok(Some(found)) => {
+            let status = hywarp_links::link_status(
+                found.taken_down_at,
+                found.expires_at,
+                found.disabled_at,
+                app.now(),
+            );
+            // Taken-down, expired and disabled links count no click and
+            // show no target.
+            if status != hywarp_links::LinkStatus::Active {
+                return gone();
+            }
             match crate::abuse::blocklist(&app, &ready).await {
-                Ok(blocklist) if blocklist.blocks(&target) => return gone(),
+                Ok(blocklist) if blocklist.blocks(&found.target_url) => return gone(),
                 Ok(_) => {}
                 Err(err) => return err.into_response(),
             }
             app.inner.metrics.lock().await.redirected();
             // A `HEAD` asks what a `GET` would answer; nobody was sent.
             if req.method() == Method::GET {
-                count_click(&app, ready, link_id, req.headers()).await;
+                count_click(&app, ready, found.id, req.headers()).await;
             }
-            redirect(&target)
+            redirect(&found.target_url)
         }
         Ok(None) => other(req).await,
         Err(err) => ApiError::from(err).into_response(),
     }
-}
-
-/// `410 Gone` for a link that may not redirect: taken down by a site
-/// admin, or pointing at a blocked host (docs/adr/0016-abuse-controls.md).
-/// The target is never shown, and nothing is counted.
-fn gone() -> Response {
-    const PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-        <title>Link unavailable</title></head><body style=\"font-family: system-ui, \
-        sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem\">\
-        <h1>This link is unavailable</h1>\
-        <p>It was disabled for breaking the rules of this service.</p></body></html>";
-    (
-        StatusCode::GONE,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
-        PAGE,
-    )
-        .into_response()
 }
 
 /// Marks a request that came in on the short host and may only redirect.
@@ -679,6 +740,32 @@ async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap)
         bot,
     };
     app.inner.clicks.count(pending).await;
+}
+
+/// `410 Gone` with a small page and no target: the one answer for a link
+/// that has expired or been disabled (docs/adr/0015-link-expiry.md), or
+/// that a site admin took down or whose host is blocked
+/// (docs/adr/0016-abuse-controls.md). Never cached, so a change takes
+/// effect at once.
+pub(crate) fn gone() -> Response {
+    const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n\
+        <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+        <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n</head>\n\
+        <body style=\"font-family: sans-serif; margin: 4rem auto; max-width: 32rem; padding: 0 1rem\">\n\
+        <h1>This link is no longer available</h1>\n\
+        <p>It has expired or been turned off.</p>\n</body>\n</html>\n";
+    (
+        StatusCode::GONE,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        PAGE,
+    )
+        .into_response()
 }
 
 /// `302` to `target`, never cached, so a changed target takes effect at

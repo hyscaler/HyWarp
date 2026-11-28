@@ -22,7 +22,7 @@ A public URL shortener with self sign-up is used to hide phishing and malware be
 
 - **By slug**: a site admin takes down the live link with a slug, in whatever workspace, with a reason (1 to 500 characters). The takedown record keeps the link's ID, slug and target as they were, and shows the workspace's name. Nothing lists a workspace's links to a site admin, and the link routes still answer `404` to a non-member admin
 - **A taken-down link answers `410 Gone`** on the main and the short host, with no target and no click counted
-- **Its workspace sees it**: every member sees `takedown.taken_down_at` on the link; its creator and the workspace's Admins and Owners also see the reason. The link cannot be changed, deleted or restored while a takedown is in force (`409`), so its owners cannot edit it back on or free its slug; only a site admin lifts the takedown
+- **Its workspace sees it**: every member sees `status: "taken_down"` (which wins over `disabled` and `expired`, ADR 0015) and `takedown.taken_down_at` on the link; its creator and the workspace's Admins and Owners also see the reason. The link cannot be changed, deleted or restored while a takedown is in force (`409`), so its owners cannot edit it back on or free its slug; only a site admin lifts the takedown. The `UPDATE` statements themselves refuse a link with a takedown in force, so a takedown that lands between the handler's checks and the write still holds
 - **Lifting** is the takedown's soft delete; a lifted takedown can be put back in force, unless the link was taken down again since (`409`). At most one takedown per link is in force (a unique index on `link_id, deleted_id`)
 - **The redirect checks takedowns in the query it already runs**, a subquery on an indexed column, so no extra round trip
 
@@ -32,7 +32,7 @@ Both are records under ADR 0009: `created_at/updated_at`, `created_by/updated_by
 
 ### The 410 page
 
-One small HTML page from one function (`gone` in `hywarp-http/src/links.rs`), `Cache-Control: no-store`, saying the link is unavailable without saying why or where it went.
+The same page as expired and disabled links (ADR 0015), from one function (`gone` in `hywarp-http/src/links.rs`), `Cache-Control: no-store`, saying the link is unavailable without saying why or where it went.
 
 ## Consequences
 

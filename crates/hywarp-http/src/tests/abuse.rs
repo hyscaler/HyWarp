@@ -473,6 +473,7 @@ async fn takedowns() {
         ] {
             let link = client.call(Method::GET, &link_path, None).await.json();
             assert_eq!(link["takedown"]["taken_down_at"], START, "{which}");
+            assert_eq!(link["status"], "taken_down", "{which}");
             assert_eq!(link["takedown"]["reason"], reason, "{which}");
             let list = client
                 .call(
@@ -631,6 +632,30 @@ async fn takedowns() {
             audit.contains(&("takedown.restored".into(), target)),
             "{audit:?}"
         );
+
+        // A deleted link taken down meanwhile cannot be restored by its
+        // workspace.
+        admin.call(Method::DELETE, &one, None).await;
+        assert_eq!(
+            bob.call(Method::DELETE, &link_path, None).await.status,
+            StatusCode::NO_CONTENT,
+            "{which}"
+        );
+        let back = admin
+            .call(Method::POST, &format!("{one}/restore"), None)
+            .await;
+        assert_eq!(back.status, StatusCode::OK, "{which}");
+        let restore = bob
+            .call(Method::POST, &format!("{link_path}/restore"), None)
+            .await;
+        let detail = problem(&restore, StatusCode::CONFLICT)["detail"].clone();
+        assert!(
+            detail
+                .as_str()
+                .unwrap()
+                .starts_with("A site admin took this link down."),
+            "{detail}"
+        );
     }
 }
 
@@ -652,6 +677,8 @@ async fn stocked() -> (World, Client) {
             slug,
             target_url: "https://e.example",
             title: "",
+            expires_at: None,
+            disabled_at: None,
             change,
         })
         .await

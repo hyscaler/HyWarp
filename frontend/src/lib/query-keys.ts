@@ -8,6 +8,8 @@ export const queryKeys = {
   deletedUsers: (page: number, perPage: number) =>
     ['users', 'deleted', { page, perPage }] as const,
   userHistory: (id: number) => ['users', id, 'history'] as const,
+  /** Under `users`: deleting or restoring a user changes it. */
+  ownerlessOrganizations: ['users', 'ownerless-organizations'] as const,
   tokens: ['tokens'] as const,
   myTokens: ['tokens', 'mine'] as const,
   allTokens: ['tokens', 'all'] as const,

@@ -6,7 +6,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
+import type { LinkStatus, Page, ShortLink, WorkspaceRole } from '@/api/types'
 import { formatTimestamp } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
@@ -39,9 +39,20 @@ type Props = {
   onDelete: (link: ShortLink) => void
   onHistory: (link: ShortLink) => void
   onStats: (link: ShortLink) => void
+  onQr: (link: ShortLink) => void
 }
 
-const COLUMNS = 6
+const COLUMNS = 7
+
+const STATUS_BADGES: Record<
+  LinkStatus,
+  { label: string; variant: 'secondary' | 'outline' | 'destructive' }
+> = {
+  active: { label: 'Active', variant: 'secondary' },
+  expired: { label: 'Expired', variant: 'outline' },
+  disabled: { label: 'Disabled', variant: 'destructive' },
+  taken_down: { label: 'Taken down', variant: 'destructive' },
+}
 
 function copy(link: ShortLink) {
   navigator.clipboard.writeText(link.short_url).then(
@@ -61,6 +72,7 @@ export function LinksTable({
   onDelete,
   onHistory,
   onStats,
+  onQr,
 }: Props) {
   const me = useCurrentUser()
   const totalPages = page
@@ -81,20 +93,13 @@ export function LinksTable({
   } else {
     body = page.items.map((link) => {
       // A takedown is lifted only by a site admin (ADR 0016).
-      const changeable = canChangeLink(role, link, me?.id) && !link.takedown
+      const changeable =
+        canChangeLink(role, link, me?.id) && link.status !== 'taken_down'
       return (
         <TableRow key={link.id}>
           <TableCell>
             <div className='flex items-center gap-1'>
               <span className='font-mono font-medium'>{link.slug}</span>
-              {link.takedown && (
-                <Badge
-                  variant='destructive'
-                  title={link.takedown.reason ?? undefined}
-                >
-                  Taken down
-                </Badge>
-              )}
               <Button
                 variant='ghost'
                 size='icon'
@@ -129,6 +134,17 @@ export function LinksTable({
               <ExternalLink className='size-3 shrink-0' />
             </a>
           </TableCell>
+          <TableCell>
+            <Badge variant={STATUS_BADGES[link.status].variant}>
+              {STATUS_BADGES[link.status].label}
+            </Badge>
+            {link.expires_at !== null && (
+              <div className='text-xs text-nowrap text-muted-foreground'>
+                {link.status === 'expired' ? 'Expired ' : 'Expires '}
+                {formatTimestamp(link.expires_at)}
+              </div>
+            )}
+          </TableCell>
           <TableCell className='text-end tabular-nums'>
             {link.clicks.toLocaleString()}
           </TableCell>
@@ -159,6 +175,9 @@ export function LinksTable({
                 <DropdownMenuItem onClick={() => onStats(link)}>
                   Statistics
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onQr(link)}>
+                  QR code
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onHistory(link)}>
                   History
                 </DropdownMenuItem>
@@ -186,6 +205,7 @@ export function LinksTable({
             <TableRow>
               <TableHead>Short link</TableHead>
               <TableHead>Destination</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead className='text-end'>Clicks</TableHead>
               <TableHead>Created</TableHead>
               <TableHead>Changed</TableHead>

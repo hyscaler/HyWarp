@@ -47,6 +47,8 @@ fn new_link<'a>(
         slug,
         target_url: target,
         title: "",
+        expires_at: None,
+        disabled_at: None,
         change,
     }
 }
@@ -199,6 +201,8 @@ async fn links() {
                 updated_by: Some(ada.id),
                 deleted_at: None,
                 deleted_by: None,
+                expires_at: None,
+                disabled_at: None,
                 clicks: 0,
                 taken_down_at: None,
                 takedown_reason: None,
@@ -230,7 +234,13 @@ async fn links() {
         assert_eq!(db.link(-1).await.unwrap(), None);
         assert_eq!(
             db.link_target("Launch").await.unwrap(),
-            Some((launch.id, "https://example.com/launch".into(), false)),
+            Some(LinkTarget {
+                id: launch.id,
+                target_url: "https://example.com/launch".into(),
+                expires_at: None,
+                disabled_at: None,
+                taken_down_at: None,
+            }),
             "{which}"
         );
         assert_eq!(db.link_target("LAUNCH").await.unwrap(), None, "{which}");
@@ -274,6 +284,7 @@ async fn links() {
             slug: Some("go"),
             target_url: Some("https://example.com/new"),
             title: Some(""),
+            ..LinkPatch::default()
         };
         let updated = db
             .update_link(launch.id, &patch, &by(&bob, NOW + 10))
@@ -362,7 +373,7 @@ async fn links() {
             db.link_target("go")
                 .await
                 .unwrap()
-                .map(|(_, target, _)| target),
+                .map(|found| found.target_url),
             Some("https://example.com/new".into())
         );
         assert_eq!(
@@ -560,5 +571,145 @@ async fn link_writes_fail_as_a_whole() {
                 "{step}"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn links_expire_and_are_disabled() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+
+        // An expiry set on creation, in the link, the redirect lookup and
+        // its first version.
+        let made = db
+            .create_link(&NewLink {
+                expires_at: Some(NOW + 100),
+                ..new_link(&mine, "go", "https://example.com", by(&ada, NOW))
+            })
+            .await
+            .unwrap();
+        assert_eq!((made.expires_at, made.disabled_at), (Some(NOW + 100), None));
+        let found = db.link_target("go").await.unwrap().unwrap();
+        assert_eq!(
+            (found.expires_at, found.disabled_at),
+            (Some(NOW + 100), None)
+        );
+
+        // A link can start disabled.
+        let off = db
+            .create_link(&NewLink {
+                disabled_at: Some(NOW),
+                ..new_link(&mine, "off", "https://example.com", by(&ada, NOW))
+            })
+            .await
+            .unwrap();
+        assert_eq!((off.expires_at, off.disabled_at), (None, Some(NOW)));
+
+        // Fields left out stay as they are, including the expiry.
+        let same = db
+            .update_link(made.id, &LinkPatch::default(), &by(&ada, NOW + 1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((same.expires_at, same.disabled_at), (Some(NOW + 100), None));
+
+        // Disabling records when; disabling again keeps the first time;
+        // an expiry sent changes only the expiry.
+        let off = LinkPatch {
+            disabled: Some(true),
+            ..LinkPatch::default()
+        };
+        let disabled = db
+            .update_link(made.id, &off, &by(&ada, NOW + 2))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (disabled.expires_at, disabled.disabled_at),
+            (Some(NOW + 100), Some(NOW + 2)),
+            "{which}"
+        );
+        let again = db
+            .update_link(made.id, &off, &by(&ada, NOW + 3))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.disabled_at, Some(NOW + 2), "{which}");
+        let moved = db
+            .update_link(
+                made.id,
+                &LinkPatch {
+                    expires_at: Some(Some(NOW + 200)),
+                    ..LinkPatch::default()
+                },
+                &by(&ada, NOW + 4),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (moved.expires_at, moved.disabled_at),
+            (Some(NOW + 200), Some(NOW + 2)),
+            "{which}"
+        );
+
+        // Enabling and clearing the expiry.
+        let cleared = db
+            .update_link(
+                made.id,
+                &LinkPatch {
+                    expires_at: Some(None),
+                    disabled: Some(false),
+                    ..LinkPatch::default()
+                },
+                &by(&ada, NOW + 5),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (cleared.expires_at, cleared.disabled_at),
+            (None, None),
+            "{which}"
+        );
+        // Enabling a link that is enabled changes nothing.
+        let on = db
+            .update_link(
+                made.id,
+                &LinkPatch {
+                    disabled: Some(false),
+                    ..LinkPatch::default()
+                },
+                &by(&ada, NOW + 6),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(on.disabled_at, None, "{which}");
+
+        // Every version kept both.
+        let versions: Vec<(Option<i64>, Option<i64>)> = db
+            .link_history(made.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|v| (v.expires_at, v.disabled_at))
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                (Some(NOW + 100), None),
+                (Some(NOW + 100), None),
+                (Some(NOW + 100), Some(NOW + 2)),
+                (Some(NOW + 100), Some(NOW + 2)),
+                (Some(NOW + 200), Some(NOW + 2)),
+                (None, None),
+                (None, None),
+            ],
+            "{which}"
+        );
     }
 }

@@ -4,7 +4,8 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { useDeleteUser } from '@/hooks/use-users'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 
-const AFTERWARDS = 'An admin can restore the account later.'
+const AFTERWARDS =
+  'An admin can restore the account later. An organization they are the only owner of passes to its longest-standing admin or member, or is deleted when nobody else is in it.'
 
 export function UserDeleteDialog({
   user,

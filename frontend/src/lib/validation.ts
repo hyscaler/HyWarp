@@ -194,6 +194,9 @@ export const linkSchema = z.object({
     .string()
     .trim()
     .max(TITLE_MAX, `Use at most ${TITLE_MAX} characters.`),
+  /** A `datetime-local` value, or empty for never. */
+  expires_at: z.string(),
+  disabled: z.boolean(),
 })
 
 /** Mirrors crates/hywarp-links and the abuse routes (ADR 0016). */

@@ -30,6 +30,14 @@ fn label(test: &TestDb) -> String {
     format!("{:?}", test.db.backend().kind())
 }
 
+/// What the redirect sees of the live link with `slug`: its ID, target and
+/// whether it is taken down.
+async fn target(db: &Db, slug: &str) -> Result<Option<(i64, String, bool)>, DbError> {
+    db.link_target(slug)
+        .await
+        .map(|found| found.map(|t| (t.id, t.target_url, t.taken_down_at.is_some())))
+}
+
 /// A link in `user`'s personal workspace.
 async fn link(db: &Db, user: &User, slug: &'static str) -> Link {
     let workspace = db.workspaces(user.id).await.unwrap().remove(0);
@@ -38,6 +46,8 @@ async fn link(db: &Db, user: &User, slug: &'static str) -> Link {
         slug,
         target_url: "https://evil.example/x",
         title: "",
+        expires_at: None,
+        disabled_at: None,
         change: by(user, NOW),
     })
     .await
@@ -181,7 +191,7 @@ async fn takedowns() {
         let go = link(db, &ada, "go").await;
         let other = link(db, &ada, "other").await;
         assert_eq!(
-            db.link_target("go").await.unwrap(),
+            target(db, "go").await.unwrap(),
             Some((go.id, go.target_url.clone(), false))
         );
 
@@ -229,8 +239,35 @@ async fn takedowns() {
             "{which}"
         );
         assert_eq!(
-            db.link_target("go").await.unwrap(),
+            target(db, "go").await.unwrap(),
             Some((go.id, go.target_url.clone(), true))
+        );
+        // Its workspace cannot change or delete it, whatever it checked
+        // before: the writes refuse it themselves, and keep no version.
+        let versions = db.link_history(go.id).await.unwrap().len();
+        let patch = crate::LinkPatch {
+            disabled: Some(true),
+            ..crate::LinkPatch::default()
+        };
+        assert_eq!(
+            db.update_link(go.id, &patch, &by(&ada, NOW)).await.unwrap(),
+            None,
+            "{which}"
+        );
+        assert!(
+            !db.delete_link(go.id, &by(&ada, NOW)).await.unwrap(),
+            "{which}"
+        );
+        assert_eq!(
+            db.link_history(go.id).await.unwrap().len(),
+            versions,
+            "{which}"
+        );
+        let unchanged = db.link(go.id).await.unwrap().unwrap();
+        assert_eq!(
+            (unchanged.deleted_at, unchanged.disabled_at),
+            (None, None),
+            "{which}"
         );
         let second = db
             .create_takedown("other", "spam", &by(&ada, NOW + 2))
@@ -265,7 +302,7 @@ async fn takedowns() {
         let shown = db.link(go.id).await.unwrap().unwrap();
         assert_eq!((shown.taken_down_at, shown.takedown_reason), (None, None));
         assert_eq!(
-            db.link_target("go").await.unwrap(),
+            target(db, "go").await.unwrap(),
             Some((go.id, go.target_url.clone(), false))
         );
 
@@ -305,7 +342,7 @@ async fn takedowns() {
         );
         assert_eq!(db.restore_takedown(-1, &by(&ada, NOW)).await.unwrap(), None);
         assert_eq!(
-            db.link_target("go").await.unwrap().map(|(_, _, down)| down),
+            target(db, "go").await.unwrap().map(|(_, _, down)| down),
             Some(true)
         );
 
@@ -348,6 +385,32 @@ async fn takedowns() {
                 .await
                 .unwrap(),
             None
+        );
+        // Nor restored while a takedown is in force on it.
+        db.restore_takedown(second.id, &by(&ada, NOW))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            db.restore_link(other.id, &by(&ada, NOW)).await.unwrap(),
+            None,
+            "{which}"
+        );
+        assert!(
+            db.link(other.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .deleted_at
+                .is_some()
+        );
+        assert!(db.lift_takedown(second.id, &by(&ada, NOW)).await.unwrap());
+        assert!(
+            db.restore_link(other.id, &by(&ada, NOW))
+                .await
+                .unwrap()
+                .is_some(),
+            "{which}"
         );
     }
 }
@@ -514,7 +577,7 @@ async fn takedown_writes_fail_as_a_whole() {
         assert_eq!(failed, failing, "{step}: {results:?}");
         db.execute_raw_for_tests("DROP TRIGGER f").await;
         let down = |slug: &'static str| async move {
-            db.link_target(slug).await.unwrap().map(|(_, _, down)| down)
+            target(db, slug).await.unwrap().map(|(_, _, down)| down)
         };
         assert_eq!(down("new").await, Some(!failing.contains(&0)), "{step}");
         assert_eq!(down("live").await, Some(failing.contains(&1)), "{step}");
