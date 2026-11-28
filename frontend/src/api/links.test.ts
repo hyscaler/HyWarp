@@ -24,7 +24,7 @@ describe('linksApi', () => {
     await linksApi.list(4, { q: ' Launch post ', page: 2.7, perPage: 500 })
     await linksApi.list(4, { q: '  ', page: -1, perPage: 0 })
     await linksApi.create(4, { target_url: 'https://e.com', slug: 'go' })
-    await linksApi.update(1, { title: 'New' })
+    await linksApi.update(1, { title: 'New', expires_at: null, disabled: true })
     await linksApi.remove(1)
     await linksApi.deleted(4, 1, 10)
     await linksApi.restore(1)
@@ -52,6 +52,10 @@ describe('linksApi', () => {
       '/api/v1/links/7/qr.svg?v=1700000000'
     )
     expect(calls[3]?.body).toEqual({ target_url: 'https://e.com', slug: 'go' })
-    expect(calls[4]?.body).toEqual({ title: 'New' })
+    expect(calls[4]?.body).toEqual({
+      title: 'New',
+      expires_at: null,
+      disabled: true,
+    })
   })
 })

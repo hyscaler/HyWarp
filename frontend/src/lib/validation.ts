@@ -194,6 +194,9 @@ export const linkSchema = z.object({
     .string()
     .trim()
     .max(TITLE_MAX, `Use at most ${TITLE_MAX} characters.`),
+  /** A `datetime-local` value, or empty for never. */
+  expires_at: z.string(),
+  disabled: z.boolean(),
 })
 
 export type SignInValues = z.infer<typeof signInSchema>

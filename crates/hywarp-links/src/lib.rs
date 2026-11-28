@@ -310,5 +310,39 @@ pub fn day_of(unix_seconds: i64) -> i64 {
     unix_seconds.div_euclid(86_400)
 }
 
+/// Whether a link redirects (docs/adr/0015-link-expiry.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkStatus {
+    /// It redirects.
+    Active,
+    /// Its expiry has passed.
+    Expired,
+    /// Someone switched it off.
+    Disabled,
+}
+
+impl LinkStatus {
+    /// The name the API uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkStatus::Active => "active",
+            LinkStatus::Expired => "expired",
+            LinkStatus::Disabled => "disabled",
+        }
+    }
+}
+
+/// The status of a link at `now` (Unix seconds): disabled wins over
+/// expired, and a link expires at the second its `expires_at` names.
+pub fn link_status(expires_at: Option<i64>, disabled_at: Option<i64>, now: i64) -> LinkStatus {
+    if disabled_at.is_some() {
+        LinkStatus::Disabled
+    } else if expires_at.is_some_and(|expires_at| expires_at <= now) {
+        LinkStatus::Expired
+    } else {
+        LinkStatus::Active
+    }
+}
+
 #[cfg(test)]
 mod tests;

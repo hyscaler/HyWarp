@@ -348,3 +348,27 @@ fn days() {
     let _ = day_label(i64::MAX);
     let _ = day_label(i64::MIN);
 }
+
+#[test]
+fn statuses() {
+    let now = 1_700_000_000;
+    // Expired at the second it names, not before.
+    for (expires_at, disabled_at, status) in [
+        (None, None, LinkStatus::Active),
+        (Some(now + 1), None, LinkStatus::Active),
+        (Some(now), None, LinkStatus::Expired),
+        (Some(now - 1), None, LinkStatus::Expired),
+        (None, Some(now - 5), LinkStatus::Disabled),
+        (Some(now + 1), Some(now - 5), LinkStatus::Disabled),
+        (Some(now - 1), Some(now - 5), LinkStatus::Disabled),
+    ] {
+        assert_eq!(link_status(expires_at, disabled_at, now), status);
+    }
+    for (status, name) in [
+        (LinkStatus::Active, "active"),
+        (LinkStatus::Expired, "expired"),
+        (LinkStatus::Disabled, "disabled"),
+    ] {
+        assert_eq!(status.as_str(), name);
+    }
+}

@@ -286,7 +286,13 @@ describe('organization schemas', () => {
 })
 
 describe('linkSchema', () => {
-  const valid = { target_url: ' https://example.com/a ', slug: '', title: '' }
+  const valid = {
+    target_url: ' https://example.com/a ',
+    slug: '',
+    title: '',
+    expires_at: '',
+    disabled: false,
+  }
 
   it('takes an http or https target, trimmed', () => {
     const parsed = linkSchema.parse(valid)

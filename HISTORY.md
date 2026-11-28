@@ -2,6 +2,10 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: Link expiry and disabling
+
+- A link can carry an expiry and be switched off ([ADR 0015](docs/adr/0015-link-expiry.md)): both answer `410 Gone` with a small page that never names the target, on the main and the short host, `GET` and `HEAD`, count no click, and keep the slug (an expired link stays owned, so nobody else can take an address people still have). Status (`active`, `expired`, `disabled`) is derived by one pure function, so the redirect and the JSON agree, and the redirect is still one query. Migration 0009 adds `expires_at` and `disabled_at` to `links` and `links_history`. The dashboard shows a status badge and the link dialog has an expiry picker and a Disabled switch
+
 ## 2026-11-28: QR codes for short links
 
 - `GET /api/v1/links/{id}/qr.svg` draws a live link's short URL as an SVG QR code with the pure Rust `qrcode` crate (SVG rendering only, no image dependencies), for every member and `404` for others. The response sets `Cache-Control: private` and its own locked down `Content-Security-Policy`, so the security headers middleware now keeps headers a handler already set. The Links page has a QR code action with a preview and SVG and PNG downloads (the PNG is drawn client-side on a canvas)
