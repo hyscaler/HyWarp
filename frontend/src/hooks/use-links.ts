@@ -103,3 +103,8 @@ export function useDeleteLink() {
 export function useRestoreLink() {
   return useLinksMutation((id: number) => linksApi.restore(id))
 }
+
+/** Imports a CSV file of links into a workspace, all of them or none. */
+export function useImportLinks(workspaceId: number) {
+  return useLinksMutation((file: Blob) => linksApi.importCsv(workspaceId, file))
+}

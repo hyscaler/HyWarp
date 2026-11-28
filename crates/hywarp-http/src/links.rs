@@ -33,7 +33,7 @@ const TITLE_MAX: usize = 200;
 
 /// Generated slugs tried before giving up. With 32^7 slugs a second try is
 /// already rare.
-const ATTEMPTS: usize = 3;
+pub(crate) const ATTEMPTS: usize = 3;
 
 pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
     json!({
@@ -198,15 +198,15 @@ async fn record(authed: &Authed, action: &str, id: i64) {
 }
 
 /// A link's fields as sent, checked; `None` for a field not sent.
-struct Checked {
-    slug: Option<String>,
-    target_url: Option<String>,
-    title: Option<String>,
+pub(crate) struct Checked {
+    pub(crate) slug: Option<String>,
+    pub(crate) target_url: Option<String>,
+    pub(crate) title: Option<String>,
 }
 
 /// Checks the fields sent. An empty slug counts as not sent: one is
 /// generated, or the slug stays as it is.
-fn check(
+pub(crate) fn check(
     ready: &Ready,
     blocklist: &Blocklist,
     slug: Option<&str>,

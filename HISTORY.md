@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-28: CSV import and export of links
+
+- `GET` and `POST /api/v1/workspaces/{id}/links.csv` ([ADR 0018](docs/adr/0018-csv-import-export.md)): the export is every member's, with cells a spreadsheet would run as formulas prefixed with `'`; the import is for Members and up, reads columns by header, checks every row by the create path's rules (slugs unique within the file too), and creates every link with its history in one transaction or none, answering `422` with per-row errors. 1 MiB and 5000 rows at most, every row counted against `LINK_CREATE_PER_HOUR`, one `link.imported` audit event
+- The RFC 4180 reader and writer are our own, in `hywarp-links` with no dependency, with a `csv` fuzz target that checks the round trip; `hywarp-links` also gained `utc_label` and `parse_utc`
+- The export has a `status` column (`active`, `expired`, `disabled`, `taken_down`) that the import ignores, and every imported row goes through the blocked-host check of single link creation ([ADR 0016](docs/adr/0016-abuse-controls.md))
+- The Links page has Export and Import buttons; the import dialog lists the rows to fix
+
 ## 2026-11-28: Tags
 
 - Links carry tags ([ADR 0017](docs/adr/0017-tags.md)). A tag belongs to one workspace, is unique among its live tags without regard to case (a stored lower-case `name_key` under a unique index, portable to every engine) and is a full record: soft delete, restore and `tags_history`. The join table `link_tags` is the one light exception: it has no history of its own, since every version of a link in `links_history` now keeps the names it had, written in the same transaction. A deleted tag keeps its rows and is only hidden, so a restore brings it back to the same links. Migration 0011, a `tags` fuzz target for the name rules, `?tag=` on the link list, and tag chips, a filter, a tag input and a management dialog in the dashboard

@@ -23,6 +23,7 @@ mod email;
 mod faults;
 mod history;
 mod links;
+mod links_csv;
 mod metrics;
 mod organizations;
 mod policy;
@@ -40,21 +41,35 @@ pub(crate) const PASSWORD: &str = "correct horse battery";
 
 /// A clock tests move by hand, and randomness they can turn off or fix at
 /// zeros.
-pub(crate) struct TestClock(Arc<AtomicI64>, Arc<AtomicBool>, Arc<AtomicBool>);
+pub(crate) struct TestClock(
+    Arc<AtomicI64>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<AtomicI64>,
+);
 
 impl TestClock {
     pub(crate) fn new() -> (TestClock, Runtime) {
         let now = Arc::new(AtomicI64::new(START));
         let broken = Arc::new(AtomicBool::new(false));
         let zeros = Arc::new(AtomicBool::new(false));
-        let (seen, off, fixed) = (now.clone(), broken.clone(), zeros.clone());
+        // Below zero: off; otherwise the byte every buffer is filled with
+        // next, one more each time.
+        let counting = Arc::new(AtomicI64::new(-1));
+        let (seen, off, fixed, count) =
+            (now.clone(), broken.clone(), zeros.clone(), counting.clone());
         let runtime = Runtime {
             clock: Arc::new(move || seen.load(Ordering::SeqCst)),
             random: Arc::new(move |buf| {
+                let next = count.load(Ordering::SeqCst);
                 if off.load(Ordering::SeqCst) {
                     Err(hywarp_auth::CryptoError::Randomness)
                 } else if fixed.load(Ordering::SeqCst) {
                     buf.fill(0);
+                    Ok(())
+                } else if next >= 0 {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    buf.fill(u8::try_from(next % 256).unwrap());
                     Ok(())
                 } else {
                     hywarp_auth::fill_random(buf)
@@ -62,7 +77,13 @@ impl TestClock {
             }),
             totp_policy: TotpPolicy::Optional,
         };
-        (TestClock(now, broken, zeros), runtime)
+        (TestClock(now, broken, zeros, counting), runtime)
+    }
+
+    /// Every buffer of random bytes is one byte repeated from now on: 0,
+    /// then 1, and so on.
+    pub(crate) fn count_randomness(&self) {
+        self.3.store(0, Ordering::SeqCst);
     }
 
     pub(crate) fn break_randomness(&self) {
@@ -132,6 +153,18 @@ impl Client {
         body: Option<Value>,
         extra: &[(&str, &str)],
     ) -> Answer {
+        let body = body.map(|body| ("application/json", body.to_string().into_bytes()));
+        self.send(method, path, body, extra).await
+    }
+
+    /// A call with a body of any type, as `(content type, bytes)`.
+    pub(crate) async fn send(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<(&str, Vec<u8>)>,
+        extra: &[(&str, &str)],
+    ) -> Answer {
         let mut builder = Request::builder().method(method).uri(path);
         if !self.cookies.is_empty() {
             let cookie = self
@@ -149,9 +182,9 @@ impl Client {
             builder = builder.header(*name, *value);
         }
         let body = match body {
-            Some(body) => {
-                builder = builder.header(header::CONTENT_TYPE, "application/json");
-                AxumBody::from(body.to_string())
+            Some((content_type, bytes)) => {
+                builder = builder.header(header::CONTENT_TYPE, content_type);
+                AxumBody::from(bytes)
             }
             None => AxumBody::empty(),
         };

@@ -37,6 +37,7 @@ mod email;
 mod error;
 mod limiter;
 mod links;
+mod links_csv;
 mod metrics;
 mod organizations;
 mod qr;
@@ -52,7 +53,8 @@ use limiter::Limiter;
 /// The application's display name, for TOTP labels.
 pub const APP_NAME: &str = "HyWarp";
 
-/// Largest accepted request body: the API only takes small JSON.
+/// Largest accepted request body: the API only takes small JSON, except
+/// the CSV of a link import, which has its own limit.
 pub const BODY_LIMIT: usize = 64 * 1024;
 
 /// A source of Unix seconds, replaceable in tests.
@@ -579,6 +581,13 @@ pub fn router(app: App) -> Router {
             get(links::list).post(links::create),
         )
         .route("/workspaces/{id}/links/deleted", get(links::deleted))
+        // The one route that takes more than small JSON: a CSV file.
+        .route(
+            "/workspaces/{id}/links.csv",
+            get(links_csv::export)
+                .post(links_csv::import)
+                .layer(DefaultBodyLimit::max(links_csv::BODY_MAX)),
+        )
         .route(
             "/links/{id}",
             get(links::get_one)

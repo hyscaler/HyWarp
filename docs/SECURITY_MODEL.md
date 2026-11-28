@@ -27,7 +27,8 @@ Security is the first priority (ADR 0005). When it conflicts with convenience, s
 | CSRF | A separate 32-byte token per session, returned at sign-in and required in `X-CSRF-Token` on every unsafe method, compared in constant time |
 | Rate limits | Per 15 minutes: 20 failed logins per address, 5 per account, 5 wrong TOTP codes per pending login, 5 wrong setup secrets per address |
 | Short domain | With `SHORT_URL` set, the short host answers only slug redirects and `/healthz` (everything else `404`, no cookies), and targets may not point at it or at the application (ADR 0014) |
-| Link creation | At most `LINK_CREATE_PER_HOUR` (default 120) links per user per hour, by session and API tokens together, against spam from self sign-ups |
+| Link creation | At most `LINK_CREATE_PER_HOUR` (default 120) links per user per hour, by session and API tokens together, against spam from self sign-ups; every row of a CSV import counts |
+| CSV import and export | ADR 0018. The import is parsed by our own RFC 4180 reader (fuzzed), capped at 1 MiB and 5000 rows, checks every row by the create path's rules (blocked hosts included), and creates all or nothing in one transaction; its errors name rows and columns and never echo the file. The export puts `'` before any cell a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab, carriage return) |
 | Abuse controls | Site admins block target hosts (with every subdomain) and take down single links by slug (ADR 0016). A blocked target is refused on create and update; a blocked or taken-down link answers `410` on every host, never showing its target. The blocklist is held in memory and reloaded after each change, so redirects do not query it. A takedown shows the admin only that link's slug, target and workspace name; its owners see the reason and cannot change, delete or restore the link until an admin lifts it |
 | Sign-up | Every attempt counts: 5 per address per 15 minutes. New accounts are members. Without SMTP a taken email answers `409`, which tells the address is registered; with SMTP every sign-up answers `202` alike and the account confirms its email before signing in, unless it carries an invitation for that email (the link proved the address) |
 | Organizations | Every organization route checks live membership and role on the server; non-members, site admins included, get `404` (ADR 0011, ADR 0012). The one site admin action makes an existing member Owner of an organization that has none, refuses while it has one, and shows no links. Only Owners grant Owner or touch an Owner, and the last Owner stays |
@@ -47,7 +48,7 @@ Security is the first priority (ADR 0005). When it conflicts with convenience, s
 
 - Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS
 - API responses are `Cache-Control: no-store`
-- Request bodies are limited to 64 KiB
+- Request bodies are limited to 64 KiB, except a CSV link import (1 MiB, that route only)
 - `X-Forwarded-For` is trusted only with `BEHIND_PROXY=true`
 - Errors never include internal detail; a `500` is logged on the server and answered generically
 

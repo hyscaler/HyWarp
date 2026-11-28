@@ -13,6 +13,7 @@ import {
   useCreateLink,
   useDeletedLinks,
   useDeleteLink,
+  useImportLinks,
   useLinkHistory,
   useLinkStats,
   useLinks,
@@ -99,7 +100,8 @@ describe('link hooks', () => {
       jsonResponse(link, 201),
       jsonResponse(link),
       noContent(),
-      jsonResponse(link)
+      jsonResponse(link),
+      jsonResponse({ created: 1 }, 201)
     )
     const wrapper = wrapperFor(queryClient)
     const create = renderHook(() => useCreateLink(4), { wrapper })
@@ -117,6 +119,12 @@ describe('link hooks', () => {
     await act(() => remove.result.current.mutateAsync(7))
     const restore = renderHook(() => useRestoreLink(), { wrapper })
     await act(() => restore.result.current.mutateAsync(7))
+    queryClient.setQueryData(key, page)
+    const imported = renderHook(() => useImportLinks(4), { wrapper })
+    await act(() =>
+      imported.result.current.mutateAsync(new Blob(['target_url\n']))
+    )
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
     expect(
       fetch.mock.calls.map((_, i) => [
         callOf(fetch, i).init.method,
@@ -127,6 +135,7 @@ describe('link hooks', () => {
       ['PATCH', '/api/v1/links/7'],
       ['DELETE', '/api/v1/links/7'],
       ['POST', '/api/v1/links/7/restore'],
+      ['POST', '/api/v1/workspaces/4/links.csv'],
     ])
   })
 })

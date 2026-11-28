@@ -206,6 +206,16 @@ pub struct NewLink<'a> {
     pub change: Change,
 }
 
+/// What [`Db::import_links`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Imported {
+    /// Every link was created; here they are, in order.
+    Created(Vec<Link>),
+    /// Nothing was created: live links have the slugs of the links at
+    /// these indexes.
+    Taken(Vec<usize>),
+}
+
 /// Changes to a link; `None` leaves a field as it is.
 #[derive(Clone, Debug, Default)]
 pub struct LinkPatch<'a> {
@@ -351,41 +361,96 @@ impl Db {
     pub async fn create_link(&self, new: &NewLink<'_>) -> Result<Link, DbError> {
         let created = async {
             let mut tx = self.pool.begin().await?;
-            sqlx::query(self.sql(
-                "INSERT INTO links (workspace_id, slug, target_url, title, created_at, updated_at, \
-                 created_by, updated_by, expires_at, disabled_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-            ))
-            .bind(new.workspace_id)
-            .bind(new.slug)
-            .bind(new.target_url)
-            .bind(new.title)
-            .bind(new.change.at)
-            .bind(new.change.at)
-            .bind(new.change.by)
-            .bind(new.change.by)
-            .bind(new.expires_at)
-            .bind(new.disabled_at)
-            .execute(&mut *tx)
-            .await?;
-            // Read back by the unique slug, as users are.
-            let link = sqlx::query_as::<_, Link>(self.sql(concat!(
-                "SELECT ",
-                link_columns!(),
-                " FROM links WHERE slug = $1 AND deleted_at IS NULL",
-            )))
-            .bind(new.slug)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !new.tags.is_empty() {
-                self.set_link_tags_in(&mut tx, link.id, new.workspace_id, new.tags, &new.change)
-                    .await?;
-            }
-            self.keep_link_version(&mut tx, link.id, "created", &new.change)
-                .await?;
+            let link = self.insert_link(&mut tx, new).await?;
             tx.commit().await.map(|()| link)
         };
         created.await.map_err(DbError::from)
+    }
+
+    /// Creates every link or none, in one transaction
+    /// (docs/adr/0018-csv-import-export.md). When live links have some of
+    /// the slugs, nothing is created and [`Imported::Taken`] names them;
+    /// [`DbError::Conflict`] when one was taken while the links were being
+    /// written.
+    pub async fn import_links(&self, links: &[NewLink<'_>]) -> Result<Imported, DbError> {
+        let imported = async {
+            let mut tx = self.pool.begin().await?;
+            let mut taken = Vec::new();
+            for (index, new) in links.iter().enumerate() {
+                let count: i64 = sqlx::query_scalar(
+                    self.sql("SELECT COUNT(*) FROM links WHERE slug = $1 AND deleted_at IS NULL"),
+                )
+                .bind(new.slug)
+                .fetch_one(&mut *tx)
+                .await?;
+                if count > 0 {
+                    taken.push(index);
+                }
+            }
+            if !taken.is_empty() {
+                return Ok(Imported::Taken(taken));
+            }
+            let mut created = Vec::with_capacity(links.len());
+            for new in links {
+                created.push(self.insert_link(&mut tx, new).await?);
+            }
+            tx.commit().await.map(|()| Imported::Created(created))
+        };
+        imported.await.map_err(DbError::from)
+    }
+
+    /// Every live link of a workspace, oldest first, for its export.
+    pub async fn workspace_links(&self, workspace_id: i64) -> Result<Vec<Link>, DbError> {
+        sqlx::query_as::<_, Link>(self.sql(concat!(
+            "SELECT ",
+            link_columns!(),
+            " FROM links WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY id",
+        )))
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Inserts a link and its first version in `tx`.
+    async fn insert_link(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        new: &NewLink<'_>,
+    ) -> Result<Link, sqlx::Error> {
+        sqlx::query(self.sql(
+            "INSERT INTO links (workspace_id, slug, target_url, title, created_at, updated_at, \
+                 created_by, updated_by, expires_at, disabled_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        ))
+        .bind(new.workspace_id)
+        .bind(new.slug)
+        .bind(new.target_url)
+        .bind(new.title)
+        .bind(new.change.at)
+        .bind(new.change.at)
+        .bind(new.change.by)
+        .bind(new.change.by)
+        .bind(new.expires_at)
+        .bind(new.disabled_at)
+        .execute(&mut **tx)
+        .await?;
+        // Read back by the unique slug, as users are.
+        let link = sqlx::query_as::<_, Link>(self.sql(concat!(
+            "SELECT ",
+            link_columns!(),
+            " FROM links WHERE slug = $1 AND deleted_at IS NULL",
+        )))
+        .bind(new.slug)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !new.tags.is_empty() {
+            self.set_link_tags_in(tx, link.id, new.workspace_id, new.tags, &new.change)
+                .await?;
+        }
+        self.keep_link_version(tx, link.id, "created", &new.change)
+            .await
+            .map(|()| link)
     }
 
     /// A link by ID, live or deleted.

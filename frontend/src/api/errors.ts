@@ -1,3 +1,12 @@
+/** A problem with one row of an imported CSV file. */
+export interface RowProblem {
+  /** The file's row, 1 for the header. */
+  row: number
+  /** The column to blame, when there is one. */
+  column: string | null
+  message: string
+}
+
 /** RFC 7807 problem details as the server sends them. */
 export interface ProblemDetails {
   type?: string
@@ -5,6 +14,8 @@ export interface ProblemDetails {
   status?: number
   detail?: string
   errors?: Record<string, string>
+  /** Per-row problems of a CSV import. */
+  rows?: RowProblem[]
 }
 
 export class ApiError extends Error {
@@ -13,6 +24,7 @@ export class ApiError extends Error {
   readonly detail?: string
   readonly type: string
   readonly errors: Record<string, string>
+  readonly rows: RowProblem[]
   /** Seconds from the `Retry-After` header, set on 429 answers. */
   readonly retryAfter?: number
 
@@ -29,6 +41,7 @@ export class ApiError extends Error {
     this.detail = problem.detail
     this.type = problem.type || 'about:blank'
     this.errors = problem.errors ?? {}
+    this.rows = problem.rows ?? []
     this.retryAfter = retryAfter
   }
 }
@@ -56,6 +69,16 @@ function isRecordOfStrings(value: unknown): value is Record<string, string> {
   )
 }
 
+function isRowProblem(value: unknown): value is RowProblem {
+  if (typeof value !== 'object' || value === null) return false
+  const raw = value as Record<string, unknown>
+  return (
+    typeof raw.row === 'number' &&
+    (typeof raw.column === 'string' || raw.column === null) &&
+    typeof raw.message === 'string'
+  )
+}
+
 /** Keeps only the known problem fields with the expected types. */
 export function parseProblem(body: unknown): ProblemDetails {
   if (typeof body !== 'object' || body === null) return {}
@@ -66,6 +89,9 @@ export function parseProblem(body: unknown): ProblemDetails {
   if (typeof raw.status === 'number') problem.status = raw.status
   if (typeof raw.detail === 'string') problem.detail = raw.detail
   if (isRecordOfStrings(raw.errors)) problem.errors = raw.errors
+  if (Array.isArray(raw.rows) && raw.rows.every(isRowProblem)) {
+    problem.rows = raw.rows
+  }
   return problem
 }
 

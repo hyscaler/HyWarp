@@ -3,7 +3,10 @@
 //! The rules of a short link, with no I/O so every one is tested and fuzzed
 //! directly: what a slug may be, which target URLs are accepted, and how a
 //! slug is generated from random bytes; what an organization's slug may
-//! be; and which hosts site admins block.
+//! be; and which hosts site admins block. [`csv`] reads and writes the CSV
+//! of link imports and exports.
+
+pub mod csv;
 
 /// Longest slug, in characters.
 pub const SLUG_MAX: usize = 64;
@@ -381,6 +384,90 @@ pub fn day_label(day: i64) -> String {
 /// The day number of a Unix time.
 pub fn day_of(unix_seconds: i64) -> i64 {
     unix_seconds.div_euclid(86_400)
+}
+
+/// A Unix time as ISO 8601 in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn utc_label(unix_seconds: i64) -> String {
+    let seconds = unix_seconds.rem_euclid(86_400);
+    format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        day_label(day_of(unix_seconds)),
+        seconds / 3_600,
+        seconds % 3_600 / 60,
+        seconds % 60
+    )
+}
+
+/// The day number of a date, the inverse of [`day_label`] (Howard
+/// Hinnant's days-from-civil).
+fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Days in a month of a year.
+fn month_days(year: i64, month: i64) -> i64 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// A number of exactly `count` ASCII digits.
+fn digits(text: &str, count: usize) -> Option<i64> {
+    if text.len() == count && text.bytes().all(|b| b.is_ascii_digit()) {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// A date and time in UTC as people and spreadsheets write it, in Unix
+/// seconds: `YYYY-MM-DD`, then optionally `T` (or a space) and `HH:MM` or
+/// `HH:MM:SS`, then optionally `Z` or `+00:00`. A date alone is its
+/// midnight. Years 1970 to 9999; other offsets are refused rather than
+/// guessed at.
+pub fn parse_utc(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let text = text
+        .strip_suffix(['Z', 'z'])
+        .or_else(|| text.strip_suffix("+00:00"))
+        .unwrap_or(text);
+    let (date, time) = match text.split_once(['T', 't', ' ']) {
+        Some((date, time)) => (date, Some(time)),
+        None => (text, None),
+    };
+    // A split always has a first part.
+    let mut date = date.split('-');
+    let year = digits(date.next().unwrap_or_default(), 4)?;
+    let month = digits(date.next()?, 2)?;
+    let day = digits(date.next()?, 2)?;
+    let (hour, minute, second) = match time {
+        Some(time) => {
+            let mut time = time.split(':');
+            let hour = digits(time.next().unwrap_or_default(), 2)?;
+            let minute = digits(time.next()?, 2)?;
+            let second = time.next().map_or(Some(0), |second| digits(second, 2))?;
+            time.next().is_none().then_some((hour, minute, second))?
+        }
+        None => (0, 0, 0),
+    };
+    let valid = date.next().is_none()
+        && year >= 1970
+        && (1..=12).contains(&month)
+        && (1..=month_days(year, month)).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second < 60;
+    valid.then(|| day_number(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// Whether a link redirects (docs/adr/0015-link-expiry.md).
