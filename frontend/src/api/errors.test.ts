@@ -32,10 +32,12 @@ describe('ApiError', () => {
 
   it('falls back to a title per status class', () => {
     expect(new ApiError(0).title).toBe('Network error')
-    expect(new ApiError(503).title).toBe('Server error')
-    expect(new ApiError(404).title).toBe('Request failed')
+    expect(new ApiError(503).title).toBe(
+      'The server failed to answer. Try again in a moment.'
+    )
+    expect(new ApiError(404).title).toBe('The request failed. Try again.')
     const error = new ApiError(404)
-    expect(error.message).toBe('Request failed')
+    expect(error.message).toBe('The request failed. Try again.')
     expect(error.type).toBe('about:blank')
     expect(error.errors).toEqual({})
   })

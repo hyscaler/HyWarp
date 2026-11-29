@@ -23,6 +23,7 @@ use hywarp_setup::FieldErrors;
 
 /// What a link slug that is already in use is answered with.
 const SLUG_TAKEN: &str = "This slug is taken. Choose another.";
+const DESTINATION_BLOCKED: &str = "This destination is blocked. Choose another.";
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
@@ -252,7 +253,7 @@ pub(crate) fn check(
     let title = title.and_then(|title| {
         let title = title.trim();
         if title.chars().count() > TITLE_MAX {
-            errors.insert("title", format!("must be at most {TITLE_MAX} characters"));
+            errors.insert("title", format!("Use at most {TITLE_MAX} characters."));
             None
         } else {
             Some(title.to_string())
@@ -265,8 +266,8 @@ pub(crate) fn check(
         Err(ApiError::invalid(errors))
     } else if blocked {
         Err(ApiError {
-            detail: "That destination is blocked.".into(),
-            ..ApiError::field("target_url", "is blocked")
+            detail: DESTINATION_BLOCKED.into(),
+            ..ApiError::field("target_url", DESTINATION_BLOCKED)
         })
     } else {
         Ok(Checked {
@@ -386,7 +387,10 @@ fn check_expiry(expires_at: i64, now: i64) -> Result<(), ApiError> {
     if expires_at > now {
         Ok(())
     } else {
-        Err(ApiError::field("expires_at", "must be in the future"))
+        Err(ApiError::field(
+            "expires_at",
+            "Choose a time in the future.",
+        ))
     }
 }
 
@@ -852,7 +856,7 @@ fn gone() -> Response {
         <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n</head>\n\
         <body style=\"font-family: sans-serif; margin: 4rem auto; max-width: 32rem; padding: 0 1rem\">\n\
         <h1>This link is no longer available</h1>\n\
-        <p>It has expired or been turned off.</p>\n</body>\n</html>\n";
+        <p>It has expired or been turned off. Ask the person who shared it for a working link.</p>\n</body>\n</html>\n";
     (
         StatusCode::GONE,
         [
@@ -956,12 +960,12 @@ fn preview_page(found: &LinkTarget) -> Response {
     let page = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"robots\" content=\"noindex\">\n<title>Link preview</title>\n\
+         <meta name=\"robots\" content=\"noindex\">\n<title>Where this short link goes</title>\n\
          <style>{PREVIEW_STYLE}</style>\n</head>\n<body>\n<main>\n\
          <p class=\"note\">This short link goes to</p>\n\
          {title}<p class=\"target\">{target}</p>\n\
          {shared}\
-         <a class=\"go\" href=\"{target}\" rel=\"noreferrer noopener nofollow\">Continue</a>\n\
+         <a class=\"go\" href=\"{target}\" rel=\"noreferrer noopener nofollow\">Continue to this address</a>\n\
          </main>\n</body>\n</html>\n",
     );
     (

@@ -77,7 +77,8 @@ export async function request<T>(
     }
     throw new ApiError(0, {
       title: 'Network error',
-      detail: 'The server could not be reached.',
+      detail:
+        'The server could not be reached. Check your connection and try again.',
     })
   }
 

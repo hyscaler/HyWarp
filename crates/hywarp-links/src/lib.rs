@@ -110,8 +110,8 @@ pub fn check_organization_slug(slug: &str) -> Result<String, String> {
         || slug.ends_with('-')
     {
         Err(format!(
-            "must be {ORGANIZATION_SLUG_MIN} to {ORGANIZATION_SLUG_MAX} lower-case letters, \
-             digits or dashes, starting and ending with a letter or digit"
+            "Use {ORGANIZATION_SLUG_MIN} to {ORGANIZATION_SLUG_MAX} lower-case letters, \
+             digits or dashes. Start and end with a letter or digit."
         ))
     } else if is_reserved(&slug) {
         Err("This slug is reserved. Choose another.".into())
@@ -161,29 +161,34 @@ pub fn generate_slug(bytes: &[u8; GENERATED_LEN]) -> String {
 pub fn check_target(target: &str, own_hosts: &[&str]) -> Result<String, String> {
     let target = target.trim();
     if target.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("must not contain spaces".into());
+        return Err("The destination cannot contain spaces.".into());
     }
     let (scheme, rest) = target
         .split_once("://")
         .filter(|(scheme, _)| {
             scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
         })
-        .ok_or("must start with http:// or https://")?;
+        .ok_or("The destination must start with http:// or https://.")?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.contains('@') {
-        return Err("must not contain a user name or password".into());
+        return Err("Remove the user name and password from the destination.".into());
     }
     let host = host_of(authority);
     let allowed =
         |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']');
     if host.is_empty() || !authority.chars().all(allowed) {
-        return Err("must have a valid host (an international name in its xn-- form)".into());
+        return Err(
+            "The destination needs a valid host. Write an international name in its xn-- form."
+                .into(),
+        );
     }
     if own_hosts
         .iter()
         .any(|own| host.eq_ignore_ascii_case(host_of(own)))
     {
-        return Err("must not point at this service".into());
+        return Err(
+            "The destination cannot point at this service. Use the address it leads to.".into(),
+        );
     }
     let mut url = format!("{}://", scheme.to_ascii_lowercase());
     for c in rest.chars() {
@@ -197,7 +202,7 @@ pub fn check_target(target: &str, own_hosts: &[&str]) -> Result<String, String> 
         }
     }
     if url.len() > TARGET_MAX {
-        return Err(format!("must be at most {TARGET_MAX} characters"));
+        return Err(format!("Use at most {TARGET_MAX} characters."));
     }
     Ok(url)
 }
@@ -276,7 +281,7 @@ pub fn check_host_pattern(pattern: &str) -> Result<String, String> {
         Ok(host.to_string())
     } else {
         Err(
-            "must be a host name such as example.com (an international name in its xn-- form)"
+            "Enter a host name such as example.com. Write an international name in its xn-- form."
                 .into(),
         )
     }
@@ -536,7 +541,7 @@ pub fn check_tag(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > TAG_MAX || name.chars().any(char::is_control) {
         Err(format!(
-            "must be 1 to {TAG_MAX} characters, without control characters"
+            "Use 1 to {TAG_MAX} characters, without control characters."
         ))
     } else {
         Ok(name.to_string())
@@ -562,7 +567,7 @@ pub fn check_tags(names: &[String]) -> Result<Vec<String>, String> {
         }
     }
     if checked.len() > TAGS_PER_LINK_MAX {
-        Err(format!("at most {TAGS_PER_LINK_MAX} tags per link"))
+        Err(format!("A link has at most {TAGS_PER_LINK_MAX} tags."))
     } else {
         Ok(checked)
     }

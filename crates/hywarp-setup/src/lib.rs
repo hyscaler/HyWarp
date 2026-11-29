@@ -47,17 +47,22 @@ pub fn check_server(
 ) -> Result<ServerAnswers, FieldErrors> {
     let mut errors = FieldErrors::new();
     let public_url = PublicUrl::parse(public_url.trim())
-        .map_err(|err| errors.insert("public_url", err))
+        .map_err(|err| errors.insert("public_url", format!("The public URL {err}.")))
         .ok();
     let bind_host = bind_host
         .trim()
         .parse()
-        .map_err(|_| errors.insert("bind_host", "must be an IP address".into()))
+        .map_err(|_| {
+            errors.insert(
+                "bind_host",
+                "Enter an IP address, such as 0.0.0.0 or 127.0.0.1.".into(),
+            )
+        })
         .ok();
     let port = u16::try_from(port)
         .ok()
         .filter(|p| *p != 0)
-        .ok_or_else(|| errors.insert("port", "must be between 1 and 65535".into()))
+        .ok_or_else(|| errors.insert("port", "Use a port between 1 and 65535.".into()))
         .ok();
     match (public_url, bind_host, port) {
         (Some(public_url), Some(bind_host), Some(port)) => Ok(ServerAnswers {
@@ -102,11 +107,11 @@ pub async fn check_database(
                 target,
                 home,
                 DatabaseKind::Postgres,
-                "must start with postgres:// or postgresql://",
+                "Start the URL with postgres:// or postgresql://.",
             ),
         ),
         "sqlite" => ("path", Database::sqlite(Path::new(target), home)),
-        _ => return Err(one("kind", format!("must be one of: {DATABASE_KINDS}"))),
+        _ => return Err(one("kind", format!("Choose one of: {DATABASE_KINDS}."))),
     };
     let database = parsed.map_err(|err| one(field, err))?;
     // Opening the pool opens and checks a first connection.
@@ -117,7 +122,7 @@ pub async fn check_database(
         }
         Err(err) => Err(one(
             field,
-            format!("cannot connect: {}", connect_message(&err)),
+            format!("Could not connect: {}", connect_message(&err)),
         )),
     }
 }
@@ -156,7 +161,7 @@ pub fn check_email(email: &str) -> Result<String, String> {
     if valid {
         Ok(email)
     } else {
-        Err("must be an email address".into())
+        Err("Enter a valid email address.".into())
     }
 }
 
@@ -164,7 +169,7 @@ pub fn check_email(email: &str) -> Result<String, String> {
 pub fn check_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 100 {
-        Err("must be 1 to 100 characters".into())
+        Err("Use 1 to 100 characters.".into())
     } else {
         Ok(name.to_string())
     }

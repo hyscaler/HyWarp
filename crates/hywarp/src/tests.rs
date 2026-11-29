@@ -377,13 +377,13 @@ fn terminal_setup() {
     assert_eq!(ran.code, 0, "{}", ran.err);
     for expected in [
         "Public URL [http://127.0.0.1:8080]: ",
-        "  bind_host: must be an IP address\n  port: must be between 1 and 65535\n",
+        "  bind_host: Enter an IP address, such as 0.0.0.0 or 127.0.0.1.\n  port: Use a port between 1 and 65535.\n",
         "Public URL [http://[::1]:8443]: ",
-        "  kind: must be one of: ",
-        "  url: cannot connect: ",
-        "  path: cannot connect: ",
+        "  kind: Choose one of: ",
+        "  url: Could not connect: ",
+        "  path: Could not connect: ",
         "  password: the two passwords differ\n",
-        "  email: must be an email address\n",
+        "  email: Enter a valid email address.\n",
         "Listen: ::1:8443\n",
         "Admin: ada@example.com\n",
         "Setup complete.",
@@ -639,10 +639,7 @@ async fn password_reset_refusals() {
         "error: the two passwords differ; nothing was changed\n"
     );
     let ran = reset(&t, "short\nshort\n", &["ada@example.com"]).await;
-    assert_eq!(
-        ran.err,
-        "error: the password must be at least 12 characters\n"
-    );
+    assert_eq!(ran.err, "error: password: Use at least 12 characters.\n");
     let ran = reset(&t, "", &["ada@example.com"]).await;
     assert_eq!(
         ran.err,

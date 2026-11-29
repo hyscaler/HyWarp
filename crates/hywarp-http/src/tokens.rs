@@ -121,7 +121,7 @@ pub(crate) async fn create(
         Some(_) => {
             return Err(ApiError::field(
                 "expires_in_days",
-                format!("must be between 1 and {MAX_DAYS}"),
+                format!("Use a number of days between 1 and {MAX_DAYS}."),
             ));
         }
         None => None,

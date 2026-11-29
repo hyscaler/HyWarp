@@ -53,7 +53,7 @@ pub(crate) async fn list(
 }
 
 fn role(name: &str) -> Result<Role, String> {
-    Role::parse(name).ok_or_else(|| "must be admin or member".into())
+    Role::parse(name).ok_or_else(|| "Choose admin or member.".into())
 }
 
 #[derive(Deserialize)]

@@ -534,7 +534,7 @@ async fn readyz(State(app): State<App>) -> Result<Response, ApiError> {
             tracing::warn!(%err, "readiness check failed");
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "The database does not answer.",
+                "The database does not answer. Try again in a moment.",
             )
         })
         .map(|()| axum::Json(serde_json::json!({"status": "ready"})).into_response())

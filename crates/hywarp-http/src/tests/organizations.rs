@@ -348,30 +348,26 @@ async fn organizations_are_made_renamed_deleted_and_restored() {
             (
                 json!({"name": "Other", "slug": "acme-inc"}),
                 "slug",
-                "is taken, choose another",
+                "This address is taken. Choose another.",
             ),
             (
                 json!({"name": "Acme Inc"}),
                 "name",
-                "is taken, choose another",
+                "This address is taken. Choose another.",
             ),
-            (json!({"name": "!!!"}), "name", "gives no usable address"),
             (
-                json!({"name": "Ok", "slug": "x"}),
-                "slug",
-                "must be 3 to 40",
+                json!({"name": "!!!"}),
+                "name",
+                "This name gives no usable address",
             ),
+            (json!({"name": "Ok", "slug": "x"}), "slug", "Use 3 to 40"),
             (
                 json!({"name": "Ok", "slug": "admin"}),
                 "slug",
                 "This slug is reserved",
             ),
-            (
-                json!({"name": " ", "slug": "fine"}),
-                "name",
-                "must be 1 to 100",
-            ),
-            (json!({"name": ""}), "name", "must be 1 to 100"),
+            (json!({"name": " ", "slug": "fine"}), "name", "Use 1 to 100"),
+            (json!({"name": ""}), "name", "Use 1 to 100"),
         ];
         for (body, field, message) in cases {
             let answer = ada
@@ -422,7 +418,7 @@ async fn organizations_are_made_renamed_deleted_and_restored() {
             .await;
         assert_eq!(
             problem(&clash, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["slug"],
-            "is taken, choose another"
+            "This address is taken. Choose another."
         );
 
         // A personal workspace is no organization.
@@ -605,7 +601,7 @@ async fn members_change_roles_leave_and_are_removed() {
             .await;
         assert_eq!(
             problem(&bad, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["role"],
-            "must be owner, admin, member or viewer"
+            "Choose owner, admin, member or viewer."
         );
         let nobody = bob
             .call(
@@ -896,8 +892,8 @@ async fn invitations_are_checked_and_limited() {
     let other = create(&mut ada, "Other").await;
     let bad = invite(&mut ada, org, "nope", "root").await;
     let errors = &problem(&bad, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
-    assert_eq!(errors["email"], "must be an email address");
-    assert_eq!(errors["role"], "must be owner, admin, member or viewer");
+    assert_eq!(errors["email"], "Enter a valid email address.");
+    assert_eq!(errors["role"], "Choose owner, admin, member or viewer.");
     let bad_role = invite(&mut ada, org, "ok@example.com", "root").await;
     let errors = &problem(&bad_role, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
     assert_eq!(errors.as_object().unwrap().len(), 1, "{errors}");
@@ -1071,7 +1067,10 @@ async fn sign_ups_make_organizations() {
         }
         let answer = sign_up(&world, body).await;
         let errors = &problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
-        assert_eq!(errors[field], "is taken, choose another", "{errors}");
+        assert_eq!(
+            errors[field], "This address is taken. Choose another.",
+            "{errors}"
+        );
         assert!(
             world
                 .t
@@ -1134,7 +1133,7 @@ async fn sign_ups_make_organizations() {
     .await;
     assert_eq!(
         problem(&both, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["organization_name"],
-        "is taken, choose another"
+        "This address is taken. Choose another."
     );
 }
 
@@ -1154,7 +1153,7 @@ async fn sign_ups_accept_invitations() {
         let wrong = sign_up(&world, invited_sign_up("eve@example.com", &token)).await;
         assert_eq!(
             problem(&wrong, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["email"],
-            "must be the email the invitation was sent to"
+            "Use the email address the invitation was sent to."
         );
         let unknown = sign_up(&world, invited_sign_up("bob@example.com", "nope")).await;
         problem(&unknown, StatusCode::BAD_REQUEST);
@@ -1265,7 +1264,7 @@ async fn races_answer_as_if_in_order() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["name"],
-        "is taken, choose another"
+        "This address is taken. Choose another."
     );
     let body = json!({
         "name": "Bob", "email": "bob@example.com", "password": PASSWORD,
@@ -1274,7 +1273,7 @@ async fn races_answer_as_if_in_order() {
     let answer = sign_up(&world, body.clone()).await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["organization_slug"],
-        "is taken, choose another"
+        "This address is taken. Choose another."
     );
     let (world, _received) = mail_world().await;
     world.t.db.execute_raw_for_tests(RACE_FOR_SLUG).await;

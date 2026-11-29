@@ -46,7 +46,7 @@ export function AppearanceForm() {
             <FormItem>
               <FormLabel>Theme</FormLabel>
               <FormDescription>
-                Select the theme for the dashboard.
+                Choose the theme for the dashboard.
               </FormDescription>
               <FormMessage />
               <RadioGroup

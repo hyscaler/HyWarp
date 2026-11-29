@@ -20,9 +20,9 @@ pub const MAX_PASSWORD_CHARS: usize = 256;
 pub fn check_password_policy(password: &str) -> Result<(), String> {
     let chars = password.chars().count();
     if chars < MIN_PASSWORD_CHARS {
-        Err(format!("must be at least {MIN_PASSWORD_CHARS} characters"))
+        Err(format!("Use at least {MIN_PASSWORD_CHARS} characters."))
     } else if chars > MAX_PASSWORD_CHARS {
-        Err(format!("must be at most {MAX_PASSWORD_CHARS} characters"))
+        Err(format!("Use at most {MAX_PASSWORD_CHARS} characters."))
     } else {
         Ok(())
     }

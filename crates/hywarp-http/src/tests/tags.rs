@@ -90,16 +90,13 @@ async fn tags_round_trip() {
             let answer = make_tag(&mut member, acme, bad).await;
             let errors = &problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
             assert!(
-                errors["name"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("must be 1 to 32"),
+                errors["name"].as_str().unwrap().starts_with("Use 1 to 32"),
                 "{which}: {bad:?}"
             );
         }
         let clash = make_tag(&mut member, acme, "PROMO").await;
         let errors = &problem(&clash, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
-        assert_eq!(errors["name"], "is taken, choose another");
+        assert_eq!(errors["name"], "This tag name is taken. Choose another.");
 
         // Everyone in the workspace reads, outsiders get 404.
         for client in [&mut owner, &mut admin, &mut member, &mut viewer] {

@@ -91,7 +91,9 @@ export function LinksTable({
   } else if (page.items.length === 0) {
     body = (
       <MessageRow>
-        {searching ? 'No link matches.' : 'No links yet. Create the first one.'}
+        {searching
+          ? 'No link matches your search.'
+          : 'No links yet. Create the first one.'}
       </MessageRow>
     )
   } else {

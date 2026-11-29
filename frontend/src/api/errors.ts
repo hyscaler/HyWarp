@@ -56,8 +56,9 @@ export function hasStatus(error: unknown, status: number): boolean {
 
 function defaultTitle(status: number): string {
   if (status === 0) return 'Network error'
-  if (status >= 500) return 'Server error'
-  return 'Request failed'
+  if (status >= 500)
+    return 'The server failed to answer. Try again in a moment.'
+  return 'The request failed. Try again.'
 }
 
 function isRecordOfStrings(value: unknown): value is Record<string, string> {

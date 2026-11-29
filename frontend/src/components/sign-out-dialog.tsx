@@ -23,7 +23,7 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
       open={open}
       onOpenChange={onOpenChange}
       title='Sign out'
-      desc='Are you sure you want to sign out?'
+      desc='You will need to sign in again to see your links.'
       confirmText='Sign out'
       destructive
       isLoading={logout.isPending}

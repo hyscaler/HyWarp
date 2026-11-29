@@ -90,8 +90,9 @@ export function TagsDialog({
         <DialogHeader className='text-start'>
           <DialogTitle>Tags</DialogTitle>
           <DialogDescription>
-            Tags label links in this workspace. A rename shows on every link at
-            once; a deleted tag leaves its links and comes back with a restore.
+            Tags label links in this workspace. Renaming a tag changes it on
+            every link. A deleted tag is hidden on its links, and restoring it
+            brings it back.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -229,7 +230,8 @@ export function TagsDialog({
                     disabled={busy}
                     onClick={() =>
                       restore.mutate(tag.id, {
-                        onSuccess: () => toast.success(`${tag.name} is back.`),
+                        onSuccess: () =>
+                          toast.success(`${tag.name} is restored.`),
                         onError: nameProblem,
                       })
                     }

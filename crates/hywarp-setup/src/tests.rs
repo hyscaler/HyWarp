@@ -24,9 +24,15 @@ fn server_step() {
     assert_eq!(
         errors,
         FieldErrors::from([
-            ("bind_host", "must be an IP address".into()),
-            ("port", "must be between 1 and 65535".into()),
-            ("public_url", "must start with http:// or https://".into()),
+            (
+                "bind_host",
+                "Enter an IP address, such as 0.0.0.0 or 127.0.0.1.".into()
+            ),
+            ("port", "Use a port between 1 and 65535.".into()),
+            (
+                "public_url",
+                "The public URL must start with http:// or https://.".into()
+            ),
         ])
     );
     let errors = check_server("http://a", "::1", 70_000, false).unwrap_err();
@@ -45,9 +51,9 @@ fn admin_step() {
     assert_eq!(
         errors,
         FieldErrors::from([
-            ("email", "must be an email address".into()),
-            ("name", "must be 1 to 100 characters".into()),
-            ("password", "must be at least 12 characters".into()),
+            ("email", "Enter a valid email address.".into()),
+            ("name", "Use 1 to 100 characters.".into()),
+            ("password", "Use at least 12 characters.".into()),
         ])
     );
 }
@@ -72,6 +78,7 @@ fn emails_and_names() {
         assert!(check_email(bad).is_err(), "{bad}");
     }
     assert_eq!(check_name(" Ada "), Ok("Ada".into()));
+    assert_eq!(check_name(&"x".repeat(100)), Ok("x".repeat(100)));
     assert!(check_name(&"x".repeat(101)).is_err());
 }
 
@@ -84,14 +91,17 @@ async fn database_step() {
     let err = check_database("oracle", "x", home).await.unwrap_err();
     assert_eq!(
         err,
-        FieldErrors::from([("kind", format!("must be one of: {DATABASE_KINDS}"))])
+        FieldErrors::from([("kind", format!("Choose one of: {DATABASE_KINDS}."))])
     );
     let err = check_database("postgres", "sqlite://x.db", home)
         .await
         .unwrap_err();
     assert_eq!(
         err,
-        FieldErrors::from([("url", "must start with postgres:// or postgresql://".into())])
+        FieldErrors::from([(
+            "url",
+            "Start the URL with postgres:// or postgresql://.".into()
+        )])
     );
     let err = check_database("sqlite", "", home).await.unwrap_err();
     assert_eq!(
@@ -104,7 +114,7 @@ async fn database_step() {
         .unwrap_err();
     assert!(
         err.get("path")
-            .is_some_and(|m| m.starts_with("cannot connect: ")),
+            .is_some_and(|m| m.starts_with("Could not connect: ")),
         "{err:?}"
     );
     if let Ok(url) = std::env::var(testkit::POSTGRES_ENV) {

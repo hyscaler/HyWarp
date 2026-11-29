@@ -30,7 +30,7 @@ async fn health() {
     let answer = client.call(Method::GET, "/readyz", None).await;
     assert_eq!(
         problem(&answer, StatusCode::SERVICE_UNAVAILABLE)["detail"],
-        "The database does not answer."
+        "The database does not answer. Try again in a moment."
     );
 }
 
@@ -350,7 +350,7 @@ async fn two_factor_sign_in() {
     if code(&secret, START) != "000000" {
         assert_eq!(
             problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["code"],
-            "is not right"
+            "That code is not correct. Try the next one."
         );
     }
     let answer = client
@@ -393,7 +393,7 @@ async fn two_factor_sign_in() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNAUTHORIZED)["detail"],
-        "That code is not right."
+        "That code is not correct. Try the next one."
     );
     world.clock.advance(30);
     let answer = fresh
@@ -499,7 +499,7 @@ async fn two_factor_sign_in() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["password"],
-        "is not right"
+        "The password is not correct."
     );
     let answer = fresh
         .call(
@@ -559,7 +559,7 @@ async fn my_profile_and_password() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["new_password"],
-        "must be at least 12 characters"
+        "Use at least 12 characters."
     );
     let answer = client
         .call(
@@ -570,7 +570,7 @@ async fn my_profile_and_password() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["current_password"],
-        "is not right"
+        "The current password is not correct."
     );
     let answer = client
         .call(

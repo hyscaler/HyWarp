@@ -81,7 +81,9 @@ fn may_manage(role: WorkspaceRole) -> Result<(), ApiError> {
     if role.can_change_any() {
         Ok(())
     } else {
-        Err(ApiError::forbidden("Only admins and owners manage tags."))
+        Err(ApiError::forbidden(
+            "Only admins and owners can manage tags.",
+        ))
     }
 }
 
@@ -149,7 +151,10 @@ pub(crate) async fn create(
             );
             Ok((StatusCode::CREATED, Json(tag_json(&tag))).into_response())
         }
-        Err(DbError::Conflict) => Err(ApiError::field("name", "is taken, choose another")),
+        Err(DbError::Conflict) => Err(ApiError::field(
+            "name",
+            "This tag name is taken. Choose another.",
+        )),
         Err(err) => Err(err.into()),
     }
 }
@@ -177,7 +182,10 @@ pub(crate) async fn rename(
         }
         // Deleted in the meantime.
         Ok(None) => Err(ApiError::not_found()),
-        Err(DbError::Conflict) => Err(ApiError::field("name", "is taken, choose another")),
+        Err(DbError::Conflict) => Err(ApiError::field(
+            "name",
+            "This tag name is taken. Choose another.",
+        )),
         Err(err) => Err(err.into()),
     }
 }

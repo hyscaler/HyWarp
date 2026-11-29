@@ -238,7 +238,7 @@ pub(crate) async fn sign_up(
     {
         return Err(ApiError::field(
             "email",
-            "must be the email the invitation was sent to",
+            "Use the email address the invitation was sent to.",
         ));
     }
     if let Some(organization) = &organization {
@@ -338,7 +338,7 @@ pub(crate) async fn login_totp(
         app.inner.limiter.lock().await.fail(&key, now);
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
-            "That code is not right.",
+            "That code is not correct. Try the next one.",
         ));
     }
     app.inner.limiter.lock().await.clear(&key);
@@ -454,7 +454,10 @@ pub(crate) async fn change_password(
         .map_err(|err| ApiError::field("new_password", err))?;
     let credentials = current_hash(&authed).await?;
     if !password_matches(credentials.password_hash, body.current_password).await {
-        return Err(ApiError::field("current_password", "is not right"));
+        return Err(ApiError::field(
+            "current_password",
+            "The current password is not correct.",
+        ));
     }
     let hashed = app.hash(body.new_password).await?;
     let db = &authed.ready.db;
@@ -506,7 +509,7 @@ pub(crate) async fn totp_enable(
 ) -> Result<Response, ApiError> {
     let credentials = current_hash(&authed).await?;
     let step = totp_step(&credentials, &body.code, authed.now)
-        .ok_or_else(|| ApiError::field("code", "is not right"))?;
+        .ok_or_else(|| ApiError::field("code", "That code is not correct. Try the next one."))?;
     let db = &authed.ready.db;
     let secret = credentials.totp_secret.as_deref();
     db.set_totp(authed.user.id, secret, true, &authed.change())
@@ -541,7 +544,7 @@ pub(crate) async fn totp_disable(
     }
     let credentials = current_hash(&authed).await?;
     if !password_matches(credentials.password_hash, body.password).await {
-        return Err(ApiError::field("password", "is not right"));
+        return Err(ApiError::field("password", "The password is not correct."));
     }
     authed
         .ready

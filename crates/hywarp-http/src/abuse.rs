@@ -71,7 +71,9 @@ fn check_reason(reason: &str, required: bool) -> Result<String, String> {
     let reason = reason.trim();
     let length = reason.chars().count();
     if length > REASON_MAX || (required && length == 0) {
-        Err(format!("must be 1 to {REASON_MAX} characters"))
+        Err(format!(
+            "Enter a reason of at most {REASON_MAX} characters."
+        ))
     } else {
         Ok(reason.to_string())
     }
@@ -225,7 +227,7 @@ pub(crate) async fn restore_blocked_host(
             Ok(Json(blocked_host_json(&host)).into_response())
         }
         Ok(None) => Err(ApiError::not_found()),
-        Err(DbError::Conflict) => Err(ApiError::conflict("That host is blocked again already.")),
+        Err(DbError::Conflict) => Err(ApiError::conflict("That host is blocked already.")),
         Err(err) => Err(err.into()),
     }
 }
@@ -334,7 +336,7 @@ pub(crate) async fn take_down(
             );
             Ok((StatusCode::CREATED, Json(takedown_json(&takedown))).into_response())
         }
-        Ok(None) => Err(ApiError::field("slug", "is not a live link")),
+        Ok(None) => Err(ApiError::field("slug", "No live link has this slug.")),
         Err(DbError::Conflict) => Err(ApiError::conflict("That link is taken down already.")),
         Err(err) => Err(err.into()),
     }
@@ -364,7 +366,7 @@ pub(crate) async fn restore_takedown(
             Ok(Json(takedown_json(&takedown)).into_response())
         }
         Ok(None) => Err(ApiError::not_found()),
-        Err(DbError::Conflict) => Err(ApiError::conflict("That link is taken down again already.")),
+        Err(DbError::Conflict) => Err(ApiError::conflict("That link is taken down already.")),
         Err(err) => Err(err.into()),
     }
 }

@@ -106,7 +106,7 @@ async fn the_whole_wizard() {
         .call(Method::POST, "/api/v1/setup/server", Some(bad))
         .await;
     let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(json["errors"]["port"], "must be between 1 and 65535");
+    assert_eq!(json["errors"]["port"], "Use a port between 1 and 65535.");
     assert_eq!(
         client
             .call(Method::POST, "/api/v1/setup/server", Some(server_step()))
