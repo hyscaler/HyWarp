@@ -20,8 +20,8 @@ pub(super) async fn personal(client: &mut Client) -> i64 {
     json["items"][0]["id"].as_i64().unwrap()
 }
 
-/// An organization with these members, made by hand: nothing creates
-/// organizations yet.
+/// An organization with these members, inserted directly so the test
+/// needs no owner flow.
 pub(super) async fn organization(world: &World, members: &[(&hywarp_db::User, &str)]) -> i64 {
     world
         .t
