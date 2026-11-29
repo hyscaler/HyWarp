@@ -78,6 +78,7 @@ fn emails_and_names() {
         assert!(check_email(bad).is_err(), "{bad}");
     }
     assert_eq!(check_name(" Ada "), Ok("Ada".into()));
+    assert_eq!(check_name(&"x".repeat(100)), Ok("x".repeat(100)));
     assert!(check_name(&"x".repeat(101)).is_err());
 }
 

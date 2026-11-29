@@ -14,6 +14,7 @@ fn password_policy() {
         check_password_policy("ééééééééééé"),
         Err("Use at least 12 characters.".into())
     );
+    assert_eq!(check_password_policy(&"x".repeat(256)), Ok(()));
     assert_eq!(
         check_password_policy(&"x".repeat(257)),
         Err("Use at most 256 characters.".into())
