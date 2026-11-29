@@ -242,7 +242,7 @@ async fn links() {
                 disabled_at: None,
                 taken_down_at: None,
                 title: "Launch post".into(),
-                workspace_name: mine.name.clone(),
+                organization_name: None,
             }),
             "{which}"
         );

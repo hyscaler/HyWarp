@@ -20,6 +20,9 @@ use hywarp_db::{
 };
 use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
+
+/// What a link slug that is already in use is answered with.
+const SLUG_TAKEN: &str = "This slug is taken. Choose another.";
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
@@ -498,7 +501,7 @@ async fn insert(
         match created {
             Ok(written) => return Ok(written),
             Err(DbError::Conflict) if slug.is_some() => {
-                return Err(ApiError::field("slug", "is taken, choose another"));
+                return Err(ApiError::field("slug", SLUG_TAKEN));
             }
             Err(DbError::Conflict) => {}
             Err(err) => return Err(err.into()),
@@ -579,7 +582,7 @@ pub(crate) async fn update(
             Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
         Ok(None) => Err(unwritten(&authed, id).await),
-        Err(DbError::Conflict) => Err(ApiError::field("slug", "is taken, choose another")),
+        Err(DbError::Conflict) => Err(ApiError::field("slug", SLUG_TAKEN)),
         Err(err) => Err(err.into()),
     }
 }
@@ -907,8 +910,8 @@ fn escape(text: &str) -> String {
 }
 
 /// The preview page (`/{slug}+`, docs/adr/0014-short-link-domain.md): the
-/// destination as text, the link's title and workspace, and a link to
-/// follow. It has no script, loads nothing, is never cached and sends no
+/// destination as text, the link's title and, in an organization, its
+/// name, and a link to follow. It has no script, loads nothing, is never cached and sends no
 /// referrer, and counts no click.
 fn preview_page(found: &LinkTarget) -> Response {
     let target = escape(&found.target_url);
@@ -917,6 +920,12 @@ fn preview_page(found: &LinkTarget) -> Response {
     } else {
         format!("<h1>{}</h1>\n", escape(&found.title))
     };
+    let shared = found
+        .organization_name
+        .as_deref()
+        .map_or_else(String::new, |name| {
+            format!("<p class=\"note\">Shared in {}</p>\n", escape(name))
+        });
     let page = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
@@ -924,10 +933,9 @@ fn preview_page(found: &LinkTarget) -> Response {
          <style>{PREVIEW_STYLE}</style>\n</head>\n<body>\n<main>\n\
          <p class=\"note\">This short link goes to</p>\n\
          {title}<p class=\"target\">{target}</p>\n\
-         <p class=\"note\">Shared in {workspace}</p>\n\
+         {shared}\
          <a class=\"go\" href=\"{target}\" rel=\"noreferrer noopener nofollow\">Continue</a>\n\
          </main>\n</body>\n</html>\n",
-        workspace = escape(&found.workspace_name),
     );
     (
         StatusCode::OK,

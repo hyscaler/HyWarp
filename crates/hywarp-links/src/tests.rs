@@ -17,12 +17,12 @@ fn slugs() {
         &"a".repeat(SLUG_MAX + 1),
     ] {
         let err = check_slug(bad).unwrap_err();
-        assert!(err.starts_with("must be 1 to 64"), "{bad}: {err}");
+        assert!(err.starts_with("Use 1 to 64"), "{bad}: {err}");
     }
     for reserved in ["api", "Dashboard", "SIGN-IN", "404"] {
         assert_eq!(
             check_slug(reserved).unwrap_err(),
-            "is reserved, choose another"
+            "This slug is reserved. Choose another."
         );
     }
     assert!(is_reserved("Healthz"));
@@ -80,7 +80,7 @@ fn organization_slugs() {
     }
     assert_eq!(
         check_organization_slug("Admin").unwrap_err(),
-        "is reserved, choose another"
+        "This slug is reserved. Choose another."
     );
 }
 

@@ -76,6 +76,8 @@ async fn login_logout_and_sessions() {
         )
         .await;
     assert_eq!(answer.status, StatusCode::OK);
+    // The answer carries this sign-in, not the one before it.
+    assert_eq!(answer.json()["user"]["last_login_at"], START);
     let cookie = answer.header(header::SET_COOKIE);
     assert!(cookie.starts_with("hywarp_session="), "{cookie}");
     let max_age = hywarp_config::DEFAULT_SESSION_TTL_HOURS * 3600;
@@ -403,6 +405,7 @@ async fn two_factor_sign_in() {
         .await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
     assert_eq!(answer.json()["user"]["totp_enabled"], true);
+    assert_eq!(answer.json()["user"]["last_login_at"], world.clock.now());
     assert_eq!(
         fresh
             .call(Method::GET, "/api/v1/auth/session", None)

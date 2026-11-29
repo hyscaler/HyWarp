@@ -52,7 +52,7 @@ const STATUS_BADGES: Record<
 > = {
   active: { label: 'Active', variant: 'secondary' },
   expired: { label: 'Expired', variant: 'outline' },
-  disabled: { label: 'Disabled', variant: 'destructive' },
+  disabled: { label: 'Disabled', variant: 'outline' },
   blocked: { label: 'Blocked', variant: 'destructive' },
   taken_down: { label: 'Taken down', variant: 'destructive' },
 }
@@ -101,7 +101,7 @@ export function LinksTable({
         canChangeLink(role, link, me?.id) && link.status !== 'taken_down'
       return (
         <TableRow key={link.id}>
-          <TableCell>
+          <TableCell className='max-w-72 whitespace-normal'>
             <div className='flex items-center gap-1'>
               <span className='font-mono font-medium'>{link.slug}</span>
               <Button
@@ -118,7 +118,7 @@ export function LinksTable({
               <div className='text-xs text-muted-foreground'>{link.title}</div>
             )}
             {link.takedown && (
-              <div className='text-xs text-destructive'>
+              <div className='text-xs wrap-anywhere text-destructive'>
                 Disabled by a site admin on{' '}
                 {formatTimestamp(link.takedown.taken_down_at)}
                 {link.takedown.reason && `: ${link.takedown.reason}`}. It

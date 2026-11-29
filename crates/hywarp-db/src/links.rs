@@ -180,8 +180,9 @@ pub struct LinkTarget {
     pub taken_down_at: Option<i64>,
     /// The link's title; empty when it has none.
     pub title: String,
-    /// The name of the workspace the link is in.
-    pub workspace_name: String,
+    /// The name of the organization the link is in; `None` in a personal
+    /// workspace, whose name belongs to its owner.
+    pub organization_name: Option<String>,
 }
 
 /// What creating a link needs, already checked.
@@ -484,7 +485,7 @@ impl Db {
     pub async fn link_target(&self, slug: &str) -> Result<Option<LinkTarget>, DbError> {
         sqlx::query_as(self.sql(
             "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.title, \
-             w.name AS workspace_name, (SELECT t.created_at FROM link_takedowns t \
+             CASE WHEN w.kind = 'organization' THEN w.name END AS organization_name, (SELECT t.created_at FROM link_takedowns t \
              WHERE t.link_id = l.id AND t.deleted_at IS NULL) AS taken_down_at \
              FROM links l JOIN workspaces w ON w.id = l.workspace_id \
              WHERE l.slug = $1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",

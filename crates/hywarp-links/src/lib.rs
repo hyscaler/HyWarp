@@ -81,10 +81,10 @@ pub fn check_slug(slug: &str) -> Result<String, String> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if slug.is_empty() || slug.chars().count() > SLUG_MAX || !slug.chars().all(allowed) {
         Err(format!(
-            "must be 1 to {SLUG_MAX} letters, digits, dashes or underscores"
+            "Use 1 to {SLUG_MAX} letters, digits, dashes or underscores."
         ))
     } else if is_reserved(slug) {
-        Err("is reserved, choose another".into())
+        Err("This slug is reserved. Choose another.".into())
     } else {
         Ok(slug.to_string())
     }
@@ -114,7 +114,7 @@ pub fn check_organization_slug(slug: &str) -> Result<String, String> {
              digits or dashes, starting and ending with a letter or digit"
         ))
     } else if is_reserved(&slug) {
-        Err("is reserved, choose another".into())
+        Err("This slug is reserved. Choose another.".into())
     } else {
         Ok(slug)
     }

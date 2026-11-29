@@ -404,7 +404,7 @@ async fn takedowns() {
             .await;
         let errors = problem(&bad, StatusCode::UNPROCESSABLE_ENTITY)["errors"].clone();
         assert!(
-            errors["slug"].as_str().unwrap().starts_with("must be"),
+            errors["slug"].as_str().unwrap().starts_with("Use 1 to"),
             "{errors}"
         );
         assert_eq!(errors["reason"], "must be 1 to 500 characters");
