@@ -850,18 +850,53 @@ async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap)
     app.inner.clicks.count(pending).await;
 }
 
+/// The styles of the preview and `410` pages, inline so their Content
+/// Security Policy needs no other source: the stone and bronze palette of
+/// the dashboard, light or dark as the visitor's system is set. The muted
+/// text sits on white in light mode, where it keeps 4.5:1; the card keeps a
+/// gutter on a phone, and the button is 44px tall to tap. A macro, so
+/// `gone` can build its page with `concat!`.
+macro_rules! page_style {
+    () => {
+        "\
+        :root{color-scheme:light dark;--bg:oklch(0.97 0.001 106.424);--fg:oklch(0.147 0.004 49.25);\
+        --muted:oklch(0.553 0.013 58.071);--card:oklch(1 0 0);\
+        --border:oklch(0.923 0.003 48.717);--primary:oklch(0.5 0.1 58);\
+        --on-primary:oklch(0.985 0.001 106.423)}\
+        @media (prefers-color-scheme:dark){:root{--bg:oklch(0.147 0.004 49.25);\
+        --fg:oklch(0.985 0.001 106.423);--muted:oklch(0.709 0.01 56.259);\
+        --card:oklch(0.216 0.006 56.043);--border:oklch(1 0 0 / 10%);\
+        --primary:oklch(0.76 0.11 68);--on-primary:oklch(0.216 0.006 56.043)}}\
+        body{margin:0;padding:clamp(1rem,8vh,4rem) 1rem;background:var(--bg);color:var(--fg);\
+        font-family:system-ui,sans-serif;line-height:1.5}\
+        main{box-sizing:border-box;max-width:36rem;margin:0 auto;padding:clamp(1rem,5vw,1.5rem);\
+        background:var(--card);border:1px solid var(--border);border-radius:.625rem}\
+        h1{font-size:1.25rem;line-height:1.3;margin:.5rem 0;overflow-wrap:anywhere}\
+        .note{color:var(--muted);font-size:.875rem;margin:.5rem 0}\
+        .target{font-family:ui-monospace,monospace;overflow-wrap:anywhere;margin:.5rem 0 1rem}\
+        .go{display:inline-flex;align-items:center;box-sizing:border-box;min-height:2.75rem;\
+        padding:0 1.25rem;background:var(--primary);color:var(--on-primary);\
+        border-radius:.5rem;text-decoration:none;font-weight:600}\
+        .go:hover{text-decoration:underline}\
+        .go:focus-visible{outline:2px solid var(--primary);outline-offset:2px}"
+    };
+}
+
 /// `410 Gone` with a small page and no target: the one answer for a link
 /// that has expired or been disabled (docs/adr/0015-link-expiry.md), or
 /// that a site admin took down or whose host is blocked
 /// (docs/adr/0016-abuse-controls.md). Never cached, so a change takes
 /// effect at once.
 fn gone() -> Response {
-    const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n\
-        <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-        <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n</head>\n\
-        <body style=\"font-family: sans-serif; margin: 4rem auto; max-width: 32rem; padding: 0 1rem\">\n\
-        <h1>This link is no longer available</h1>\n\
-        <p>It has expired or been turned off.</p>\n</body>\n</html>\n";
+    const PAGE: &str = concat!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
+         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta name=\"robots\" content=\"noindex\">\n<title>Link unavailable</title>\n<style>",
+        page_style!(),
+        "</style>\n</head>\n<body>\n<main>\n\
+         <h1>This link is no longer available</h1>\n\
+         <p class=\"note\">It has expired or been turned off.</p>\n</main>\n</body>\n</html>\n",
+    );
     (
         StatusCode::GONE,
         [
@@ -930,12 +965,13 @@ fn preview_page(found: &LinkTarget) -> Response {
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"robots\" content=\"noindex\">\n<title>Link preview</title>\n\
-         <style>{PREVIEW_STYLE}</style>\n</head>\n<body>\n<main>\n\
+         <style>{style}</style>\n</head>\n<body>\n<main>\n\
          <p class=\"note\">This short link goes to</p>\n\
          {title}<p class=\"target\">{target}</p>\n\
          {shared}\
          <a class=\"go\" href=\"{target}\" rel=\"noreferrer noopener nofollow\">Continue</a>\n\
          </main>\n</body>\n</html>\n",
+        style = page_style!(),
     );
     (
         StatusCode::OK,
@@ -961,23 +997,3 @@ fn preview_page(found: &LinkTarget) -> Response {
     )
         .into_response()
 }
-
-/// The preview page's styles: the stone and bronze palette of the
-/// dashboard, light or dark as the visitor's system is set.
-const PREVIEW_STYLE: &str = "\
-    :root{color-scheme:light dark;--bg:oklch(1 0 0);--fg:oklch(0.147 0.004 49.25);\
-    --muted:oklch(0.553 0.013 58.071);--card:oklch(0.97 0.001 106.424);\
-    --border:oklch(0.923 0.003 48.717);--primary:oklch(0.5 0.1 58);\
-    --on-primary:oklch(0.985 0.001 106.423)}\
-    @media (prefers-color-scheme:dark){:root{--bg:oklch(0.147 0.004 49.25);\
-    --fg:oklch(0.985 0.001 106.423);--muted:oklch(0.709 0.01 56.259);\
-    --card:oklch(0.216 0.006 56.043);--border:oklch(1 0 0 / 10%);\
-    --primary:oklch(0.76 0.11 68);--on-primary:oklch(0.216 0.006 56.043)}}\
-    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}\
-    main{box-sizing:border-box;max-width:36rem;margin:4rem auto;padding:1.5rem;\
-    background:var(--card);border:1px solid var(--border);border-radius:.625rem}\
-    h1{font-size:1.25rem;margin:.5rem 0}\
-    .note{color:var(--muted);font-size:.875rem;margin:.5rem 0}\
-    .target{font-family:ui-monospace,monospace;word-break:break-all;margin:.5rem 0 1rem}\
-    .go{display:inline-block;background:var(--primary);color:var(--on-primary);\
-    padding:.5rem 1rem;border-radius:.5rem;text-decoration:none;font-weight:600}";
