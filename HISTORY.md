@@ -2,6 +2,17 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-29: Accessibility and narrow screens
+
+- Focus: every control draws the ring colour at full strength (3.20:1 on white, 4.88:1 on the dark background) instead of at half (1.71:1 and 2.03:1), and anything without its own style gets a 2px outline. Menu, select and command items show an outline on keyboard focus, not only a faint tint
+- Keyboard and names: the skip link reaches `main` (it pointed at an id nothing had); the theme switch is a radio group that announces the current theme; the tag input is named by its field label, its error is tied to it and announced, and its remove buttons are 24px; the settings page select has a name; the logo is hidden from screen readers next to the product name
+- Motion stops under `prefers-reduced-motion`; clickable roles show a pointer
+- Narrow screens: every table's actions column stays in view while the table scrolls sideways; long reasons wrap; dialogs scroll inside the screen; the sign-in and sign-up pages scroll instead of cutting off the top of a tall form; dialog close buttons are 32px
+- Consistency: one `h1` per page with sections as `h2`, the same title size and spacing on every page, and the password field styled like the other inputs
+- The bots part of the click chart and the search shortcut hint now meet contrast (4.81:1 on white)
+- The preview and `410` pages share one inline stylesheet: dark mode from the system, a gutter on phones, a 44px Continue button with a focus outline, and the muted text on white in light mode (4.81:1, was 4.41:1)
+- Proposed, not made, since they change ADR 0007's colours: `--input` to `oklch(0.66 0.01 56)` in light (3.12:1 on white, now 1.26:1) and `oklch(1 0 0 / 35%)` in dark (3.14:1, now 1.48:1), for input, select and switch edges; the light `--ring` to `oklch(0.62 0.11 62)` (3.44:1 on a highlighted menu item, now 2.93:1); the light `--muted-foreground` to `oklch(0.54 0.013 58.071)` (4.66:1 on `--muted`, now 4.41:1)
+
 ## 2026-11-29: Fixes from a browser test
 
 - Signing in, with or without the TOTP step, now answers the user with this sign-in as `last_login_at`; the dashboard showed "Never" right after the first sign-in
