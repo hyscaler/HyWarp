@@ -124,7 +124,7 @@ async fn the_whole_wizard() {
         .await;
     assert_eq!(
         problem(&answer, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["path"],
-        "has no file path"
+        "Enter a file path."
     );
     let answer = client
         .call(
@@ -307,7 +307,7 @@ async fn an_existing_admin_email_is_a_field_error() {
     let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         json["errors"]["email"],
-        "that email already has an account in this database"
+        "That email already has an account in this database."
     );
     assert!(!home.path().join(".env").exists());
 }
@@ -329,7 +329,7 @@ async fn a_failed_install_is_a_conflict() {
         json["detail"]
             .as_str()
             .unwrap()
-            .starts_with("cannot write .env"),
+            .starts_with("Cannot write .env"),
         "{json}"
     );
 }

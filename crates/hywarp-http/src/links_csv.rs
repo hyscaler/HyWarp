@@ -19,7 +19,7 @@ use hywarp_links::Blocklist;
 use hywarp_links::csv::{self, CsvError, Record};
 use serde_json::{Value, json};
 
-use crate::links::{self, Checked};
+use crate::links::{self, Checked, NOT_IN_FUTURE, SLUG_TAKEN};
 use crate::{ApiError, App, Authed};
 
 /// Largest file an import takes, in bytes.
@@ -195,18 +195,30 @@ fn read_header(header: &Record, problems: &mut Vec<Problem>) -> HashMap<&'static
         match COLUMNS.iter().find(|column| **column == name) {
             Some(column) => {
                 if found.insert(*column, index).is_some() {
-                    problems.push(Problem::new(header.row, Some(*column), "appears twice"));
+                    problems.push(Problem::new(
+                        header.row,
+                        Some(*column),
+                        "This column appears twice. Keep one.",
+                    ));
                 }
             }
             None => problems.push(Problem::new(
                 header.row,
                 None,
-                format!("column {} is not one of {}", index + 1, COLUMNS.join(", ")),
+                format!(
+                    "Column {} is not one of {}. Rename or remove it.",
+                    index + 1,
+                    COLUMNS.join(", ")
+                ),
             )),
         }
     }
     if !found.contains_key("target_url") {
-        problems.push(Problem::new(header.row, Some("target_url"), "is required"));
+        problems.push(Problem::new(
+            header.row,
+            Some("target_url"),
+            "This column is required.",
+        ));
     }
     found
 }
@@ -248,7 +260,7 @@ fn check_row(
             row,
             None,
             format!(
-                "has {} fields where the header has {width}",
+                "This row has {} fields but the header has {width}.",
                 record.fields.len()
             ),
         ));
@@ -261,7 +273,7 @@ fn check_row(
             .map(String::as_str)
     };
     let before = problems.len();
-    // A blocked target answers `is blocked` on `target_url`, as creating
+    // A blocked target answers the blocked message on `target_url`, as creating
     // one link does (docs/adr/0016-abuse-controls.md).
     let checked = links::check(
         &authed.ready,
@@ -282,25 +294,21 @@ fn check_row(
         text => match hywarp_links::parse_utc(text) {
             Some(at) if at > authed.now => Some(at),
             Some(_) => {
-                problems.push(Problem::new(
-                    row,
-                    Some("expires_at"),
-                    "must be in the future",
-                ));
+                problems.push(Problem::new(row, Some("expires_at"), NOT_IN_FUTURE));
                 None
             }
             None => {
                 problems.push(Problem::new(
                     row,
                     Some("expires_at"),
-                    "must be a UTC date and time such as 2030-12-31T23:59:59Z",
+                    "Use a UTC date and time such as 2030-12-31T23:59:59Z.",
                 ));
                 None
             }
         },
     };
     let disabled = flag(cell("disabled").unwrap_or_default()).unwrap_or_else(|| {
-        problems.push(Problem::new(row, Some("disabled"), "must be true or false"));
+        problems.push(Problem::new(row, Some("disabled"), "Use true or false."));
         false
     });
     let names = csv::cell_tags(cell("tags").unwrap_or_default());
@@ -393,7 +401,7 @@ pub(crate) async fn import(
                 Some(first) => problems.push(Problem::new(
                     row.row,
                     Some("slug"),
-                    format!("is on row {first} already"),
+                    format!("This slug is already on row {first}. Choose another."),
                 )),
                 None => {
                     seen.insert(slug.clone(), row.row);
@@ -468,11 +476,7 @@ pub(crate) async fn import(
                 let pairs = rows.iter().zip(slugs.iter_mut()).enumerate();
                 for (_, (row, slot)) in pairs.filter(|(index, _)| taken.contains(index)) {
                     if row.slug.is_some() {
-                        problems.push(Problem::new(
-                            row.row,
-                            Some("slug"),
-                            "is taken, choose another",
-                        ));
+                        problems.push(Problem::new(row.row, Some("slug"), SLUG_TAKEN));
                     } else {
                         // A generated slug someone has: another one.
                         *slot = fresh(&app, &mut used)?;

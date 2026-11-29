@@ -138,56 +138,56 @@ fn invalid_values_name_the_key() {
         (
             "DATABASE_URL",
             "redis://x",
-            &*format!("DATABASE_URL must start with {SCHEMES}").leak(),
+            &*format!("DATABASE_URL must start with {SCHEMES}.").leak(),
         ),
-        ("BIND_HOST", "localhost", "BIND_HOST must be an IP address"),
+        ("BIND_HOST", "localhost", "BIND_HOST must be an IP address."),
         (
             "SESSION_MAX_DAYS",
             "0",
-            "SESSION_MAX_DAYS must be between 1 and 3650",
+            "SESSION_MAX_DAYS must be between 1 and 3650.",
         ),
         (
             "LINK_CREATE_PER_HOUR",
             "0",
-            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000.",
         ),
         (
             "LINK_CREATE_PER_HOUR",
             "1000001",
-            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000.",
         ),
         (
             "LINK_CREATE_PER_HOUR",
             "many",
-            "LINK_CREATE_PER_HOUR must be between 1 and 1000000",
+            "LINK_CREATE_PER_HOUR must be between 1 and 1000000.",
         ),
         (
             "METRICS_TOKEN",
             "short",
-            "METRICS_TOKEN must be at least 32 characters",
+            "METRICS_TOKEN must be at least 32 characters.",
         ),
-        ("PORT", "0", "PORT must be between 1 and 65535"),
-        ("PORT", "70000", "PORT must be between 1 and 65535"),
+        ("PORT", "0", "PORT must be between 1 and 65535."),
+        ("PORT", "70000", "PORT must be between 1 and 65535."),
         (
             "BEHIND_PROXY",
             "maybe",
-            "BEHIND_PROXY must be true or false",
+            "BEHIND_PROXY must be true or false.",
         ),
         (
             "PUBLIC_URL",
             "ftp://x",
-            "PUBLIC_URL must start with http:// or https://",
+            "PUBLIC_URL must start with http:// or https://.",
         ),
-        ("LOG_FORMAT", "xml", "LOG_FORMAT must be json or text"),
+        ("LOG_FORMAT", "xml", "LOG_FORMAT must be json or text."),
         (
             "SESSION_TTL_HOURS",
             "0",
-            "SESSION_TTL_HOURS must be between 1 and 8760",
+            "SESSION_TTL_HOURS must be between 1 and 8760.",
         ),
         (
             "SESSION_TTL_HOURS",
             "x",
-            "SESSION_TTL_HOURS must be between 1 and 8760",
+            "SESSION_TTL_HOURS must be between 1 and 8760.",
         ),
     ];
     for (key, value, message) in cases {
@@ -203,7 +203,7 @@ fn blank_database_url_is_missing() {
     let dir = home();
     let err = load(dir.path(), &env(&[("DATABASE_URL", "  ")])).unwrap_err();
     assert_eq!(err, ConfigError::Missing("DATABASE_URL"));
-    assert_eq!(err.to_string(), "DATABASE_URL is not set");
+    assert_eq!(err.to_string(), "DATABASE_URL is not set.");
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn control_characters_are_refused() {
     let err = write_env(dir.path(), &[("PUBLIC_URL", "a\nb".into())]).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "PUBLIC_URL must not contain control characters"
+        "PUBLIC_URL must not contain control characters."
     );
     assert!(!dir.path().join(".env").exists());
 }
@@ -429,22 +429,22 @@ fn mail_settings_come_in_pairs() {
     for (vars, message) in [
         (
             vec![("SMTP_URL", "smtp://localhost:25")],
-            "SMTP_FROM is needed with SMTP_URL",
+            "SMTP_FROM is needed with SMTP_URL.",
         ),
         (
             vec![("SMTP_FROM", "a@example.com")],
-            "SMTP_URL is needed with SMTP_FROM",
+            "SMTP_URL is needed with SMTP_FROM.",
         ),
         (
             vec![
                 ("SMTP_URL", "http://mail.example.com"),
                 ("SMTP_FROM", "a@example.com"),
             ],
-            "SMTP_URL must start with smtp:// or smtps://",
+            "SMTP_URL must start with smtp:// or smtps://.",
         ),
         (
             vec![("SMTP_URL", "smtp://localhost:25"), ("SMTP_FROM", "nobody")],
-            "SMTP_FROM must be an email address, such as App <no-reply@example.com>",
+            "SMTP_FROM must be an email address, such as App <no-reply@example.com>.",
         ),
     ] {
         let mut env = env(&[("DATABASE_URL", "sqlite://a.db")]);
@@ -494,7 +494,7 @@ fn single_sign_on_settings() {
     for (pairs, message) in [
         (
             vec![("OIDC_ISSUER", "https://id.example.com")],
-            "OIDC_ISSUER goes with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, all three or none",
+            "OIDC_ISSUER goes with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, all three or none.",
         ),
         (
             vec![
@@ -502,7 +502,7 @@ fn single_sign_on_settings() {
                 ("OIDC_CLIENT_ID", "a"),
                 ("OIDC_CLIENT_SECRET", "s"),
             ],
-            "OIDC_ISSUER must start with https://",
+            "OIDC_ISSUER must start with https://.",
         ),
     ] {
         assert_eq!(with(&pairs).unwrap_err().to_string(), message);
@@ -511,7 +511,7 @@ fn single_sign_on_settings() {
     bad.push(("OIDC_CREATE_USERS", "maybe"));
     assert_eq!(
         with(&bad).unwrap_err().to_string(),
-        "OIDC_CREATE_USERS must be true or false"
+        "OIDC_CREATE_USERS must be true or false."
     );
 }
 
@@ -554,7 +554,7 @@ fn short_url() {
     ] {
         assert_eq!(
             load(&[("SHORT_URL", same)]).unwrap_err().to_string(),
-            "SHORT_URL must have a different host than PUBLIC_URL (ports do not tell hosts apart)",
+            "SHORT_URL must have a different host than PUBLIC_URL (ports do not tell hosts apart).",
             "{same}"
         );
     }
@@ -567,12 +567,12 @@ fn short_url() {
     );
     assert_eq!(
         load(&[("SHORT_URL", "s.example")]).unwrap_err().to_string(),
-        "SHORT_URL must start with http:// or https://"
+        "SHORT_URL must start with http:// or https://."
     );
     assert_eq!(
         load(&[("SHORT_URL", "https://s.example/a")])
             .unwrap_err()
             .to_string(),
-        "SHORT_URL must be a scheme, a host and an optional port, with no path"
+        "SHORT_URL must be a scheme, a host and an optional port, with no path."
     );
 }

@@ -106,7 +106,7 @@ async fn database_step() {
     let err = check_database("sqlite", "", home).await.unwrap_err();
     assert_eq!(
         err,
-        FieldErrors::from([("path", "has no file path".into())])
+        FieldErrors::from([("path", "Enter a file path.".into())])
     );
     std::fs::write(home.join("file"), "").unwrap();
     let err = check_database("sqlite", "file/x.db", home)
@@ -225,7 +225,7 @@ async fn install_failures() {
         .unwrap_err();
     assert!(
         err.to_string()
-            .starts_with("cannot connect to the database: "),
+            .starts_with("Cannot connect to the database: "),
         "{err}"
     );
 
@@ -237,7 +237,7 @@ async fn install_failures() {
         .await
         .unwrap_err();
     assert!(
-        err.to_string().starts_with("cannot migrate the database: "),
+        err.to_string().starts_with("Cannot migrate the database: "),
         "{err}"
     );
 
@@ -248,7 +248,7 @@ async fn install_failures() {
         .await
         .unwrap_err();
     assert!(
-        err.to_string().starts_with("cannot create the admin: "),
+        err.to_string().starts_with("Cannot create the admin: "),
         "{err}"
     );
 
@@ -261,7 +261,7 @@ async fn install_failures() {
     )
     .await
     .unwrap_err();
-    assert!(err.to_string().starts_with("cannot write .env: "), "{err}");
+    assert!(err.to_string().starts_with("Cannot write .env: "), "{err}");
 
     let t = testkit::sqlite().await;
     let bad_port = HashMap::from([("PORT".to_string(), "0".to_string())]);
@@ -271,16 +271,16 @@ async fn install_failures() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "cannot read .env back: PORT must be between 1 and 65535"
+        "Cannot read .env back: PORT must be between 1 and 65535."
     );
 
     assert_eq!(
         InstallError::Incomplete.to_string(),
-        "every step must be answered first"
+        "Every step must be answered first."
     );
     assert_eq!(
         InstallError::EmailTaken.to_string(),
-        "that email already has an account in this database"
+        "That email already has an account in this database."
     );
 }
 

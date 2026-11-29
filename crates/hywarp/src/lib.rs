@@ -36,8 +36,8 @@ pub const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 /// The SQLite file the setup wizards suggest, relative to the home folder.
 pub const DEFAULT_SQLITE: &str = "data/hywarp.db";
 
-const NOT_SET_UP: &str = "not set up yet: run `hywarp setup`, or start the server \
-                          and finish the setup wizard in a browser";
+const NOT_SET_UP: &str = "This installation is not set up yet. Run `hywarp setup`, or start the server \
+                          and finish the setup wizard in a browser.";
 
 #[derive(Debug, Parser)]
 #[command(name = "hywarp", about = "HyWarp web application")]
@@ -234,7 +234,7 @@ pub fn run(ctx: Context<'_>) -> u8 {
         out.write_all(reply.text.as_bytes())
             .and_then(|()| out.flush())
             .map(|()| reply.code)
-            .map_err(failed("cannot write the output".into()))
+            .map_err(failed("Cannot write the output".into()))
     });
     match written {
         Ok(code) => code,
@@ -267,7 +267,7 @@ impl Reply {
 
 /// Formats an I/O failure with what was being done.
 fn failed(context: String) -> impl FnOnce(io::Error) -> String {
-    move |err| format!("{context}: {err}")
+    move |err| format!("{context}: {err}.")
 }
 
 fn config_error(err: hywarp_config::ConfigError) -> String {
@@ -279,7 +279,7 @@ fn service_error(err: hywarp_service::Error) -> String {
 }
 
 fn crypto_error(err: hywarp_auth::CryptoError) -> String {
-    format!("cannot make a secret: {err}")
+    format!("Cannot make a secret: {err}.")
 }
 
 /// Runs `future` to completion on a new runtime.
@@ -287,7 +287,7 @@ fn block<T>(future: impl Future<Output = Result<T, String>>) -> Result<T, String
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(failed("cannot start the async runtime".into()))
+        .map_err(failed("Cannot start the async runtime".into()))
         .and_then(|runtime| runtime.block_on(future))
 }
 
@@ -338,7 +338,7 @@ fn describe(config: &Config) -> String {
 /// The server refuses root: a compromise would own the whole machine.
 fn refuse_root(euid: Option<u32>) -> Result<(), String> {
     match euid {
-        Some(0) => Err("refusing to run as root; run hywarp as an unprivileged user".into()),
+        Some(0) => Err("Refusing to run as root. Run hywarp as an unprivileged user.".into()),
         _ => Ok(()),
     }
 }
@@ -354,12 +354,12 @@ fn server_config(site: &Site<'_>) -> Result<Config, String> {
 async fn open(config: &Config) -> Result<Db, String> {
     let db = Db::connect(&config.database)
         .await
-        .map_err(|err| format!("cannot connect to the database: {err}"))?;
+        .map_err(|err| format!("Cannot connect to the database: {err}."))?;
     match db.migrate().await {
         Ok(()) => Ok(db),
         Err(err) => {
             db.close().await;
-            Err(format!("cannot migrate the database: {err}"))
+            Err(format!("Cannot migrate the database: {err}."))
         }
     }
 }
@@ -370,11 +370,11 @@ fn setup_address(env: &HashMap<String, String>) -> Result<(SocketAddr, String), 
     let host = match env.get("BIND_HOST") {
         Some(host) => host
             .parse()
-            .map_err(|_| "BIND_HOST must be an IP address".to_string())?,
+            .map_err(|_| "BIND_HOST must be an IP address.".to_string())?,
         None => IpAddr::V4(Ipv4Addr::LOCALHOST),
     };
     let port = match env.get("PORT") {
-        Some(port) => hywarp_config::parse_port(port).map_err(|err| format!("PORT {err}"))?,
+        Some(port) => hywarp_config::parse_port(port).map_err(|err| format!("PORT {err}."))?,
         None => hywarp_config::DEFAULT_PORT,
     };
     Ok((
@@ -481,7 +481,7 @@ async fn run_server(
     };
     let bound = bind(address)
         .await
-        .map_err(failed(format!("cannot listen on {address}")));
+        .map_err(failed(format!("Cannot listen on {address}")));
     let (listener, mut signals) = bound.and_then(|listener| {
         hywarp_service::listen()
             .map(|signals| (listener, signals))
@@ -501,7 +501,7 @@ async fn run_server(
     };
     let served = hywarp_http::serve(listener, app, shutdown)
         .await
-        .map_err(failed("the server failed".into()));
+        .map_err(failed("The server failed".into()));
     tracing::info!("stopped");
     served
 }
@@ -632,14 +632,14 @@ impl<'a> Term<'a> {
             .and_then(|()| self.out.flush());
         let error = written
             .err()
-            .map(failed("cannot write to the terminal".into()));
+            .map(failed("Cannot write to the terminal".into()));
         self.broken = self.broken.take().or(error);
     }
 
     fn answer(&mut self, read: io::Result<String>) -> Result<String, String> {
         match self.broken.take() {
             Some(err) => Err(err),
-            None => read.map_err(failed("cannot read the answer".into())),
+            None => read.map_err(failed("Cannot read the answer".into())),
         }
     }
 
@@ -694,7 +694,7 @@ async fn setup_wizard(site: &Site<'_>, term: &mut Term<'_>) -> Result<String, St
         .is_some()
     {
         return Err(format!(
-            "{} is already set up; edit its .env to change the configuration",
+            "{} is already set up. Edit its .env to change the configuration.",
             home.display()
         ));
     }
@@ -734,7 +734,7 @@ async fn setup_wizard(site: &Site<'_>, term: &mut Term<'_>) -> Result<String, St
         } else {
             Err(FieldErrors::from([(
                 "password",
-                "the two passwords differ".into(),
+                "The two passwords differ.".into(),
             )]))
         };
         match checked {
@@ -764,12 +764,12 @@ async fn setup_wizard(site: &Site<'_>, term: &mut Term<'_>) -> Result<String, St
     });
     term.say(&review.unwrap_or_default());
     if !term.yes("Install now?", true)? {
-        return Err("setup cancelled; nothing was written".into());
+        return Err("Setup cancelled. Nothing was written.".into());
     }
     let now = hywarp_http::system_clock()();
     let (config, db) = hywarp_setup::install(home, site.env, &answers, now)
         .await
-        .map_err(|err| format!("setup failed: {err}"))?;
+        .map_err(|err| format!("Setup failed. {err}"))?;
     db.close().await;
     Ok(format!(
         "\nSetup complete. Start the server with `hywarp start` or `hywarp service start`, \
@@ -802,17 +802,17 @@ async fn reset(
     let found = db
         .credentials_by_email(&email)
         .await
-        .map_err(|err| format!("cannot read the account: {err}"))?;
+        .map_err(|err| format!("Cannot read the account: {err}."))?;
     let user = found
-        .ok_or_else(|| format!("no account has the email {email}"))?
+        .ok_or_else(|| format!("No account has the email {email}."))?
         .user;
     let password = term.secret("New password (hidden)")?;
     let again = term.secret("New password again")?;
     if password != again {
-        return Err("the two passwords differ; nothing was changed".into());
+        return Err("The two passwords differ. Nothing was changed.".into());
     }
     let hash = hywarp_auth::check_password_policy(&password)
-        .map_err(|err| format!("password: {err}"))
+        .map_err(|err| format!("The new password is not accepted. {err}"))
         .and_then(|()| hywarp_auth::hash_password(&password).map_err(crypto_error))?;
     // From the command line: no signed-in user made the change.
     let change = hywarp_db::Change {
@@ -828,7 +828,7 @@ async fn reset(
     };
     let ended = changed
         .await
-        .map_err(|err| format!("cannot reset the password: {err}"))?;
+        .map_err(|err| format!("Cannot reset the password: {err}."))?;
     let event = hywarp_db::NewEvent {
         at: change.at,
         actor: None,

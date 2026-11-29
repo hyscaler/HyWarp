@@ -110,7 +110,10 @@ pub async fn check_database(
                 "Start the URL with postgres:// or postgresql://.",
             ),
         ),
-        "sqlite" => ("path", Database::sqlite(Path::new(target), home)),
+        "sqlite" => (
+            "path",
+            Database::sqlite(Path::new(target), home).map_err(|_| "Enter a file path.".to_string()),
+        ),
         _ => return Err(one("kind", format!("Choose one of: {DATABASE_KINDS}."))),
     };
     let database = parsed.map_err(|err| one(field, err))?;
@@ -258,9 +261,9 @@ pub enum InstallError {
 impl std::fmt::Display for InstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InstallError::Incomplete => f.write_str("every step must be answered first"),
+            InstallError::Incomplete => f.write_str("Every step must be answered first."),
             InstallError::EmailTaken => {
-                f.write_str("that email already has an account in this database")
+                f.write_str("That email already has an account in this database.")
             }
             InstallError::Failed(message) => f.write_str(message),
         }
@@ -270,7 +273,12 @@ impl std::fmt::Display for InstallError {
 impl std::error::Error for InstallError {}
 
 fn failed(action: &'static str) -> impl FnOnce(String) -> InstallError {
-    move |message| InstallError::Failed(format!("cannot {action}: {message}"))
+    move |message| {
+        InstallError::Failed(format!(
+            "Cannot {action}: {}.",
+            message.trim_end_matches('.')
+        ))
+    }
 }
 
 /// Migrates the database, creates the admin, then writes `.env` in `home`

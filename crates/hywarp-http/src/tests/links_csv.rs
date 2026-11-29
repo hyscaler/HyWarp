@@ -287,16 +287,16 @@ async fn tags_in_an_import_are_checked() {
     assert_eq!(
         rows(&answer),
         [
-            row(23, Some("tags"), "at most 10 tags per link"),
+            row(23, Some("tags"), "A link has at most 10 tags."),
             row(
                 34,
                 Some("tags"),
-                "must be 1 to 32 characters, without control characters"
+                "Use 1 to 32 characters, without control characters."
             ),
             row(
                 35,
                 Some("tags"),
-                "must be 1 to 32 characters, without control characters"
+                "Use 1 to 32 characters, without control characters."
             ),
         ]
     );
@@ -383,7 +383,14 @@ async fn statuses_and_blocked_hosts() {
     let file =
         "target_url,status\nhttps://e.com/fine,taken_down\nhttps://a.evil.example/x,active\n";
     let answer = import(&mut ada, mine, file).await;
-    assert_eq!(rows(&answer), [row(3, Some("target_url"), "is blocked")]);
+    assert_eq!(
+        rows(&answer),
+        [row(
+            3,
+            Some("target_url"),
+            "This destination is blocked. Choose another."
+        )]
+    );
     assert_eq!(slugs(&world, mine).await.len(), 5);
     let answer = import(
         &mut ada,
@@ -517,19 +524,31 @@ async fn every_row_is_checked() {
                 Some("slug"),
                 "Use 1 to 64 letters, digits, dashes or underscores."
             ),
-            row(3, Some("target_url"), "must start with http:// or https://"),
-            row(4, Some("slug"), "is on row 2 already"),
+            row(
+                3,
+                Some("target_url"),
+                "The destination must start with http:// or https://."
+            ),
+            row(
+                4,
+                Some("slug"),
+                "This slug is already on row 2. Choose another."
+            ),
             row(5, Some("slug"), "This slug is reserved. Choose another."),
-            row(6, Some("title"), "must be at most 200 characters"),
-            row(7, Some("expires_at"), "must be in the future"),
+            row(6, Some("title"), "Use at most 200 characters."),
+            row(7, Some("expires_at"), "Choose a time in the future."),
             row(
                 8,
                 Some("expires_at"),
-                "must be a UTC date and time such as 2030-12-31T23:59:59Z"
+                "Use a UTC date and time such as 2030-12-31T23:59:59Z."
             ),
-            row(9, Some("disabled"), "must be true or false"),
-            row(10, None, "has 3 fields where the header has 6"),
-            row(11, Some("target_url"), "must not point at this service"),
+            row(9, Some("disabled"), "Use true or false."),
+            row(10, None, "This row has 3 fields but the header has 6."),
+            row(
+                11,
+                Some("target_url"),
+                "The destination cannot point at this service. Use the address it leads to."
+            ),
         ]
     );
     assert!(slugs(&world, mine).await.is_empty());
@@ -543,10 +562,10 @@ async fn every_row_is_checked() {
             row(
                 1,
                 None,
-                "column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at, tags"
+                "Column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at, tags. Rename or remove it."
             ),
-            row(1, Some("slug"), "appears twice"),
-            row(1, Some("target_url"), "is required"),
+            row(1, Some("slug"), "This column appears twice. Keep one."),
+            row(1, Some("target_url"), "This column is required."),
         ]
     );
 
@@ -569,7 +588,7 @@ async fn every_row_is_checked() {
         (
             b"target_url\n\"open".to_vec(),
             "The file is not valid CSV.",
-            vec![row(2, None, "a quoted field is not closed")],
+            vec![row(2, None, "A quoted field is not closed.")],
         ),
         (
             Vec::new(),
@@ -613,7 +632,7 @@ async fn imports_are_at_most_a_mebibyte() {
         [row(
             2,
             Some("target_url"),
-            "must start with http:// or https://"
+            "The destination must start with http:// or https://."
         )]
     );
     file.push(b'x');
@@ -650,7 +669,7 @@ async fn an_import_creates_every_link_or_none() {
     assert_eq!(json["detail"], "Nothing was imported. Problems found: 1.");
     assert_eq!(
         rows(&answer),
-        [row(3, Some("slug"), "is taken, choose another")]
+        [row(3, Some("slug"), "This slug is taken. Choose another.")]
     );
     assert!(slugs(&world, mine).await.is_empty());
 
