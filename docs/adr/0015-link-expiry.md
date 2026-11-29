@@ -21,7 +21,7 @@ Campaign links, one-time shares and links that went wrong need to stop redirecti
 
 ## Consequences
 
-- A `410` lets operators and monitoring tell "gone on purpose" from "never existed"
+- A `410` lets operators and monitoring tell "gone on purpose" from "never existed", and it is sent with `Cache-Control: no-store`, so reviving the link takes effect at once
 - Expired links count against the unique slug space until deleted
 - There is no scheduled job: expiry is evaluated at each request, so it is exact to the second with no lag
 - Disabling a link that is disabled already keeps the first `disabled_at`
