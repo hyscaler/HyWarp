@@ -47,7 +47,7 @@ export function DetailsForm({ organization }: { organization: Workspace }) {
 
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Details</h3>
+      <h2 className='text-lg font-semibold'>Details</h2>
       <Form {...form}>
         <form
           onSubmit={form.handleSubmit(onSubmit)}

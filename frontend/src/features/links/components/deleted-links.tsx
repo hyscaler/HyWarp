@@ -32,7 +32,7 @@ export function DeletedLinks({
 
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Deleted links</h3>
+      <h2 className='text-lg font-semibold'>Deleted links</h2>
       <div className='overflow-x-auto rounded-md border'>
         <Table>
           <TableHeader>
@@ -40,7 +40,7 @@ export function DeletedLinks({
               <TableHead>Slug</TableHead>
               <TableHead>Destination</TableHead>
               <TableHead>Deleted</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -57,7 +57,7 @@ export function DeletedLinks({
                 <TableCell className='text-nowrap'>
                   {formatTimestamp(link.deleted_at)}
                 </TableCell>
-                <TableCell className='text-end'>
+                <TableCell className='sticky-end text-end'>
                   <Button
                     variant='outline'
                     size='sm'

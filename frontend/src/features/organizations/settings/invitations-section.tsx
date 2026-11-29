@@ -154,8 +154,8 @@ export function InvitationsSection({
 
   return (
     <section className='flex flex-col gap-2'>
-      <div className='flex items-center justify-between'>
-        <h3 className='text-lg font-semibold'>Invitations</h3>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h2 className='text-lg font-semibold'>Invitations</h2>
         <Button size='sm' onClick={() => setInviting(true)}>
           <Plus /> Invite
         </Button>
@@ -168,7 +168,7 @@ export function InvitationsSection({
               <TableHead>Role</TableHead>
               <TableHead>Sent</TableHead>
               <TableHead>Expires</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -206,7 +206,7 @@ export function InvitationsSection({
                     </span>
                   )}
                 </TableCell>
-                <TableCell className='text-end'>
+                <TableCell className='sticky-end text-end'>
                   {grantableRoles(role).includes(invitation.role) && (
                     <Button
                       variant='outline'

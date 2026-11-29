@@ -40,7 +40,7 @@ export function Organizations() {
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <div>
-            <h2 className='text-2xl font-bold tracking-tight'>Organizations</h2>
+            <h1 className='text-2xl font-bold tracking-tight'>Organizations</h1>
             <p className='text-muted-foreground'>
               Share links with a team. Joining an existing organization is by
               invitation only.
@@ -61,7 +61,7 @@ export function Organizations() {
                 <TableHead>Address</TableHead>
                 <TableHead>Your role</TableHead>
                 <TableHead>Created</TableHead>
-                <TableHead>
+                <TableHead className='sticky-end'>
                   <span className='sr-only'>Actions</span>
                 </TableHead>
               </TableRow>
@@ -87,7 +87,7 @@ export function Organizations() {
                   <TableCell className='text-nowrap'>
                     {formatTimestamp(org.created_at)}
                   </TableCell>
-                  <TableCell className='space-x-2 text-end text-nowrap'>
+                  <TableCell className='sticky-end space-x-2 text-end text-nowrap'>
                     <Button asChild variant='outline' size='sm'>
                       <Link to='/links' search={{ workspace: org.id }}>
                         Links
@@ -109,7 +109,7 @@ export function Organizations() {
         </div>
         {deletedItems.length > 0 && (
           <section className='flex flex-col gap-2'>
-            <h3 className='text-lg font-semibold'>Deleted organizations</h3>
+            <h2 className='text-lg font-semibold'>Deleted organizations</h2>
             <div className='overflow-x-auto rounded-md border'>
               <Table>
                 <TableHeader>
@@ -117,7 +117,7 @@ export function Organizations() {
                     <TableHead>Name</TableHead>
                     <TableHead>Address</TableHead>
                     <TableHead>Deleted</TableHead>
-                    <TableHead>
+                    <TableHead className='sticky-end'>
                       <span className='sr-only'>Actions</span>
                     </TableHead>
                   </TableRow>
@@ -130,7 +130,7 @@ export function Organizations() {
                       <TableCell className='text-nowrap'>
                         {formatTimestamp(org.deleted_at)}
                       </TableCell>
-                      <TableCell className='text-end'>
+                      <TableCell className='sticky-end text-end'>
                         <Button
                           variant='outline'
                           size='sm'

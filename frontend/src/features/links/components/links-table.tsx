@@ -131,7 +131,7 @@ export function LinksTable({
               href={link.target_url}
               target='_blank'
               rel='noopener noreferrer'
-              className='flex items-center gap-1 truncate text-sm hover:underline'
+              className='flex max-w-80 items-center gap-1 truncate text-sm hover:underline'
               title={link.target_url}
             >
               <span className='truncate'>{link.target_url}</span>
@@ -141,7 +141,7 @@ export function LinksTable({
           <TableCell>
             <div className='flex max-w-48 flex-wrap gap-1'>
               {link.tags.map((name) => (
-                <Badge key={name} variant='outline' asChild>
+                <Badge key={name} variant='outline' className='py-1' asChild>
                   <button
                     type='button'
                     title={`Show only links tagged ${name}`}
@@ -173,7 +173,7 @@ export function LinksTable({
           <TableCell className='text-nowrap'>
             {formatTimestamp(link.updated_at)}
           </TableCell>
-          <TableCell className='text-end'>
+          <TableCell className='sticky-end text-end'>
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant='ghost' size='icon' className='size-8'>
@@ -234,7 +234,7 @@ export function LinksTable({
               <TableHead className='text-end'>Clicks</TableHead>
               <TableHead>Created</TableHead>
               <TableHead>Changed</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>

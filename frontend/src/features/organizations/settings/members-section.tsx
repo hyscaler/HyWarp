@@ -46,7 +46,7 @@ export function MembersSection({
 
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Members</h3>
+      <h2 className='text-lg font-semibold'>Members</h2>
       <div className='overflow-x-auto rounded-md border'>
         <Table>
           <TableHeader>
@@ -55,7 +55,7 @@ export function MembersSection({
               <TableHead>Email</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Joined</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -113,7 +113,7 @@ export function MembersSection({
                   <TableCell className='text-nowrap'>
                     {formatTimestamp(member.created_at)}
                   </TableCell>
-                  <TableCell className='text-end'>
+                  <TableCell className='sticky-end text-end'>
                     {canRemoveMember(role, member.role, isSelf) && (
                       <Button
                         variant='outline'

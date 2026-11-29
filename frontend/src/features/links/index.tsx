@@ -73,7 +73,7 @@ export function Links() {
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <div>
-            <h2 className='text-2xl font-bold tracking-tight'>Links</h2>
+            <h1 className='text-2xl font-bold tracking-tight'>Links</h1>
             <p className='text-muted-foreground'>
               Short links that redirect to any address. Changes apply at once.
             </p>
