@@ -20,6 +20,6 @@ Last updated: 2026-11-29
 
 ## Next actions
 
-0. Decide whether the other link form messages (target, title, expiry, tags, CSV rows) become whole sentences too; only the slug ones are
+0. Give the CSV import's row messages (its own text: expiry, flag, column count, required target, duplicate slug) the same whole-sentence form; the shared target, title and slug messages already have it (wording pass of 2026-11-29)
 
 1. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, test database data in tmpfs with a size cap and 1 GB shared memory in `scripts/test-db.sh`, the stale test database sweep in `testkit.rs`, the `restore_user` versioning fix, and the database URL masking fix with the exact `config_values` fuzz check

@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-29: Wording pass on the text people read
+
+- Server field messages are whole sentences in the form of the slug ones: the destination ("The destination must start with http:// or https://."), title, expiry ("Choose a time in the future."), tags, hosts, organization addresses and roles, passwords, token expiry and the setup wizard. The meaning, limits and security properties are unchanged; no message says more than before
+- The landing page lost its placeholder sentence and generic feature list, the error pages say what to do next, and the default titles for network and server failures are sentences; empty states, toasts and dialog descriptions use short link, slug, destination, workspace and organization alike
+- The 410 page tells a visitor to ask the person who shared the link; the preview page's button reads "Continue to this address"
+- The CSV import's own row messages are left for the pass on that feature
+
 ## 2026-11-29: Fixes from a browser test
 
 - Signing in, with or without the TOTP step, now answers the user with this sign-in as `last_login_at`; the dashboard showed "Never" right after the first sign-in
