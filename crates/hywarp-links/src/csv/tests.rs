@@ -104,21 +104,21 @@ fn records_are_read() {
 #[test]
 fn malformed_text_is_refused_with_its_row() {
     for (text, row, message) in [
-        ("a\n\"open", 2, "a quoted field is not closed"),
-        ("a\n\"open\nmore", 2, "a quoted field is not closed"),
-        ("\"a\"b", 1, "a closing quote must end its field"),
-        ("x\n\"a\nb\" c", 3, "a closing quote must end its field"),
+        ("a\n\"open", 2, "A quoted field is not closed."),
+        ("a\n\"open\nmore", 2, "A quoted field is not closed."),
+        ("\"a\"b", 1, "A closing quote must end its field."),
+        ("x\n\"a\nb\" c", 3, "A closing quote must end its field."),
         (
             "a\nb\"c",
             2,
-            "a quote inside a field needs the whole field in quotes",
+            "A quote inside a field needs the whole field in quotes.",
         ),
         (
             "a, \"b\"",
             1,
-            "a quote inside a field needs the whole field in quotes",
+            "A quote inside a field needs the whole field in quotes.",
         ),
-        ("\"a\"\"", 1, "a quoted field is not closed"),
+        ("\"a\"\"", 1, "A quoted field is not closed."),
     ] {
         assert_eq!(
             parse(text, 10),

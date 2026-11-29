@@ -126,7 +126,7 @@ pub fn parse(text: &str, max_records: usize) -> Result<Vec<Record>, CsvError> {
                         None => {
                             return Err(CsvError::Malformed {
                                 row: start,
-                                message: "a quoted field is not closed",
+                                message: "A quoted field is not closed.",
                             });
                         }
                     }
@@ -134,14 +134,14 @@ pub fn parse(text: &str, max_records: usize) -> Result<Vec<Record>, CsvError> {
                 if !matches!(chars.peek(), None | Some(',' | '\r' | '\n')) {
                     return Err(CsvError::Malformed {
                         row,
-                        message: "a closing quote must end its field",
+                        message: "A closing quote must end its field.",
                     });
                 }
             }
             Some('"') => {
                 return Err(CsvError::Malformed {
                     row,
-                    message: "a quote inside a field needs the whole field in quotes",
+                    message: "A quote inside a field needs the whole field in quotes.",
                 });
             }
             Some(',') => {

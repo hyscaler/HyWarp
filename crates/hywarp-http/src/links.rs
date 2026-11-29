@@ -22,7 +22,9 @@ use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
 
 /// What a link slug that is already in use is answered with.
-const SLUG_TAKEN: &str = "This slug is taken. Choose another.";
+pub(crate) const SLUG_TAKEN: &str = "This slug is taken. Choose another.";
+/// What an expiry that is not in the future is answered with.
+pub(crate) const NOT_IN_FUTURE: &str = "Choose a time in the future.";
 const DESTINATION_BLOCKED: &str = "This destination is blocked. Choose another.";
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -387,10 +389,7 @@ fn check_expiry(expires_at: i64, now: i64) -> Result<(), ApiError> {
     if expires_at > now {
         Ok(())
     } else {
-        Err(ApiError::field(
-            "expires_at",
-            "Choose a time in the future.",
-        ))
+        Err(ApiError::field("expires_at", NOT_IN_FUTURE))
     }
 }
 

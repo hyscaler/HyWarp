@@ -183,7 +183,7 @@ fn output_that_cannot_be_written() {
     assert_eq!(code, 1);
     assert_eq!(
         String::from_utf8(err).unwrap(),
-        "error: cannot write the output: gone\n"
+        "error: Cannot write the output: gone.\n"
     );
 }
 
@@ -258,7 +258,7 @@ fn config_check() {
     );
     assert_eq!(
         (ran.code, ran.err.as_str()),
-        (1, "error: PORT must be between 1 and 65535\n")
+        (1, "error: PORT must be between 1 and 65535.\n")
     );
 }
 
@@ -278,7 +278,7 @@ fn root_is_refused() {
         assert_eq!(ran.code, 1, "{args:?}");
         assert_eq!(
             ran.err,
-            "error: refusing to run as root; run hywarp as an unprivileged user\n"
+            "error: Refusing to run as root. Run hywarp as an unprivileged user.\n"
         );
     }
     // Other users are fine.
@@ -310,7 +310,7 @@ async fn migrate() {
         .await
         .unwrap();
     assert!(
-        ran.err.starts_with("error: cannot migrate the database: "),
+        ran.err.starts_with("error: Cannot migrate the database: "),
         "{}",
         ran.err
     );
@@ -328,14 +328,14 @@ fn migrate_failures() {
     );
     assert!(
         ran.err
-            .starts_with("error: cannot connect to the database: "),
+            .starts_with("error: Cannot connect to the database: "),
         "{}",
         ran.err
     );
     insecure_env(dir.path());
     let ran = hywarp(dir.path(), &[], "", &["migrate"]);
     assert!(
-        ran.err.contains("must be readable by its owner only"),
+        ran.err.contains("only its owner may read it"),
         "{}",
         ran.err
     );
@@ -382,7 +382,7 @@ fn terminal_setup() {
         "  kind: Choose one of: ",
         "  url: Could not connect: ",
         "  path: Could not connect: ",
-        "  password: the two passwords differ\n",
+        "  password: The two passwords differ.\n",
         "  email: Enter a valid email address.\n",
         "Listen: ::1:8443\n",
         "Admin: ada@example.com\n",
@@ -418,7 +418,7 @@ fn terminal_setup_cut_short_at_every_question() {
         let dir = tempfile::tempdir().unwrap();
         let ran = hywarp(dir.path(), &[], &lines[..n].concat(), &["setup"]);
         assert_eq!(
-            ran.err, "error: cannot read the answer: unexpected end of file\n",
+            ran.err, "error: Cannot read the answer: unexpected end of file.\n",
             "after {n} lines"
         );
     }
@@ -429,7 +429,7 @@ fn crypto_errors() {
     assert_eq!(
         crypto_error(hywarp_auth::CryptoError::Randomness),
         format!(
-            "cannot make a secret: {}",
+            "Cannot make a secret: {}.",
             hywarp_auth::CryptoError::Randomness
         )
     );
@@ -463,7 +463,7 @@ fn terminal_setup_stops() {
         &["setup"],
     );
     assert_eq!(
-        ran.err, "error: setup cancelled; nothing was written\n",
+        ran.err, "error: Setup cancelled. Nothing was written.\n",
         "{}",
         ran.out
     );
@@ -472,18 +472,18 @@ fn terminal_setup_stops() {
     let ran = hywarp(dir.path(), &[], "\n", &["setup"]);
     assert_eq!(
         ran.err,
-        "error: cannot read the answer: unexpected end of file\n"
+        "error: Cannot read the answer: unexpected end of file.\n"
     );
     let input = format!("\n\n\n\n{}Ada\na@b.co\n", sqlite_step(""));
     let ran = hywarp(dir.path(), &[], &input, &["setup"]);
     assert_eq!(
         ran.err,
-        "error: cannot read the answer: unexpected end of file\n"
+        "error: Cannot read the answer: unexpected end of file.\n"
     );
     let ran = hywarp(dir.path(), &[], "\n\n\n\nx\n", &["setup"]);
     assert_eq!(
         ran.err,
-        "error: cannot read the answer: unexpected end of file\n"
+        "error: Cannot read the answer: unexpected end of file.\n"
     );
     // A terminal that cannot be written to.
     let mut err = Vec::new();
@@ -500,13 +500,13 @@ fn terminal_setup_stops() {
     assert_eq!(code, 1);
     assert_eq!(
         String::from_utf8(err).unwrap(),
-        "error: cannot write to the terminal: gone\n"
+        "error: Cannot write to the terminal: gone.\n"
     );
     // A configuration that cannot be read.
     insecure_env(dir.path());
     let ran = hywarp(dir.path(), &[], "", &["setup"]);
     assert!(
-        ran.err.contains("must be readable by its owner only"),
+        ran.err.contains("only its owner may read it"),
         "{}",
         ran.err
     );
@@ -525,7 +525,7 @@ async fn terminal_setup_into_a_used_database() {
         .unwrap();
     assert_eq!(
         ran.err,
-        "error: setup failed: that email already has an account in this database\n"
+        "error: Setup failed. That email already has an account in this database.\n"
     );
     assert!(!home.path().join(".env").exists());
 }
@@ -627,7 +627,10 @@ async fn password_reset_refusals() {
     let t = installed().await;
     with_user(&t, "ada@example.com").await;
     let ran = reset(&t, NEW, &["bob@example.com"]).await;
-    assert_eq!(ran.err, "error: no account has the email bob@example.com\n");
+    assert_eq!(
+        ran.err,
+        "error: No account has the email bob@example.com.\n"
+    );
     let ran = reset(
         &t,
         "one long password\nanother password\n",
@@ -636,19 +639,22 @@ async fn password_reset_refusals() {
     .await;
     assert_eq!(
         ran.err,
-        "error: the two passwords differ; nothing was changed\n"
+        "error: The two passwords differ. Nothing was changed.\n"
     );
     let ran = reset(&t, "short\nshort\n", &["ada@example.com"]).await;
-    assert_eq!(ran.err, "error: password: Use at least 12 characters.\n");
+    assert_eq!(
+        ran.err,
+        "error: The new password is not accepted. Use at least 12 characters.\n"
+    );
     let ran = reset(&t, "", &["ada@example.com"]).await;
     assert_eq!(
         ran.err,
-        "error: cannot read the answer: unexpected end of file\n"
+        "error: Cannot read the answer: unexpected end of file.\n"
     );
     let ran = reset(&t, "another long password\n", &["ada@example.com"]).await;
     assert_eq!(
         ran.err,
-        "error: cannot read the answer: unexpected end of file\n"
+        "error: Cannot read the answer: unexpected end of file.\n"
     );
     let ran = tokio::task::spawn_blocking(|| {
         let dir = tempfile::tempdir().unwrap();
@@ -672,7 +678,7 @@ async fn password_reset_refusals() {
     .unwrap();
     assert!(
         ran.err
-            .starts_with("error: cannot connect to the database: "),
+            .starts_with("error: Cannot connect to the database: "),
         "{}",
         ran.err
     );
@@ -683,19 +689,19 @@ async fn password_reset_failures() {
     let faults = [
         (
             "UPDATE users SET totp_last_step = 'poison'",
-            "cannot read the account: ",
+            "Cannot read the account: ",
         ),
         (
             "CREATE TRIGGER f BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(ABORT, 'fault'); END",
-            "cannot reset the password: ",
+            "Cannot reset the password: ",
         ),
         (
             "CREATE TRIGGER f BEFORE UPDATE OF totp_secret ON users BEGIN SELECT RAISE(ABORT, 'fault'); END",
-            "cannot reset the password: ",
+            "Cannot reset the password: ",
         ),
         (
             "CREATE TRIGGER f BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'fault'); END",
-            "cannot reset the password: ",
+            "Cannot reset the password: ",
         ),
     ];
     for (fault, expected) in faults {
@@ -723,19 +729,19 @@ fn service_when_nothing_runs() {
     let ran = hywarp(dir.path(), &[], "", &["service", "log"]);
     assert_eq!((ran.code, ran.out.as_str()), (0, ""));
     let ran = hywarp(dir.path(), &[], "", &["service", "log", "-f"]);
-    assert!(ran.err.starts_with("error: cannot open "), "{}", ran.err);
+    assert!(ran.err.starts_with("error: Cannot open "), "{}", ran.err);
     let ran = hywarp(dir.path(), &[], "", &["service", "stop"]);
     assert_eq!(ran.out, "not running\n");
     // The program is missing, so starting fails after the stop.
     let ran = hywarp(dir.path(), &[], "", &["service", "restart"]);
-    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+    assert!(ran.err.starts_with("error: Cannot run "), "{}", ran.err);
     let ran = hywarp(
         dir.path(),
         &[(SETUP_SECRET_ENV, "given")],
         "",
         &["service", "start"],
     );
-    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+    assert!(ran.err.starts_with("error: Cannot run "), "{}", ran.err);
 }
 
 #[test]
@@ -747,7 +753,7 @@ fn service_start_when_configured() {
         "",
         &["service", "start"],
     );
-    assert!(ran.err.starts_with("error: cannot run "), "{}", ran.err);
+    assert!(ran.err.starts_with("error: Cannot run "), "{}", ran.err);
 }
 
 #[test]
@@ -756,9 +762,9 @@ fn service_with_a_bad_setup_address_or_configuration() {
     for (env, message) in [
         (
             ("BIND_HOST", "nope"),
-            "error: BIND_HOST must be an IP address\n",
+            "error: BIND_HOST must be an IP address.\n",
         ),
-        (("PORT", "0"), "error: PORT must be between 1 and 65535\n"),
+        (("PORT", "0"), "error: PORT must be between 1 and 65535.\n"),
     ] {
         assert_eq!(
             hywarp(dir.path(), &[env], "", &["service", "start"]).err,
@@ -770,7 +776,7 @@ fn service_with_a_bad_setup_address_or_configuration() {
     for args in [&["service", "start"][..], &["start"]] {
         let ran = hywarp(dir.path(), &[], "", args);
         assert!(
-            ran.err.contains("must be readable by its owner only"),
+            ran.err.contains("only its owner may read it"),
             "{}",
             ran.err
         );
@@ -790,14 +796,14 @@ fn service_files_that_cannot_be_read() {
     chmod(&paths.log_file(), 0o000);
     for args in [&["service", "status"][..], &["service", "log"]] {
         let ran = hywarp(dir.path(), &[], "", args);
-        assert!(ran.err.starts_with("error: cannot read "), "{}", ran.err);
+        assert!(ran.err.starts_with("error: Cannot read "), "{}", ran.err);
     }
     hywarp_service::create_private_dir(&paths.run_dir()).unwrap();
     std::fs::write(paths.lock_file(), "").unwrap();
     chmod(&paths.lock_file(), 0o000);
     for args in [&["service", "status"][..], &["service", "restart"]] {
         let ran = hywarp(dir.path(), &[], "", args);
-        assert!(ran.err.starts_with("error: cannot open "), "{}", ran.err);
+        assert!(ran.err.starts_with("error: Cannot open "), "{}", ran.err);
     }
 }
 
@@ -808,7 +814,11 @@ fn start_failures() {
     let lock = hywarp_service::hold(&Paths::new(dir.path())).unwrap();
     lock.announce().unwrap();
     let ran = hywarp(dir.path(), &[], "", &["start"]);
-    assert!(ran.err.starts_with("error: already running"), "{}", ran.err);
+    assert!(
+        ran.err.starts_with("error: The server is already running"),
+        "{}",
+        ran.err
+    );
     drop(lock);
     // The database cannot be opened; the log level is not a filter.
     let dir = tempfile::tempdir().unwrap();
@@ -817,7 +827,7 @@ fn start_failures() {
     let ran = hywarp(dir.path(), &env, "", &["start"]);
     assert!(
         ran.err
-            .starts_with("error: cannot connect to the database: "),
+            .starts_with("error: Cannot connect to the database: "),
         "{}",
         ran.err
     );
@@ -834,7 +844,7 @@ fn start_failures() {
     );
     assert!(
         ran.err
-            .starts_with(&format!("error: cannot listen on 127.0.0.1:{port}: ")),
+            .starts_with(&format!("error: Cannot listen on 127.0.0.1:{port}: ")),
         "{}",
         ran.err
     );
@@ -844,7 +854,7 @@ fn start_failures() {
     std::fs::create_dir_all(pid_file.join("inner")).unwrap();
     let port = free_port().to_string();
     let ran = hywarp(dir.path(), &[("PORT", &port)], "", &["start"]);
-    assert!(ran.err.starts_with("error: cannot write "), "{}", ran.err);
+    assert!(ran.err.starts_with("error: Cannot write "), "{}", ran.err);
 }
 
 /// A free port below the ephemeral range, so the operating system does not

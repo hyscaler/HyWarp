@@ -7,7 +7,7 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 - Server field messages are whole sentences in the form of the slug ones: the destination ("The destination must start with http:// or https://."), title, expiry ("Choose a time in the future."), tags, hosts, organization addresses and roles, passwords, token expiry and the setup wizard. The meaning, limits and security properties are unchanged; no message says more than before
 - The landing page lost its placeholder sentence and generic feature list, the error pages say what to do next, and the default titles for network and server failures are sentences; empty states, toasts and dialog descriptions use short link, slug, destination, workspace and organization alike
 - The 410 page tells a visitor to ask the person who shared the link; the preview page's button reads "Continue to this address"
-- The CSV import's own row messages are left for the pass on that feature
+- The CSV import's row messages are whole sentences that read in the Message cell next to Row and Column ("This column is required.", "Use a UTC date and time such as 2030-12-31T23:59:59Z.", "This slug is already on row 2. Choose another."), and reuse the shared expiry and slug-taken messages. Startup configuration errors, the setup and password reset command lines, and the service errors are sentences too, with the variable name kept ("PORT must be between 1 and 65535.")
 
 ## 2026-11-29: Accessibility and narrow screens
 

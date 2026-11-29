@@ -360,14 +360,14 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::Missing(key) => write!(f, "{key} is not set"),
-            ConfigError::Invalid { key, reason } => write!(f, "{key} {reason}"),
+            ConfigError::Missing(key) => write!(f, "{key} is not set."),
+            ConfigError::Invalid { key, reason } => write!(f, "{key} {reason}."),
             ConfigError::InsecurePermissions { path, mode } => write!(
                 f,
-                "{} has mode {mode:o}; it holds secrets and must be readable by its owner only (chmod 600)",
+                "{} has mode {mode:o}. It holds secrets, so only its owner may read it (chmod 600).",
                 path.display()
             ),
-            ConfigError::Io { path, message } => write!(f, "{}: {message}", path.display()),
+            ConfigError::Io { path, message } => write!(f, "{}: {message}.", path.display()),
         }
     }
 }

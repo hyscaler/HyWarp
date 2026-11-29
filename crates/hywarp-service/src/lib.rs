@@ -122,15 +122,17 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::AlreadyRunning(Some(pid)) => write!(f, "already running (pid {pid})"),
+            Error::AlreadyRunning(Some(pid)) => {
+                write!(f, "The server is already running (pid {pid}).")
+            }
             Error::AlreadyRunning(None) | Error::Starting => {
-                f.write_str("another server is starting; try again in a moment")
+                f.write_str("Another server is starting. Try again in a moment.")
             }
             Error::ExitedEarly { code, tail } => {
                 let code = code.map_or("a signal".to_string(), |code| format!("code {code}"));
-                let mut text = format!("the server exited with {code} while starting");
+                let mut text = format!("The server exited with {code} while starting.");
                 if !tail.is_empty() {
-                    text.push_str("; last log lines:");
+                    text.push_str(" Last log lines:");
                     for line in tail {
                         text.push_str("\n  ");
                         text.push_str(line);
@@ -138,9 +140,11 @@ impl fmt::Display for Error {
                 }
                 f.write_str(&text)
             }
-            Error::Timeout => f.write_str("the server did not start in time and was stopped"),
-            Error::StillRunning(pid) => write!(f, "pid {pid} is still running after it was killed"),
-            Error::Io { action, source } => write!(f, "cannot {action}: {source}"),
+            Error::Timeout => f.write_str("The server did not start in time and was stopped."),
+            Error::StillRunning(pid) => {
+                write!(f, "Process {pid} is still running after it was killed.")
+            }
+            Error::Io { action, source } => write!(f, "Cannot {action}: {source}."),
         }
     }
 }

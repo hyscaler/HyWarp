@@ -101,43 +101,46 @@ fn paths() {
 #[test]
 fn messages() {
     let cases = [
-        (Error::AlreadyRunning(Some(7)), "already running (pid 7)"),
+        (
+            Error::AlreadyRunning(Some(7)),
+            "The server is already running (pid 7).",
+        ),
         (
             Error::AlreadyRunning(None),
-            "another server is starting; try again in a moment",
+            "Another server is starting. Try again in a moment.",
         ),
         (
             Error::Starting,
-            "another server is starting; try again in a moment",
+            "Another server is starting. Try again in a moment.",
         ),
         (
             Error::ExitedEarly {
                 code: None,
                 tail: vec![],
             },
-            "the server exited with a signal while starting",
+            "The server exited with a signal while starting.",
         ),
         (
             Error::ExitedEarly {
                 code: Some(2),
                 tail: vec!["a".into(), "b".into()],
             },
-            "the server exited with code 2 while starting; last log lines:\n  a\n  b",
+            "The server exited with code 2 while starting. Last log lines:\n  a\n  b",
         ),
         (
             Error::Timeout,
-            "the server did not start in time and was stopped",
+            "The server did not start in time and was stopped.",
         ),
         (
             Error::StillRunning(9),
-            "pid 9 is still running after it was killed",
+            "Process 9 is still running after it was killed.",
         ),
         (
             Error::Io {
                 action: "x".into(),
                 source: io::Error::other("y"),
             },
-            "cannot x: y",
+            "Cannot x: y.",
         ),
     ];
     for (error, text) in cases {
@@ -220,7 +223,7 @@ fn stale_pid_that_cannot_be_removed() {
     std::fs::write(paths.lock_file(), "").unwrap();
     std::fs::create_dir_all(paths.pid_file().join("inner")).unwrap();
     let err = status(&paths).unwrap_err();
-    assert!(err.to_string().starts_with("cannot remove "), "{err}");
+    assert!(err.to_string().starts_with("Cannot remove "), "{err}");
 }
 
 #[test]
@@ -228,7 +231,7 @@ fn run_dir_that_cannot_be_created() {
     let dir = home();
     std::fs::write(dir.path().join("run"), "").unwrap();
     let err = hold(&Paths::new(dir.path())).unwrap_err();
-    assert!(err.to_string().starts_with("cannot create "), "{err}");
+    assert!(err.to_string().starts_with("Cannot create "), "{err}");
 }
 
 #[test]
@@ -237,7 +240,7 @@ fn lock_that_cannot_be_opened() {
     let paths = Paths::new(dir.path());
     std::fs::create_dir_all(paths.lock_file()).unwrap();
     let err = hold(&paths).unwrap_err();
-    assert!(err.to_string().starts_with("cannot open "), "{err}");
+    assert!(err.to_string().starts_with("Cannot open "), "{err}");
 }
 
 #[test]
@@ -246,7 +249,7 @@ fn stale_stop_file_that_cannot_be_removed() {
     let paths = Paths::new(dir.path());
     std::fs::create_dir_all(paths.stop_file().join("inner")).unwrap();
     let err = hold(&paths).unwrap_err();
-    assert!(err.to_string().starts_with("cannot remove "), "{err}");
+    assert!(err.to_string().starts_with("Cannot remove "), "{err}");
 }
 
 #[test]
@@ -255,7 +258,7 @@ fn pid_that_cannot_be_written() {
     let paths = Paths::new(dir.path());
     std::fs::create_dir_all(paths.pid_file().join("inner")).unwrap();
     let err = hold(&paths).unwrap().announce().unwrap_err();
-    assert!(err.to_string().starts_with("cannot write "), "{err}");
+    assert!(err.to_string().starts_with("Cannot write "), "{err}");
 }
 
 #[cfg(unix)]
@@ -271,7 +274,7 @@ fn unreadable_run_dir() {
     chmod(&paths.run_dir(), 0o000);
     let err = status(&paths);
     chmod(&paths.run_dir(), 0o700);
-    assert!(err.unwrap_err().to_string().starts_with("cannot open "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
 
 #[test]
@@ -411,7 +414,7 @@ fn a_program_that_cannot_run() {
     let mut spawn = fixture(&paths, "");
     spawn.program = dir.path().join("missing");
     let err = start(&paths, &spawn, POLL).unwrap_err();
-    assert!(err.to_string().starts_with("cannot run "), "{err}");
+    assert!(err.to_string().starts_with("Cannot run "), "{err}");
 }
 
 #[test]
@@ -420,11 +423,11 @@ fn logs_that_cannot_be_opened() {
     let paths = Paths::new(dir.path());
     std::fs::write(dir.path().join("logs"), "").unwrap();
     let err = start(&paths, &fixture(&paths, ""), POLL).unwrap_err();
-    assert!(err.to_string().starts_with("cannot create "), "{err}");
+    assert!(err.to_string().starts_with("Cannot create "), "{err}");
     std::fs::remove_file(dir.path().join("logs")).unwrap();
     std::fs::create_dir_all(paths.log_file()).unwrap();
     let err = start(&paths, &fixture(&paths, ""), POLL).unwrap_err();
-    assert!(err.to_string().starts_with("cannot open "), "{err}");
+    assert!(err.to_string().starts_with("Cannot open "), "{err}");
 }
 
 #[test]
@@ -449,7 +452,7 @@ fn status_failing_while_starting_is_reported() {
     let paths = Paths::new(dir.path());
     let err = start(&paths, &fixture(&paths, "break"), Duration::from_secs(30));
     chmod(&paths.run_dir(), 0o700);
-    assert!(err.unwrap_err().to_string().starts_with("cannot open "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
 
 #[cfg(unix)]
@@ -468,7 +471,7 @@ fn status_failing_while_stopping_is_reported() {
     .unwrap();
     let err = stop(&paths, Duration::from_secs(15));
     chmod(&paths.run_dir(), 0o700);
-    assert!(err.unwrap_err().to_string().starts_with("cannot open "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
 
 #[cfg(unix)]
@@ -486,7 +489,7 @@ fn unreadable_log_after_an_early_exit_is_reported() {
     )
     .unwrap_err();
     chmod(&paths.log_file(), 0o600);
-    assert!(err.to_string().starts_with("cannot read "), "{err}");
+    assert!(err.to_string().starts_with("Cannot read "), "{err}");
 }
 
 #[cfg(unix)]
@@ -523,13 +526,13 @@ fn pids_that_cannot_be_signalled() {
     let lock = hold(&paths).unwrap();
     std::fs::write(paths.pid_file(), "0\n").unwrap();
     let err = stop(&paths, POLL).unwrap_err();
-    assert_eq!(err.to_string(), "cannot signal pid 0: invalid data");
+    assert_eq!(err.to_string(), "Cannot signal pid 0: invalid data.");
     if !is_root() {
         // Init belongs to root.
         std::fs::write(paths.pid_file(), "1\n").unwrap();
         let err = stop(&paths, POLL).unwrap_err();
         assert!(
-            err.to_string().starts_with("cannot signal pid 1: "),
+            err.to_string().starts_with("Cannot signal pid 1: "),
             "{err}"
         );
     }
@@ -564,7 +567,7 @@ fn tails() {
     assert_eq!(tail(&log, 2).unwrap(), ["3", "4"]);
     assert_eq!(tail(&log, 10).unwrap(), ["1", "2", "3", "4"]);
     let err = tail(dir.path(), 1).unwrap_err();
-    assert!(err.to_string().starts_with("cannot read "), "{err}");
+    assert!(err.to_string().starts_with("Cannot read "), "{err}");
 }
 
 #[test]
@@ -625,13 +628,13 @@ fn follow_errors() {
     let dir = home();
     let paths = Paths::new(dir.path());
     let err = follow(&paths, 1, &mut Vec::new(), POLL).unwrap_err();
-    assert!(err.to_string().starts_with("cannot open "), "{err}");
+    assert!(err.to_string().starts_with("Cannot open "), "{err}");
     create_private_dir(&paths.logs_dir()).unwrap();
     std::fs::write(paths.log_file(), "a\n").unwrap();
     let err = follow(&paths, 1, &mut Failing { ok: 0 }, POLL).unwrap_err();
-    assert_eq!(err.to_string(), "cannot write the log: gone");
+    assert_eq!(err.to_string(), "Cannot write the log: gone.");
     let err = follow(&paths, 1, &mut Failing { ok: 1 }, POLL).unwrap_err();
-    assert_eq!(err.to_string(), "cannot write the log: gone");
+    assert_eq!(err.to_string(), "Cannot write the log: gone.");
     assert!(Failing { ok: 1 }.flush().is_ok());
 }
 
@@ -665,11 +668,11 @@ fn rotation_errors() {
     std::fs::write(dir.path().join("x.log.2"), "old").unwrap();
     std::fs::create_dir_all(dir.path().join("x.log.3/inner")).unwrap();
     let err = rotate(&log, 4, 3).unwrap_err();
-    assert!(err.to_string().starts_with("cannot rotate "), "{err}");
+    assert!(err.to_string().starts_with("Cannot rotate "), "{err}");
     // x.log cannot become x.log.1.
     std::fs::create_dir_all(dir.path().join("x.log.1/inner")).unwrap();
     let err = rotate(&log, 4, 1).unwrap_err();
-    assert!(err.to_string().starts_with("cannot rotate "), "{err}");
+    assert!(err.to_string().starts_with("Cannot rotate "), "{err}");
 }
 
 #[cfg(unix)]
@@ -684,7 +687,7 @@ fn rotation_of_an_unreadable_log() {
     chmod(&inner, 0o000);
     let err = rotate(&inner.join("x.log"), 4, 3);
     chmod(&inner, 0o700);
-    assert!(err.unwrap_err().to_string().starts_with("cannot check "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot check "));
 }
 
 #[test]
@@ -703,7 +706,7 @@ fn stale_stop_file_that_cannot_be_removed_while_stopped() {
     std::fs::write(paths.lock_file(), "").unwrap();
     std::fs::create_dir_all(paths.stop_file().join("inner")).unwrap();
     let err = status(&paths).unwrap_err();
-    assert!(err.to_string().starts_with("cannot remove "), "{err}");
+    assert!(err.to_string().starts_with("Cannot remove "), "{err}");
 }
 
 #[cfg(unix)]
@@ -718,7 +721,7 @@ fn a_log_that_cannot_be_checked_for_rotation() {
     chmod(&paths.logs_dir(), 0o000);
     let err = start(&paths, &fixture(&paths, ""), POLL);
     chmod(&paths.logs_dir(), 0o700);
-    assert!(err.unwrap_err().to_string().starts_with("cannot check "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot check "));
 }
 
 #[cfg(unix)]
@@ -736,5 +739,5 @@ fn status_failing_while_following_is_reported() {
     let err = follow(&paths, 1, &mut Vec::new(), POLL);
     chmod(&paths.run_dir(), 0o700);
     drop(lock);
-    assert!(err.unwrap_err().to_string().starts_with("cannot open "));
+    assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
