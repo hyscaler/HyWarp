@@ -800,9 +800,14 @@ impl Db {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-            self.touch(&mut tx, id, change).await?;
-            self.keep_version(&mut tx, id, "restored", change).await?;
-            tx.commit().await.map(|()| done.rows_affected() > 0)
+            // A user who was not deleted is not restored, and gets no
+            // version.
+            let restored = done.rows_affected() > 0;
+            if restored {
+                self.touch(&mut tx, id, change).await?;
+                self.keep_version(&mut tx, id, "restored", change).await?;
+            }
+            tx.commit().await.map(|()| restored)
         };
         match restored.await.map_err(DbError::from) {
             Ok(true) => self.user(id).await,

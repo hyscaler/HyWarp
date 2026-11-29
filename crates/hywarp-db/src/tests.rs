@@ -523,9 +523,25 @@ async fn soft_deletes() {
             .unwrap()
             .unwrap();
         assert_eq!(restored.updated_at, NOW + 3, "{which}");
+        assert_eq!(
+            db.user(ada.id).await.unwrap(),
+            Some(restored.clone()),
+            "{which}"
+        );
+        // Only deleted users are restored; a live one is left as it was,
+        // with no new version.
+        let versions = db.user_history(ada.id).await.unwrap().len();
+        assert_eq!(
+            db.restore_user(ada.id, &by(8, NOW + 4)).await,
+            Ok(None),
+            "{which}"
+        );
         assert_eq!(db.user(ada.id).await.unwrap(), Some(restored), "{which}");
-        // Only deleted users are restored.
-        assert_eq!(db.restore_user(ada.id, &CHANGE).await, Ok(None), "{which}");
+        assert_eq!(
+            db.user_history(ada.id).await.unwrap().len(),
+            versions,
+            "{which}"
+        );
         assert_eq!(db.list_deleted_users(10, 0).await.unwrap().1, 1, "{which}");
     }
 }
