@@ -56,7 +56,6 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
 
 `sqlx` with its `Any` driver, so one `Db` serves every supported engine. Every statement is a `&'static str` with `$1` style parameters; no SQL is ever built from input (ADR 0004). Booleans are stored as `0`/`1` integers and times as Unix seconds, which every engine treats the same.
 
-
 Migrations live in `crates/hywarp-db/migrations/<engine>`, one folder per engine with the same numbers in each, applied at start and by `hywarp migrate`.
 
 Session tokens are stored as their SHA-256; a leaked database does not leak sessions.

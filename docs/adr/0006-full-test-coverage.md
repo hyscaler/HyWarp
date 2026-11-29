@@ -5,7 +5,7 @@
 
 ## Context
 
-HyScribe holds itself to 100% line and region coverage with mutation testing, and it pays off: error paths are where bugs and vulnerabilities hide, and they are exactly what untested code skips.
+HyScribe holds itself to 100% line and region coverage with mutation testing. Error paths are where bugs and vulnerabilities hide, and untested code skips them.
 
 ## Decision
 

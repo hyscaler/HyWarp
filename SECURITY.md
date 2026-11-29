@@ -10,6 +10,6 @@ We acknowledge reports within three working days, keep you informed while we fix
 
 The latest release receives security fixes. Upgrading is replacing the binary (docs/DEPLOYMENT.md).
 
-## How the project defends itself
+## Security rules
 
-[docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) describes the rules the code follows and the checks every change passes.
+[docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) lists the rules the code follows and the checks every change passes.

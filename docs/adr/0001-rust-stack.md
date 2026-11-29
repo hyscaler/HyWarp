@@ -5,7 +5,7 @@
 
 ## Context
 
-The template must produce a single, small, fast binary that serves HTTP, talks to SQLite and database servers, and runs on Linux, macOS and Windows, with a toolchain that makes whole classes of bugs impossible.
+The template must produce a single binary that serves HTTP, talks to SQLite and database servers, and runs on Linux, macOS and Windows, with a toolchain that rules out whole classes of bugs.
 
 ## Decision
 

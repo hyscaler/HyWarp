@@ -4,7 +4,6 @@
 
 Each release has an archive per platform (`hywarp_<version>_<os>_<arch>.tar.gz`), `SHA256SUMS.txt` and a CycloneDX SBOM. An archive holds one folder:
 
-
 ```
 hywarp/
   hywarp            the binary, frontend included
