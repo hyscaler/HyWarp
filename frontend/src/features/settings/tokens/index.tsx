@@ -126,7 +126,7 @@ export function SettingsTokens() {
                 <TableHead>Token</TableHead>
                 <TableHead>Last used</TableHead>
                 <TableHead>Expires</TableHead>
-                <TableHead>
+                <TableHead className='sticky-end'>
                   <span className='sr-only'>Actions</span>
                 </TableHead>
               </TableRow>
@@ -149,7 +149,7 @@ export function SettingsTokens() {
                       ? formatTimestamp(token.expires_at)
                       : 'Never'}
                   </TableCell>
-                  <TableCell className='text-end'>
+                  <TableCell className='sticky-end text-end'>
                     <Button
                       variant='outline'
                       size='sm'

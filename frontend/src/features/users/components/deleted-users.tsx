@@ -25,7 +25,7 @@ export function DeletedUsers() {
 
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Deleted users</h3>
+      <h2 className='text-lg font-semibold'>Deleted users</h2>
       <div className='overflow-x-auto rounded-md border'>
         <Table>
           <TableHeader>
@@ -33,7 +33,7 @@ export function DeletedUsers() {
               <TableHead>Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Deleted</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -46,7 +46,7 @@ export function DeletedUsers() {
                 <TableCell className='text-nowrap'>
                   {formatTimestamp(deleted_at)}
                 </TableCell>
-                <TableCell className='text-end'>
+                <TableCell className='sticky-end text-end'>
                   <Button
                     variant='outline'
                     size='sm'

@@ -58,7 +58,7 @@ export function Takedowns() {
     body = data.items.map((takedown) => (
       <TableRow key={takedown.id}>
         <TakedownCells takedown={takedown} at={takedown.created_at} />
-        <TableCell className='text-end text-nowrap'>
+        <TableCell className='sticky-end text-end text-nowrap'>
           <Button
             variant='ghost'
             size='sm'
@@ -84,7 +84,7 @@ export function Takedowns() {
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <div>
-            <h2 className='text-2xl font-bold tracking-tight'>Takedowns</h2>
+            <h1 className='text-2xl font-bold tracking-tight'>Takedowns</h1>
             <p className='text-muted-foreground'>
               Links disabled for abuse. They answer 410 Gone on every host.
             </p>
@@ -130,7 +130,7 @@ function TakedownTable({
             <TableHead>Workspace</TableHead>
             <TableHead>Reason</TableHead>
             <TableHead>{when}</TableHead>
-            <TableHead>
+            <TableHead className='sticky-end'>
               <span className='sr-only'>Actions</span>
             </TableHead>
           </TableRow>
@@ -145,14 +145,13 @@ function TakedownCells({ takedown, at }: { takedown: Takedown; at: number }) {
   return (
     <>
       <TableCell className='font-mono font-medium'>{takedown.slug}</TableCell>
-      <TableCell
-        className='max-w-80 truncate font-mono text-xs'
-        title={takedown.target_url}
-      >
-        {takedown.target_url}
+      <TableCell className='font-mono text-xs' title={takedown.target_url}>
+        <div className='max-w-80 truncate'>{takedown.target_url}</div>
       </TableCell>
       <TableCell>{takedown.workspace_name}</TableCell>
-      <TableCell>{takedown.reason}</TableCell>
+      <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
+        {takedown.reason}
+      </TableCell>
       <TableCell className='text-nowrap'>{formatTimestamp(at)}</TableCell>
     </>
   )
@@ -204,7 +203,7 @@ function LiftedTakedowns() {
   if (!data || data.items.length === 0) return null
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Lifted</h3>
+      <h2 className='text-lg font-semibold'>Lifted</h2>
       <TakedownTable when='Lifted'>
         {data.items.map((takedown) => (
           <TableRow key={takedown.id}>
@@ -212,7 +211,7 @@ function LiftedTakedowns() {
               takedown={takedown}
               at={takedown.lifted_at ?? takedown.updated_at}
             />
-            <TableCell className='text-end'>
+            <TableCell className='sticky-end text-end'>
               <Button
                 variant='outline'
                 size='sm'

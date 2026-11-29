@@ -57,7 +57,7 @@ export function PasswordForm() {
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-6'>
-        <h4 className='font-medium'>Password</h4>
+        <h3 className='font-medium'>Password</h3>
         <FormField
           control={form.control}
           name='current_password'

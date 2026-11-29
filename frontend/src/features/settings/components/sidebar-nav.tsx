@@ -33,7 +33,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
     <>
       <div className='p-1 md:hidden'>
         <Select value={val} onValueChange={handleSelect}>
-          <SelectTrigger className='h-12 sm:w-48'>
+          <SelectTrigger className='h-12 sm:w-48' aria-label='Settings page'>
             <SelectValue placeholder='Settings section' />
           </SelectTrigger>
           <SelectContent>
@@ -67,8 +67,9 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
               to={item.href}
               className={cn(
                 buttonVariants({ variant: 'ghost' }),
+                // The current page is marked by weight as well as the tint.
                 pathname === item.href
-                  ? 'bg-muted hover:bg-accent'
+                  ? 'bg-muted font-semibold hover:bg-accent'
                   : 'hover:bg-accent hover:underline',
                 'justify-start'
               )}

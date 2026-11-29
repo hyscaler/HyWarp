@@ -81,7 +81,7 @@ export function UsersTable({
         <TableCell className='text-nowrap'>
           {formatTimestamp(user.last_login_at)}
         </TableCell>
-        <TableCell className='text-end'>
+        <TableCell className='sticky-end text-end'>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant='ghost' size='icon' className='size-8'>
@@ -122,7 +122,7 @@ export function UsersTable({
               <TableHead>Role</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Last sign-in</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>

@@ -55,11 +55,13 @@ export function BlockedHosts() {
     body = data.items.map((host) => (
       <TableRow key={host.id}>
         <TableCell className='font-mono font-medium'>{host.pattern}</TableCell>
-        <TableCell>{host.reason}</TableCell>
+        <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
+          {host.reason}
+        </TableCell>
         <TableCell className='text-nowrap'>
           {formatTimestamp(host.created_at)}
         </TableCell>
-        <TableCell className='text-end text-nowrap'>
+        <TableCell className='sticky-end text-end text-nowrap'>
           <Button
             variant='ghost'
             size='sm'
@@ -85,7 +87,7 @@ export function BlockedHosts() {
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <div>
-            <h2 className='text-2xl font-bold tracking-tight'>Blocked hosts</h2>
+            <h1 className='text-2xl font-bold tracking-tight'>Blocked hosts</h1>
             <p className='text-muted-foreground'>
               A blocked host and its subdomains cannot be a link&apos;s
               destination. Links to them answer 410 Gone.
@@ -102,7 +104,7 @@ export function BlockedHosts() {
                 <TableHead>Host</TableHead>
                 <TableHead>Reason</TableHead>
                 <TableHead>Blocked</TableHead>
-                <TableHead>
+                <TableHead className='sticky-end'>
                   <span className='sr-only'>Actions</span>
                 </TableHead>
               </TableRow>
@@ -171,7 +173,7 @@ function RemovedHosts() {
   if (!data || data.items.length === 0) return null
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Removed</h3>
+      <h2 className='text-lg font-semibold'>Removed</h2>
       <div className='overflow-x-auto rounded-md border'>
         <Table>
           <TableHeader>
@@ -179,7 +181,7 @@ function RemovedHosts() {
               <TableHead>Host</TableHead>
               <TableHead>Reason</TableHead>
               <TableHead>Removed</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -188,11 +190,13 @@ function RemovedHosts() {
             {data.items.map((host) => (
               <TableRow key={host.id}>
                 <TableCell className='font-mono'>{host.pattern}</TableCell>
-                <TableCell>{host.reason}</TableCell>
+                <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
+                  {host.reason}
+                </TableCell>
                 <TableCell className='text-nowrap'>
                   {host.deleted_at !== null && formatTimestamp(host.deleted_at)}
                 </TableCell>
-                <TableCell className='text-end'>
+                <TableCell className='sticky-end text-end'>
                   <Button
                     variant='outline'
                     size='sm'

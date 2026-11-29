@@ -26,7 +26,7 @@ export function OwnerlessOrganizations() {
 
   return (
     <section className='flex flex-col gap-2'>
-      <h3 className='text-lg font-semibold'>Organizations without an owner</h3>
+      <h2 className='text-lg font-semibold'>Organizations without an owner</h2>
       <p className='text-sm text-muted-foreground'>
         Their last owner&apos;s account was deleted. Make one of the members the
         owner; they manage the organization from then on.
@@ -38,7 +38,7 @@ export function OwnerlessOrganizations() {
               <TableHead>Organization</TableHead>
               <TableHead>Member</TableHead>
               <TableHead>Role</TableHead>
-              <TableHead>
+              <TableHead className='sticky-end'>
                 <span className='sr-only'>Actions</span>
               </TableHead>
             </TableRow>
@@ -57,7 +57,7 @@ export function OwnerlessOrganizations() {
                     </span>
                   </TableCell>
                   <TableCell className='capitalize'>{member.role}</TableCell>
-                  <TableCell className='text-end'>
+                  <TableCell className='sticky-end text-end'>
                     <Button
                       variant='outline'
                       size='sm'

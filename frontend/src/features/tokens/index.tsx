@@ -23,7 +23,7 @@ export function Tokens() {
       <AppHeader fixed />
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div>
-          <h2 className='text-2xl font-bold tracking-tight'>API tokens</h2>
+          <h1 className='text-2xl font-bold tracking-tight'>API tokens</h1>
           <p className='text-muted-foreground'>
             Every token in use. Revoke one that leaked or is no longer needed.
           </p>
@@ -38,7 +38,7 @@ export function Tokens() {
                 <TableHead>Created</TableHead>
                 <TableHead>Last used</TableHead>
                 <TableHead>Expires</TableHead>
-                <TableHead>
+                <TableHead className='sticky-end'>
                   <span className='sr-only'>Actions</span>
                 </TableHead>
               </TableRow>
@@ -70,7 +70,7 @@ export function Tokens() {
                       ? formatTimestamp(token.expires_at)
                       : 'Never'}
                   </TableCell>
-                  <TableCell className='text-end'>
+                  <TableCell className='sticky-end text-end'>
                     <Button
                       variant='outline'
                       size='sm'

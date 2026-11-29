@@ -1140,6 +1140,26 @@ fn assert_gone(answer: &Answer, what: &str) {
         "{what}"
     );
     assert!(!page.contains("example.com"), "{what}");
+    assert_page_style(&page, what);
+}
+
+/// The preview and `410` pages: sized for phones, with a dark theme, and
+/// styled inline only.
+fn assert_page_style(page: &str, what: &str) {
+    if page.is_empty() {
+        return;
+    }
+    assert!(
+        page.contains("content=\"width=device-width, initial-scale=1\""),
+        "{what}"
+    );
+    assert!(
+        page.contains("@media (prefers-color-scheme:dark)"),
+        "{what}"
+    );
+    assert!(page.contains("<main>"), "{what}");
+    assert!(!page.contains(" style=\""), "{what}");
+    assert!(!page.contains("<link"), "{what}");
 }
 
 #[tokio::test]
@@ -1410,6 +1430,7 @@ async fn a_link_has_a_preview_page() {
                 // A personal workspace is not named to visitors.
                 assert!(!page.contains("Shared in"), "{page}");
                 assert!(page.contains(">Continue to this address</a>"), "{page}");
+                assert_page_style(&page, "preview");
                 assert!(!page.contains("<script"), "{page}");
                 assert!(!page.contains("<b>"), "{page}");
             }

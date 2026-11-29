@@ -28,7 +28,7 @@ export function Audit() {
       <AppHeader fixed />
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div>
-          <h2 className='text-2xl font-bold tracking-tight'>Audit log</h2>
+          <h1 className='text-2xl font-bold tracking-tight'>Audit log</h1>
           <p className='text-muted-foreground'>
             Sign-ins and changes to accounts, newest first.
           </p>

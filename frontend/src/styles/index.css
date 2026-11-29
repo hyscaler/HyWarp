@@ -7,9 +7,16 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
+  }
+  /* A keyboard focus outline for anything that does not draw its own: the
+     ring colour at full strength keeps 3:1 against the page in both themes. */
+  :focus-visible {
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 2px;
   }
   html {
     @apply overflow-x-hidden;
@@ -23,10 +30,31 @@
     overflow: unset !important;
   }
 
-  /* Cursor pointer for buttons */
+  /* A pointer over everything that can be clicked, after preflight resets it */
+  a[href],
   button:not(:disabled),
-  [role='button']:not(:disabled) {
+  summary,
+  label[for],
+  [role='button']:not(:disabled),
+  [role='menuitem']:not([data-disabled]),
+  [role='menuitemradio']:not([data-disabled]),
+  [role='option']:not([data-disabled]),
+  [role='switch']:not(:disabled),
+  [role='radio']:not(:disabled),
+  [role='checkbox']:not(:disabled) {
     cursor: pointer;
+  }
+
+  /* Transitions and animations stop when the system asks for less motion */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   /* Prevent focus zoom on mobile devices */
@@ -42,6 +70,18 @@
 @utility container {
   margin-inline: auto;
   padding-inline: 2rem;
+}
+
+/* A table's actions column stays in view while the table scrolls sideways on
+   a narrow screen. Opaque, so the scrolled cells do not show through it, and
+   tinted with its row on hover like the other cells. */
+@utility sticky-end {
+  position: sticky;
+  inset-inline-end: 0;
+  background-color: var(--background);
+  tr:hover > & {
+    background-color: color-mix(in oklab, var(--muted) 50%, var(--background));
+  }
 }
 
 @utility no-scrollbar {

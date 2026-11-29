@@ -32,7 +32,7 @@ export function OrganizationSettings({ id }: { id: number }) {
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-6'>
+      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         {organization.isPending && <p className='text-sm'>Loading...</p>}
         {organization.isError && (
           <p className='text-sm'>The organization could not be loaded.</p>
@@ -41,14 +41,14 @@ export function OrganizationSettings({ id }: { id: number }) {
           <>
             <div className='flex flex-wrap items-end justify-between gap-2'>
               <div>
-                <h2 className='text-2xl font-bold tracking-tight'>
+                <h1 className='text-2xl font-bold tracking-tight'>
                   {org.name}
-                </h2>
+                </h1>
                 <p className='text-muted-foreground'>
                   You are <span className='capitalize'>{org.role}</span> here.
                 </p>
               </div>
-              <div className='flex gap-2'>
+              <div className='flex flex-wrap gap-2'>
                 <Button asChild variant='outline'>
                   <Link to='/links' search={{ workspace: org.id }}>
                     Links

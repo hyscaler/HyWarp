@@ -53,7 +53,9 @@ export function Dashboard() {
               <CardTitle className='flex items-center gap-2'>
                 <UserCog className='size-4' /> Your account
               </CardTitle>
-              <CardDescription>{user?.email}</CardDescription>
+              <CardDescription className='wrap-anywhere'>
+                {user?.email}
+              </CardDescription>
             </CardHeader>
             <CardContent className='space-y-2 text-sm'>
               <div className='flex items-center justify-between'>

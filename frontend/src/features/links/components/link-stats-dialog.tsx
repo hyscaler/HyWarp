@@ -12,7 +12,10 @@ import {
 
 const RANGES = [7, 30, 90, 365] as const
 
-/** Clicks per UTC day: the part by programs (crawlers, previews) is lighter. */
+/**
+ * Clicks per UTC day: the part by programs (crawlers, previews) is grey, on
+ * top. Both parts keep 3:1 against the page, and a 1px gap parts them.
+ */
 function Chart({ series }: { series: LinkStats['series'] }) {
   const most = Math.max(1, ...series.map((day) => day.clicks))
   return (
@@ -25,10 +28,10 @@ function Chart({ series }: { series: LinkStats['series'] }) {
         <div
           key={day.day}
           title={`${day.day}: ${day.clicks} ${day.clicks === 1 ? 'click' : 'clicks'}${day.bots ? `, ${day.bots} by bots` : ''}`}
-          className='flex h-full min-w-px flex-1 flex-col justify-end'
+          className='flex h-full min-w-px flex-1 flex-col justify-end gap-px'
         >
           <div
-            className='bg-muted-foreground/40'
+            className='bg-muted-foreground'
             style={{ height: `${(day.bots / most) * 100}%` }}
           />
           <div
