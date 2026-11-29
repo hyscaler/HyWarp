@@ -204,7 +204,7 @@ async fn links_round_trip() {
         .call(Method::PATCH, &link_path, Some(json!({"slug": "taken"})))
         .await;
     let errors = &problem(&clash, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
-    assert_eq!(errors["slug"], "is taken, choose another");
+    assert_eq!(errors["slug"], "This slug is taken. Choose another.");
     let clash = create(
         &mut ada,
         mine,
@@ -308,7 +308,7 @@ async fn links_are_checked() {
     )
     .await;
     let errors = &problem(&bad, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
-    assert_eq!(errors["slug"], "is reserved, choose another");
+    assert_eq!(errors["slug"], "This slug is reserved. Choose another.");
     assert_eq!(errors["target_url"], "must start with http:// or https://");
     assert_eq!(errors["title"], "must be at most 200 characters");
     // The longest title fits.
@@ -1230,13 +1230,10 @@ async fn a_link_has_a_preview_page() {
     let token = "a metrics token of thirty-two chars";
     let world =
         World::with_env(&[("SHORT_URL", "https://s.example"), ("METRICS_TOKEN", token)]).await;
-    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let (mut ada, ada_user) = world.signed_in("ada@example.com", Role::Member).await;
     let mine = personal(&mut ada).await;
-    let workspaces = ada
-        .call(Method::GET, "/api/v1/workspaces", None)
-        .await
-        .json();
-    let workspace = workspaces["items"][0]["name"].as_str().unwrap().to_string();
+    let org = organization(&world, &[(&ada_user, "owner")]).await;
+    link(&mut ada, org, "team").await;
     let made = create(
         &mut ada,
         mine,
@@ -1284,13 +1281,20 @@ async fn a_link_has_a_preview_page() {
                     page.contains("<h1>Tom &amp; &lt;b&gt;Jerry&lt;/b&gt; &quot;&#39;</h1>"),
                     "{page}"
                 );
-                assert!(page.contains(&format!("Shared in {workspace}")), "{page}");
+                // A personal workspace is not named to visitors.
+                assert!(!page.contains("Shared in"), "{page}");
                 assert!(page.contains(">Continue</a>"), "{page}");
                 assert!(!page.contains("<script"), "{page}");
                 assert!(!page.contains("<b>"), "{page}");
             }
         }
     }
+    // An organization's link names the organization, escaped.
+    let answer = world.client().call(Method::GET, "/team+", None).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let page = String::from_utf8_lossy(&answer.bytes);
+    assert!(page.contains("Shared in Acme"), "{page}");
+
     // A link without a title has no heading.
     let answer = world.client().call(Method::GET, "/bare+", None).await;
     assert_eq!(answer.status, StatusCode::OK);

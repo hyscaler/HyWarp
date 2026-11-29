@@ -364,7 +364,7 @@ async fn organizations_are_made_renamed_deleted_and_restored() {
             (
                 json!({"name": "Ok", "slug": "admin"}),
                 "slug",
-                "is reserved",
+                "This slug is reserved",
             ),
             (
                 json!({"name": " ", "slug": "fine"}),

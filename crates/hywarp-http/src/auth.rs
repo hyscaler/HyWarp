@@ -130,6 +130,10 @@ pub(crate) async fn login(
     ready.db.record_login(user.id, now).await?;
     crate::audit::record(&ready, now, Some(&user), "login", None, &ip).await;
     tracing::info!(user_id = user.id, "login");
+    let user = User {
+        last_login_at: Some(now),
+        ..user
+    };
     Ok(([cookie], Json(session_json(&app, &user, &csrf_token))).into_response())
 }
 
@@ -352,9 +356,13 @@ pub(crate) async fn login_totp(
     tracing::info!(user_id = credentials.user.id, "login with TOTP");
     let max_age = session_until(&ready, session.created_at, now) - now;
     let cookie = session_cookie(&ready, token, max_age);
+    let user = User {
+        last_login_at: Some(now),
+        ..credentials.user
+    };
     Ok((
         [cookie],
-        Json(session_json(&app, &credentials.user, &session.csrf_token)),
+        Json(session_json(&app, &user, &session.csrf_token)),
     )
         .into_response())
 }

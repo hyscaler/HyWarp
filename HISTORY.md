@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-29: Fixes from a browser test
+
+- Signing in, with or without the TOTP step, now answers the user with this sign-in as `last_login_at`; the dashboard showed "Never" right after the first sign-in
+- The link form's slug errors are whole sentences: "This slug is reserved. Choose another.", "This slug is taken. Choose another." and "Use 1 to 64 letters, digits, dashes or underscores." The other field messages (target, title, expiry, tags, and the CSV import's per-row copies of the taken message) are still fragments that start with "must" or "is"
+- The not found, forbidden, unauthorized, maintenance and general error pages lost the template's stock copy
+- A disabled link has the neutral outline badge; red stays for Blocked and Taken down. The takedown notice under a slug wraps inside its column
+- The preview page `/{slug}+` names the organization of a link in one ("Shared in Acme") and says nothing about a personal workspace; the personal workspace's name no longer leaves the database for the preview
+
 ## 2026-11-28: Review fixes for abuse controls and tags
 
 - A blocked host change and the drop of the cached blocklist now run in a task of their own, so a cancelled admin request can no longer leave redirects going to a blocked host; loads that miss the cache together load it once. A link's `status` is `blocked` while its target's host is blocked (below `taken_down`). A takedown needs a live workspace, so a link of a deleted organization stays hidden from site admins ([ADR 0016](docs/adr/0016-abuse-controls.md))

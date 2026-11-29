@@ -381,11 +381,11 @@ async fn every_row_is_checked() {
             row(
                 3,
                 Some("slug"),
-                "must be 1 to 64 letters, digits, dashes or underscores"
+                "Use 1 to 64 letters, digits, dashes or underscores."
             ),
             row(3, Some("target_url"), "must start with http:// or https://"),
             row(4, Some("slug"), "is on row 2 already"),
-            row(5, Some("slug"), "is reserved, choose another"),
+            row(5, Some("slug"), "This slug is reserved. Choose another."),
             row(6, Some("title"), "must be at most 200 characters"),
             row(7, Some("expires_at"), "must be in the future"),
             row(
