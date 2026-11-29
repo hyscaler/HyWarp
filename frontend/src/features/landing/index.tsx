@@ -6,22 +6,21 @@ import { SIGN_IN_PATH } from '@/lib/paths'
 import { Button } from '@/components/ui/button'
 import { ThemeSwitch } from '@/components/theme-switch'
 
-// Placeholder copy: replace it with what this application does.
 const FEATURES = [
   {
     icon: Server,
     title: 'One binary',
-    text: 'Download it, start it, and finish setup in the browser. Nothing else to install.',
+    text: 'Download it, start it and finish setup in the browser. It needs nothing but a database.',
   },
   {
     icon: LockKeyhole,
     title: 'Secure by default',
-    text: 'Strong password hashing, two-factor sign-in and rate-limited logins out of the box.',
+    text: 'Passwords are hashed, two-factor sign-in is available and sign-in attempts are rate limited.',
   },
   {
     icon: Gauge,
-    title: 'Fast',
-    text: 'A Rust server and a lean web app, quick on modest hardware.',
+    title: 'Teams and scripts',
+    text: 'Share links in an organization with roles, or create them from scripts with API tokens.',
   },
 ]
 
@@ -49,7 +48,8 @@ export function Landing() {
             {APP_NAME}
           </h1>
           <p className='mt-4 text-lg text-pretty text-muted-foreground'>
-            One sentence on what {APP_NAME} does and who it is for.
+            Short links you host yourself, with click statistics, for you and
+            your team.
           </p>
           <div className='mt-8 flex flex-wrap justify-center gap-3'>
             <Button size='lg' asChild>

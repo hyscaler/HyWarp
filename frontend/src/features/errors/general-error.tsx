@@ -18,16 +18,18 @@ export function GeneralError({
         {!minimal && (
           <h1 className='text-[7rem] leading-tight font-bold'>500</h1>
         )}
-        <span className='font-medium'>Something went wrong</span>
+        <span className='font-medium'>This page failed to load</span>
         <p className='text-center text-muted-foreground'>
-          Try again in a moment.
+          Reload the page. If it keeps happening, check the server log.
         </p>
         {!minimal && (
           <div className='mt-6 flex gap-4'>
             <Button variant='outline' onClick={() => history.go(-1)}>
-              Go Back
+              Go back
             </Button>
-            <Button onClick={() => navigate({ to: '/' })}>Back to Home</Button>
+            <Button onClick={() => navigate({ to: '/' })}>
+              Go to the home page
+            </Button>
           </div>
         )}
       </div>

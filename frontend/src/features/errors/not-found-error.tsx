@@ -10,13 +10,15 @@ export function NotFoundError() {
         <h1 className='text-[7rem] leading-tight font-bold'>404</h1>
         <span className='font-medium'>Page not found</span>
         <p className='text-center text-muted-foreground'>
-          There is nothing at this address.
+          Nothing is at this address. Check it for typing mistakes, or go back.
         </p>
         <div className='mt-6 flex gap-4'>
           <Button variant='outline' onClick={() => history.go(-1)}>
-            Go Back
+            Go back
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>Back to Home</Button>
+          <Button onClick={() => navigate({ to: '/' })}>
+            Go to the home page
+          </Button>
         </div>
       </div>
     </div>

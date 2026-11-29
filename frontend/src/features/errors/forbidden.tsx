@@ -10,13 +10,16 @@ export function ForbiddenError() {
         <h1 className='text-[7rem] leading-tight font-bold'>403</h1>
         <span className='font-medium'>Access denied</span>
         <p className='text-center text-muted-foreground'>
-          You do not have permission to view this page.
+          You do not have permission to view this page. Ask an administrator if
+          you need access.
         </p>
         <div className='mt-6 flex gap-4'>
           <Button variant='outline' onClick={() => history.go(-1)}>
-            Go Back
+            Go back
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>Back to Home</Button>
+          <Button onClick={() => navigate({ to: '/' })}>
+            Go to the home page
+          </Button>
         </div>
       </div>
     </div>

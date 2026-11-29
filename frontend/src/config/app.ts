@@ -1,7 +1,4 @@
-/**
- * Branding in one place. The project init script rewrites these values when a
- * new application is created from the template.
- */
+/** Branding in one place. */
 export const APP_NAME = 'HyWarp'
 
 /** Lowercase identifier, used for cookie names and similar keys. */

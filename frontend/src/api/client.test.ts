@@ -142,7 +142,7 @@ describe('request', () => {
     })
     await expect(api.get('/x')).rejects.toMatchObject({
       status: 500,
-      title: 'Server error',
+      title: 'The server failed to answer. Try again in a moment.',
     })
   })
 
@@ -165,7 +165,8 @@ describe('request', () => {
     await expect(api.get('/x')).rejects.toMatchObject({
       status: 0,
       title: 'Network error',
-      detail: 'The server could not be reached.',
+      detail:
+        'The server could not be reached. Check your connection and try again.',
     })
   })
 
