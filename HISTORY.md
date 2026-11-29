@@ -22,6 +22,7 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
 ## 2026-11-29: Fixes from a browser test
 
+- A second browser run on the merged branch confirmed the fixes: unknown slugs answer `404` with the new page, the `410` and preview pages carry the new copy and style, the export has the `tags` column, the takedown notice wraps, and signing in answers this sign-in's time
 - Signing in, with or without the TOTP step, now answers the user with this sign-in as `last_login_at`; the dashboard showed "Never" right after the first sign-in
 - The link form's slug errors are whole sentences: "This slug is reserved. Choose another.", "This slug is taken. Choose another." and "Use 1 to 64 letters, digits, dashes or underscores." The other field messages (target, title, expiry, tags, and the CSV import's per-row copies of the taken message) are still fragments that start with "must" or "is"
 - The not found, forbidden, unauthorized, maintenance and general error pages lost the template's stock copy

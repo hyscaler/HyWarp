@@ -11,12 +11,8 @@ Last updated: 2026-11-29
 - Set a real security contact in `SECURITY.md` (still `security@example.com`)
 - Push `development` to `origin` (https://github.com/hyscaler/HyWarp) and check that GitHub Actions run on a first `test-*` tag; the workflow is new and has not run yet
 - Choose the short-link domain and the project domain
-- Try the Links page in a browser: the smoke run covered the API and the redirect, not the page itself
-- Try the expiry picker and the Disabled switch on the Links page in a browser (tests covered the API, the redirect and the frontend's api, lib and hooks)
-- Try Export and Import on the Links page in a browser, and open an export in a spreadsheet (tests covered the API and the frontend's api, lib and hooks, not the dialog); check that a spreadsheet keeps a multi-line `tags` cell when it saves the file again
-- Try the tag chips, the tag filter, the tag input and the Tags dialog on the Links page in a browser (tests covered the API and the frontend's api, lib and hooks)
+- Import a file through the Links page in a browser (the export, the dialog and the API were checked on 2026-11-29, not an upload), and open an export in a spreadsheet; check that a spreadsheet keeps a multi-line `tags` cell when it saves the file again
 - Try the organization pages and the invitation flow in a browser, with real SMTP: tests covered the API and the frontend's api, lib and hooks, not the pages
-- Try the Blocked hosts and Takedowns pages in a browser: tests covered the API and the frontend's api, lib and hooks, not the pages
 - Check the accessibility pass in a real browser at 360 px and 768 px, in both themes: the sticky actions column of every table, tall dialogs scrolling, keyboard focus in menus and the command menu, and the preview and `410` pages on a phone
 
 ## Next actions
