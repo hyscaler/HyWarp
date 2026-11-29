@@ -15,13 +15,13 @@ Campaign links, one-time shares and links that went wrong need to stop redirecti
 - **Same on both hosts, for `GET` and `HEAD`.** The main host and the short host ([ADR 0014](0014-short-link-domain.md)) answer alike. The page lives in one function, `gone`, so other reasons for `410` can share it
 - **No click is counted** for an expired or disabled link, and `hywarp_redirects_total` does not move: nobody was redirected
 - **The redirect stays one query.** The lookup that finds the target also returns `expires_at` and `disabled_at`; the decision is made in memory against the clock
-- **Expired links stay owned.** The slug is not freed, the link stays in its workspace and in its list, and it can be revived by moving the expiry to the future or clearing it. Freeing the slug on expiry would let someone else take an address people still have printed or bookmarked, which is exactly what `410` is there to prevent. Deleting remains the way to free a slug
+- **Expired links stay owned.** The slug is not freed, the link stays in its workspace and in its list, and it can be revived by moving the expiry to the future or clearing it. Freeing the slug on expiry would let someone else take an address people still have printed or bookmarked, which `410` exists to prevent. Deleting remains the way to free a slug
 - **API.** Create and update accept `expires_at` (an integer, or `null` to clear it when updating) and `disabled` (a boolean). `expires_at` must be in the future when a link is created, and when an update changes it; sending the expiry a link already has is allowed, so an expired link can be edited without touching its expiry. Authorization is that of editing a link: its creator, or an Admin or Owner. Every change is a `link.updated` audit event and a history version (`link.created` for a link made with them)
 - **No new parser.** `expires_at` is an integer read by serde, so there is no fuzz target; the dashboard's date and time picker works in the browser's time zone and sends Unix seconds
 
 ## Consequences
 
-- A 410 is a visible, cacheable-by-nobody signal; operators and monitoring can tell "gone on purpose" from "never existed"
+- A `410` lets operators and monitoring tell "gone on purpose" from "never existed"
 - Expired links count against the unique slug space until deleted
 - There is no scheduled job: expiry is evaluated at each request, so it is exact to the second with no lag
 - Disabling a link that is disabled already keeps the first `disabled_at`

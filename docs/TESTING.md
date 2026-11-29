@@ -23,7 +23,7 @@ Coverage needs `llvm-tools-preview` (rustup) or, with Homebrew's Rust, `LLVM_COV
 
 ## Build in RAM
 
-A Rust build writes many gigabytes, and repeated builds, coverage and mutation runs wear out SSDs. Heavy work therefore runs on build machines with plenty of RAM (at least 32 GB; 64 GB or more for parallel agents and mutation testing), with cargo's output in RAM:
+A Rust build writes many gigabytes, and repeated builds, coverage and mutation runs wear out SSDs. Heavy work runs on build machines with plenty of RAM (at least 32 GB; 64 GB or more for parallel agents and mutation testing), with cargo's output in RAM:
 
 ```sh
 eval "$(scripts/ram-target.sh)"   # CARGO_TARGET_DIR and TMPDIR in /dev/shm, one folder per working copy

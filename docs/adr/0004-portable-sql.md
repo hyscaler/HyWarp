@@ -18,4 +18,4 @@ Small deployments want SQLite (a file, nothing to run); larger ones want Postgre
 ## Consequences
 
 - A query that cannot be written portably needs a new ADR and a dialect switch in `hywarp-db`
-- SQLite runs with one connection; it suits small installations, and PostgreSQL is the answer to load
+- SQLite runs with one connection; it suits small installations, and PostgreSQL handles heavier load
