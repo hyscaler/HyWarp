@@ -67,10 +67,11 @@ export function LinkImportDialog({
             A CSV file with a header row naming its columns:{' '}
             <code>target_url</code> (required), <code>slug</code>,{' '}
             <code>title</code>, <code>expires_at</code> (UTC, such as
-            2030-12-31T23:59:59Z) and <code>disabled</code> (true or false). An
-            export reads back as it is. Every row is checked, and nothing is
-            imported unless all of them pass. At most {MAX_IMPORT_ROWS} links
-            and 1 MiB.
+            2030-12-31T23:59:59Z), <code>disabled</code> (true or false) and{' '}
+            <code>tags</code> (one name per line of the cell, up to 10). An
+            export reads back as it is, tags included, and tags the workspace
+            lacks are created. Every row is checked, and nothing is imported
+            unless all of them pass. At most {MAX_IMPORT_ROWS} links and 1 MiB.
           </DialogDescription>
         </DialogHeader>
         <div className='grid gap-2'>

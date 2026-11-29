@@ -711,12 +711,18 @@ async fn the_short_host_only_redirects() {
         .await;
     assert_eq!(health.status, StatusCode::OK);
 
+    // A slug that is no link is not found, as on the dashboard host.
+    for path in ["/unknown", "/Go", "/unknown+"] {
+        let answer = world
+            .client()
+            .call_with(Method::GET, path, None, &on("s.example"))
+            .await;
+        assert_no_link(&answer, path);
+    }
     // Nothing else is there: no frontend, API, assets or metrics, and no
     // other method.
     for (method, path) in [
         (Method::GET, "/"),
-        (Method::GET, "/unknown"),
-        (Method::GET, "/Go"),
         (Method::GET, "/sign-in"),
         (Method::GET, "/readyz"),
         (Method::GET, "/metrics"),
@@ -772,6 +778,122 @@ async fn no_redirects_before_setup() {
         .call(Method::GET, "/abc", None)
         .await;
     assert_eq!(answer.status, StatusCode::OK);
+}
+
+/// The small page of a slug that is no live link: `404`, never cached,
+/// and nothing about why.
+pub(super) fn assert_no_link(answer: &Answer, what: &str) {
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{what}");
+    assert!(answer.header(header::LOCATION).is_empty(), "{what}");
+    assert!(answer.header(header::SET_COOKIE).is_empty(), "{what}");
+    assert_eq!(answer.header(header::CACHE_CONTROL), "no-store", "{what}");
+    assert_eq!(
+        answer.header(header::CONTENT_TYPE),
+        "text/html; charset=utf-8",
+        "{what}"
+    );
+    assert!(
+        answer
+            .header(header::CONTENT_SECURITY_POLICY)
+            .starts_with("default-src 'none'; style-src 'unsafe-inline';"),
+        "{what}"
+    );
+    let page = String::from_utf8_lossy(&answer.bytes);
+    assert!(
+        answer.bytes.is_empty() || page.contains("<main>\n<h1>There is no link here</h1>"),
+        "{what}: {page}"
+    );
+    assert!(!page.contains("example.com"), "{what}");
+}
+
+/// A path that could be a slug but is no live link answers `404` with a
+/// small page, so link checkers and crawlers see it is not there; the
+/// frontend's own routes, reserved names all, keep their `200`.
+#[tokio::test]
+async fn an_unknown_slug_is_not_found() {
+    let world = World::new().await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let id = link(&mut ada, mine, "go").await;
+    ada.call(Method::DELETE, &format!("/api/v1/links/{id}"), None)
+        .await;
+    for method in [Method::GET, Method::HEAD] {
+        for path in [
+            "/nothing-here",
+            "/nothing-here+",
+            "/Launch_2",
+            "/go",
+            "/go+",
+        ] {
+            let answer = world.client().call(method.clone(), path, None).await;
+            assert_no_link(&answer, &format!("{method} {path}"));
+        }
+    }
+    let index = hywarp_web::index();
+    for path in [
+        "/",
+        "/links",
+        "/users",
+        "/Users",
+        "/dashboard",
+        "/admin/blocked-hosts",
+        "/admin/takedowns",
+        "/organizations/7",
+        "/settings/account",
+        "/sign-in",
+        "/installation/step-1",
+        "/404",
+        "/nothing-here/",
+        "/nothing-here/more",
+    ] {
+        let answer = world.client().call(Method::GET, path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}");
+        assert_eq!(answer.header(header::ETAG), index.etag, "{path}");
+    }
+}
+
+/// Every first path segment of a frontend route is reserved, so no route
+/// of the frontend is ever answered as an unknown slug, and no embedded
+/// file at the top is named like a slug.
+#[test]
+fn frontend_routes_are_reserved() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            if path.is_dir() {
+                // `(auth)` groups and `_authenticated` layouts add no
+                // segment of their own.
+                if name.starts_with('(') || name.starts_with('_') {
+                    walk(&path, found);
+                } else {
+                    found.push(name);
+                }
+            } else {
+                let stem = name.split('.').next().unwrap().to_string();
+                if !["index", "route", "__root"].contains(&stem.as_str()) {
+                    found.push(stem);
+                }
+            }
+        }
+    }
+    let routes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src/routes");
+    let mut first = Vec::new();
+    walk(&routes, &mut first);
+    assert!(first.contains(&"links".to_string()), "{first:?}");
+    for segment in &first {
+        assert!(
+            hywarp_links::is_reserved(segment),
+            "{segment} is not reserved"
+        );
+    }
+    for asset in hywarp_web::ASSETS {
+        assert!(
+            hywarp_links::check_slug(asset.path).is_err(),
+            "{} is named like a slug",
+            asset.path
+        );
+    }
 }
 
 /// A fault in the middle of a request answers `500`, or `404` when the row
@@ -1308,11 +1430,16 @@ async fn a_link_has_a_preview_page() {
     assert!(text.contains("hywarp_redirects_total 0\n"), "{text}");
 
     // Unknown slugs, reserved names and other shapes are what they are
-    // without the `+`: the frontend on the main host, `404` on the short
-    // host.
-    for path in [
-        "/nobody+", "/api+", "/+", "/go++", "/go+/x", "/g+o", "/go%2B",
-    ] {
+    // without the `+`: an unknown slug is no link on either host; the rest
+    // is the frontend on the main host, `404` on the short host.
+    for headers in [&[][..], short] {
+        let answer = world
+            .client()
+            .call_with(Method::GET, "/nobody+", None, headers)
+            .await;
+        assert_no_link(&answer, "/nobody+");
+    }
+    for path in ["/api+", "/+", "/go++", "/go+/x", "/g+o", "/go%2B"] {
         let main = world.client().call(Method::GET, path, None).await;
         assert!(
             !String::from_utf8_lossy(&main.bytes).contains("Continue"),
@@ -1368,5 +1495,5 @@ async fn a_link_has_a_preview_page() {
         .client()
         .call_with(Method::GET, "/go+", None, short)
         .await;
-    problem(&answer, StatusCode::NOT_FOUND);
+    assert_no_link(&answer, "deleted");
 }

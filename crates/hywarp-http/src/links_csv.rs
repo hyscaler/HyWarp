@@ -33,8 +33,9 @@ const PROBLEMS_SHOWN: usize = 100;
 
 /// The columns, in the order the export writes them. An import reads them
 /// in any order, without regard to case; `status` and `created_at` are
-/// ignored there.
-const COLUMNS: [&str; 7] = [
+/// ignored there. `tags` came last, after the others, so files read by
+/// position keep their columns.
+const COLUMNS: [&str; 8] = [
     "slug",
     "target_url",
     "title",
@@ -42,11 +43,13 @@ const COLUMNS: [&str; 7] = [
     "disabled",
     "status",
     "created_at",
+    "tags",
 ];
 
 /// `GET /api/v1/workspaces/{id}/links.csv`: the workspace's live links,
-/// oldest first, for every member. Cells that a spreadsheet would run as a
-/// formula start with `'`.
+/// oldest first, with their tags one name per line of their cell, for
+/// every member. Cells that a spreadsheet would run as a formula start
+/// with `'`.
 pub(crate) async fn export(
     State(app): State<App>,
     authed: Authed,
@@ -54,6 +57,8 @@ pub(crate) async fn export(
 ) -> Result<Response, ApiError> {
     links::role_in(&authed, workspace_id).await?;
     let found = authed.ready.db.workspace_links(workspace_id).await?;
+    let ids: Vec<i64> = found.iter().map(|link| link.id).collect();
+    let tags = authed.ready.db.tag_names_of(workspace_id, &ids).await?;
     let blocklist = crate::abuse::blocklist(&app, &authed.ready).await?;
     // A byte order mark, so spreadsheets read the file as UTF-8.
     let mut out = String::from("\u{feff}");
@@ -76,6 +81,7 @@ pub(crate) async fn export(
             authed.now,
         );
         let created_at = hywarp_links::utc_label(link.created_at);
+        let tags = csv::tags_cell(tags.get(&link.id).map_or(&[][..], Vec::as_slice));
         csv::write_record(
             &mut out,
             &[
@@ -86,6 +92,7 @@ pub(crate) async fn export(
                 disabled,
                 status.as_str(),
                 &created_at,
+                &tags,
             ],
         );
     }
@@ -222,6 +229,7 @@ struct Row {
     title: String,
     expires_at: Option<i64>,
     disabled: bool,
+    tags: Vec<String>,
 }
 
 /// Checks one data row by the rules of creating a link; its problems go
@@ -295,6 +303,11 @@ fn check_row(
         problems.push(Problem::new(row, Some("disabled"), "must be true or false"));
         false
     });
+    let names = csv::cell_tags(cell("tags").unwrap_or_default());
+    let tags = hywarp_links::check_tags(&names).unwrap_or_else(|message| {
+        problems.push(Problem::new(row, Some("tags"), message));
+        Vec::new()
+    });
     let Checked {
         slug,
         target_url,
@@ -307,6 +320,7 @@ fn check_row(
         title: title.unwrap_or_default(),
         expires_at,
         disabled,
+        tags,
     })
 }
 
@@ -433,16 +447,20 @@ pub(crate) async fn import(
                 title: &row.title,
                 expires_at: row.expires_at,
                 disabled_at: row.disabled.then_some(authed.now),
-                // Tags are not in the file (docs/adr/0018-csv-import-export.md).
-                tags: &[],
+                tags: &row.tags,
                 change: authed.change(),
             })
             .collect();
         let imported = authed.ready.db.import_links(&news).await;
         drop(news);
         match imported {
-            Ok(Imported::Created(created)) => {
-                return Ok(imported_answer(&authed, workspace_id, created.len()).await);
+            Ok(Imported::Created { links, tags }) => {
+                let answer = imported_answer(&authed, workspace_id, links.len()).await;
+                // As creating one link does, after the event of the links.
+                for id in tags {
+                    crate::tags::record(&authed, "tag.created", id).await;
+                }
+                return Ok(answer);
             }
             Ok(Imported::Taken(taken)) => {
                 let taken: HashSet<usize> = taken.into_iter().collect();

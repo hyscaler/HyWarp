@@ -728,27 +728,23 @@ fn link_path(path: &str) -> Option<(&str, bool)> {
 
 /// Every path outside the API: a short link's redirect or preview, or the
 /// frontend. Only a `GET` or `HEAD` of a single path segment that could be
-/// a slug reaches the database; reserved names and files never do.
+/// a slug reaches the database; reserved names and files never do. Such a
+/// path with no live link is [`no_link`], on either host: every route of
+/// the frontend starts with a reserved name, so none is ever taken for an
+/// unknown slug (docs/adr/0014-short-link-domain.md).
 pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> Response {
-    let on_short_host = req.extensions().get::<OnShortHost>().is_some();
     let named = matches!(*req.method(), Method::GET | Method::HEAD)
         .then(|| link_path(req.uri().path()))
         .flatten()
         .map(|(slug, preview)| (slug.to_string(), preview));
-    // The short host has no frontend: what is not a redirect is not found.
-    let other = |req: Request| async move {
-        if on_short_host {
-            ApiError::not_found().into_response()
-        } else {
-            crate::assets::serve(req).await
-        }
-    };
+    // Only the dashboard host gets here without a slug: the short host
+    // lets nothing else through, and is not matched before setup.
     let Some((slug, preview)) = named else {
-        return other(req).await;
+        return crate::assets::serve(req).await;
     };
     let Ok(ready) = app.ready_state().await else {
         // Setup mode: no links yet.
-        return other(req).await;
+        return crate::assets::serve(req).await;
     };
     match ready.db.link_target(&slug).await {
         Ok(Some(found)) => {
@@ -780,21 +776,17 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
             }
             redirect(&found.target_url)
         }
-        Ok(None) => other(req).await,
+        Ok(None) => no_link(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
-
-/// Marks a request that came in on the short host and may only redirect.
-#[derive(Clone, Copy)]
-struct OnShortHost;
 
 /// On the short host (`SHORT_URL`, ADR 0014) only `/healthz` and a single
 /// path segment that could be a slug, with or without the preview `+`, get
 /// through, `GET` or `HEAD`; the
 /// dashboard, the API and every asset answer `404` there, so no cookie and
 /// no application lives on that domain. Other hosts pass untouched.
-pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: Next) -> Response {
+pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next) -> Response {
     let short = match app.ready_state().await {
         Ok(ready) => ready
             .config
@@ -823,7 +815,6 @@ pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: N
     if !read || !(health || slug) {
         return ApiError::not_found().into_response();
     }
-    req.extensions_mut().insert(OnShortHost);
     next.run(req).await
 }
 
@@ -869,6 +860,42 @@ fn gone() -> Response {
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
         ],
         PAGE,
+    )
+        .into_response()
+}
+
+/// `404 Not Found` with a small page: the answer for a path that could be
+/// a slug but is no live link, so link checkers and crawlers see that it is
+/// not there. It says nothing about why. It wears the preview page's
+/// styles, light or dark as the visitor's system is set, runs no script
+/// and is never cached, so a link created later answers at once.
+fn no_link() -> Response {
+    let page = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
+         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta name=\"robots\" content=\"noindex\">\n<title>Link not found</title>\n\
+         <style>{PREVIEW_STYLE}</style>\n</head>\n<body>\n<main>\n\
+         <h1>There is no link here</h1>\n\
+         <p class=\"note\">Check the address for a typo, or ask the person who shared it.</p>\n\
+         </main>\n</body>\n</html>\n"
+    );
+    (
+        StatusCode::NOT_FOUND,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(
+                    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
+                     form-action 'none'; frame-ancestors 'none'",
+                ),
+            ),
+        ],
+        page,
     )
         .into_response()
 }

@@ -105,9 +105,9 @@ async fn links_go_out_and_back_in() {
         let text = String::from_utf8(answer.bytes.clone()).unwrap();
         assert_eq!(
             text,
-            "\u{feff}slug,target_url,title,expires_at,disabled,status,created_at\r\n\
-             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,active,2023-11-14T22:13:20Z\r\n\
-             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,disabled,2023-11-14T22:13:21Z\r\n",
+            "\u{feff}slug,target_url,title,expires_at,disabled,status,created_at,tags\r\n\
+             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,active,2023-11-14T22:13:20Z,\r\n\
+             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,disabled,2023-11-14T22:13:21Z,\r\n",
             "{which}"
         );
 
@@ -169,6 +169,140 @@ async fn links_go_out_and_back_in() {
             "{which}"
         );
     }
+}
+
+/// The names of a link's live tags, by name.
+async fn tag_names(world: &World, slug: &str) -> Vec<String> {
+    let link = world.t.db.link_target(slug).await.unwrap().unwrap();
+    world.t.db.link_tag_names(link.id).await.unwrap()
+}
+
+/// The `tag.created` audit events, oldest first, as their targets.
+async fn tags_created(world: &World) -> Vec<String> {
+    let (events, _) = world.t.db.list_events(100, 0).await.unwrap();
+    events
+        .iter()
+        .rev()
+        .filter(|event| event.action == "tag.created")
+        .map(|event| event.target.clone().unwrap())
+        .collect()
+}
+
+/// Tags go out one name per line of their cell, a separator no tag name
+/// can hold, and come back to the same links, on every engine. Tags the
+/// workspace has are reused; new ones are created once and audited.
+#[tokio::test]
+async fn tags_go_out_and_back_in() {
+    for world in World::every_engine(&[]).await {
+        let which = world.engine();
+        let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+        let mine = personal(&mut ada).await;
+        let tags = json!(["Promo", "launch, 2030; \"q4\"", "=sum(A1)", "Größe"]);
+        let made = create(
+            &mut ada,
+            mine,
+            json!({"slug": "a", "target_url": "https://e.com/a", "tags": tags}),
+        )
+        .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{which}");
+        link(&mut ada, mine, "b").await;
+        let text = String::from_utf8(export(&mut ada, mine).await.bytes).unwrap();
+        assert!(
+            text.ends_with(
+                ",active,2023-11-14T22:13:20Z,\"'=sum(A1)\nGröße\nlaunch, 2030; \"\"q4\"\"\nPromo\"\r\n\
+                 b,https://example.com/x,,,false,active,2023-11-14T22:13:20Z,\r\n"
+            ),
+            "{which}: {text:?}"
+        );
+        let before = tags_created(&world).await;
+        assert_eq!(before.len(), 4, "{which}");
+
+        for slug in ["a", "b"] {
+            let id = world.t.db.link_target(slug).await.unwrap().unwrap().id;
+            ada.call(Method::DELETE, &format!("/api/v1/links/{id}"), None)
+                .await;
+        }
+        let answer = import(&mut ada, mine, &text).await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{which}");
+        assert_eq!(
+            tag_names(&world, "a").await,
+            ["=sum(A1)", "Größe", "launch, 2030; \"q4\"", "Promo"],
+            "{which}"
+        );
+        assert!(tag_names(&world, "b").await.is_empty(), "{which}");
+        // The tags were there already: none is created again.
+        assert_eq!(tags_created(&world).await, before, "{which}");
+        let again = export(&mut ada, mine).await;
+        assert_eq!(String::from_utf8(again.bytes).unwrap(), text, "{which}");
+
+        // Written by hand: CRLF or LF between names, blank lines and
+        // spaces around them dropped, a repeat in another case kept once.
+        // A new tag that two rows name is created once, by the import.
+        let file = "slug,tags,target_url\n\
+                    c,\" promo \r\n\r\nFresh\n\",https://e.com/c\n\
+                    d,fresh,https://e.com/d\n\
+                    e,,https://e.com/e\n";
+        let answer = import(&mut ada, mine, file).await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{which}");
+        assert_eq!(tag_names(&world, "c").await, ["Fresh", "Promo"], "{which}");
+        assert_eq!(tag_names(&world, "d").await, ["Fresh"], "{which}");
+        assert!(tag_names(&world, "e").await.is_empty(), "{which}");
+        let created = tags_created(&world).await;
+        assert_eq!(created.len(), 5, "{which}: {created:?}");
+        let fresh = &world.t.db.list_tags(mine).await.unwrap();
+        let fresh = fresh.iter().find(|tag| tag.name == "Fresh").unwrap();
+        assert_eq!(created[4], format!("tag:{}", fresh.id), "{which}");
+        let (events, _) = world.t.db.list_events(2, 0).await.unwrap();
+        assert_eq!(
+            (events[1].action.as_str(), events[0].action.as_str()),
+            ("link.imported", "tag.created"),
+            "{which}"
+        );
+    }
+}
+
+/// Tags in a file follow the rules of tags on one link; a refused file
+/// creates no tag either.
+#[tokio::test]
+async fn tags_in_an_import_are_checked() {
+    let world = World::new().await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let eleven: Vec<String> = (1..=11).map(|n| format!("t{n}")).collect();
+    let ten = eleven[..10].join("\n");
+    let eleven = eleven.join("\n");
+    let long = "x".repeat(33);
+    let file = format!(
+        "target_url,tags\n\
+         https://e.com/1,\"{ten}\"\n\
+         https://e.com/2,\"{ten}\nT1\"\n\
+         https://e.com/3,\"{eleven}\"\n\
+         https://e.com/4,{long}\n\
+         https://e.com/5,a\tb\n\
+         https://e.com/6,new\n"
+    );
+    let answer = import(&mut ada, mine, &file).await;
+    // Rows count lines: the quoted cells of ten and eleven names above
+    // span that many lines each.
+    assert_eq!(
+        rows(&answer),
+        [
+            row(23, Some("tags"), "at most 10 tags per link"),
+            row(
+                34,
+                Some("tags"),
+                "must be 1 to 32 characters, without control characters"
+            ),
+            row(
+                35,
+                Some("tags"),
+                "must be 1 to 32 characters, without control characters"
+            ),
+        ]
+    );
+    assert!(slugs(&world, mine).await.is_empty());
+    assert!(world.t.db.list_tags(mine).await.unwrap().is_empty());
+    assert!(tags_created(&world).await.is_empty());
 }
 
 /// The export says each link's status, taken down included; the import
@@ -409,7 +543,7 @@ async fn every_row_is_checked() {
             row(
                 1,
                 None,
-                "column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at"
+                "column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at, tags"
             ),
             row(1, Some("slug"), "appears twice"),
             row(1, Some("target_url"), "is required"),
@@ -637,6 +771,7 @@ async fn generated_slugs_in_an_import() {
 async fn faults() {
     const DROP_MEMBERS: &str = "DROP TABLE workspace_members";
     const POISON_LINKS: &str = "UPDATE links SET created_at = 'poison'";
+    const DROP_LINK_TAGS: &str = "DROP TABLE link_tags";
     const FAIL_INSERTS: &str =
         "CREATE TRIGGER f BEFORE INSERT ON links BEGIN SELECT RAISE(ABORT, 'fault'); END";
     // Someone takes the slug while the import writes, every time.
@@ -647,6 +782,7 @@ async fn faults() {
     for (fault, import_too, status) in [
         (DROP_MEMBERS, true, StatusCode::INTERNAL_SERVER_ERROR),
         (POISON_LINKS, false, StatusCode::INTERNAL_SERVER_ERROR),
+        (DROP_LINK_TAGS, false, StatusCode::INTERNAL_SERVER_ERROR),
         (FAIL_INSERTS, true, StatusCode::INTERNAL_SERVER_ERROR),
         (RACE, true, StatusCode::CONFLICT),
     ] {

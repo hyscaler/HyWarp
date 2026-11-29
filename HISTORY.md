@@ -2,6 +2,11 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-29: Tags in CSV files, and 404 for unknown slugs
+
+- The CSV export has a `tags` column, last so files read by position keep their columns, and the import reads it ([ADR 0018](docs/adr/0018-csv-import-export.md)). Names are one per line of the cell: a tag name may hold commas, semicolons and quotes but never a control character, so a line break is the one separator no name can clash with. Rows follow the tag rules of one link (at most 10), missing tags are created in the import's transaction, and each is a `tag.created` event after `link.imported`. An export now imports back with its tags
+- A `GET` or `HEAD` of a valid, non-reserved slug with no live link answers `404` with a small server-rendered page instead of the frontend with `200`, on both hosts ([ADR 0014](docs/adr/0014-short-link-domain.md)). Every frontend route starts with a reserved name, and a test walks `frontend/src/routes` to keep it that way. On the short host an unknown slug used to answer problem+json; it now gets the same page
+
 ## 2026-11-28: Review fixes for abuse controls and tags
 
 - A blocked host change and the drop of the cached blocklist now run in a task of their own, so a cancelled admin request can no longer leave redirects going to a blocked host; loads that miss the cache together load it once. A link's `status` is `blocked` while its target's host is blocked (below `taken_down`). A takedown needs a live workspace, so a link of a deleted organization stays hidden from site admins ([ADR 0016](docs/adr/0016-abuse-controls.md))

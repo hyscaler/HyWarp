@@ -542,9 +542,14 @@ async fn imports_are_all_or_nothing() {
                 ..new_link(&mine, "gone", "https://e.com/g", change)
             },
         ];
-        let Imported::Created(created) = db.import_links(&batch).await.unwrap() else {
+        let Imported::Created {
+            links: created,
+            tags,
+        } = db.import_links(&batch).await.unwrap()
+        else {
             panic!("{which}: not created");
         };
+        assert!(tags.is_empty(), "{which}");
         let made: Vec<String> = created
             .iter()
             .map(|link| {
@@ -569,9 +574,50 @@ async fn imports_are_all_or_nothing() {
         }
         assert_eq!(
             db.import_links(&[]).await.unwrap(),
-            Imported::Created(Vec::new()),
+            Imported::Created {
+                links: Vec::new(),
+                tags: Vec::new()
+            },
             "{which}"
         );
+
+        // Tags: the ones the workspace lacks are created once, for the
+        // first link that names them, and reported in that order.
+        let old = db.create_tag(mine.id, "Old", &change).await.unwrap();
+        let first = ["New".to_string(), "old".to_string()];
+        let second = ["Other".to_string(), "new".to_string()];
+        let batch = [
+            NewLink {
+                tags: &first,
+                ..new_link(&mine, "t1", "https://e.com/1", change)
+            },
+            NewLink {
+                tags: &second,
+                ..new_link(&mine, "t2", "https://e.com/2", change)
+            },
+        ];
+        let Imported::Created { links, tags } = db.import_links(&batch).await.unwrap() else {
+            panic!("{which}: not created");
+        };
+        let mut made = Vec::new();
+        for id in &tags {
+            made.push(db.tag(*id).await.unwrap().unwrap().name);
+        }
+        assert_eq!(made, ["New", "Other"], "{which}");
+        assert!(!tags.contains(&old.id), "{which}");
+        assert_eq!(
+            db.link_tag_names(links[0].id).await.unwrap(),
+            ["New", "Old"],
+            "{which}"
+        );
+        assert_eq!(
+            db.link_tag_names(links[1].id).await.unwrap(),
+            ["New", "Other"],
+            "{which}"
+        );
+        for link in &links {
+            assert!(db.delete_link(link.id, &change).await.unwrap(), "{which}");
+        }
 
         // The export: live links of the workspace, oldest first.
         let exported: Vec<i64> = db

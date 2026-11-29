@@ -209,8 +209,14 @@ pub struct NewLink<'a> {
 /// What [`Db::import_links`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Imported {
-    /// Every link was created; here they are, in order.
-    Created(Vec<Link>),
+    /// Every link was created.
+    Created {
+        /// The links, in order.
+        links: Vec<Link>,
+        /// The IDs of the tags the import created, in the order it made
+        /// them.
+        tags: Vec<i64>,
+    },
     /// Nothing was created: live links have the slugs of the links at
     /// these indexes.
     Taken(Vec<usize>),
@@ -399,10 +405,16 @@ impl Db {
                 return Ok(Imported::Taken(taken));
             }
             let mut created = Vec::with_capacity(links.len());
+            let mut tags = Vec::new();
             for new in links {
-                created.push(self.insert_link(&mut tx, new).await?.0);
+                let (link, new_tags) = self.insert_link(&mut tx, new).await?;
+                created.push(link);
+                tags.extend(new_tags);
             }
-            tx.commit().await.map(|()| Imported::Created(created))
+            tx.commit().await.map(|()| Imported::Created {
+                links: created,
+                tags,
+            })
         };
         imported.await.map_err(DbError::from)
     }

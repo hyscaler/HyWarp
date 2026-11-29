@@ -151,3 +151,19 @@ fn what_is_written_reads_back() {
     let back = fields(&text);
     assert_eq!(back, records);
 }
+
+#[test]
+fn tags_are_one_name_per_line() {
+    let names = ["Promo", "a, b; \"c\"", "'=x"].map(str::to_string);
+    let cell = tags_cell(&names);
+    assert_eq!(cell, "Promo\na, b; \"c\"\n'=x");
+    assert_eq!(cell_tags(&cell), names);
+    assert_eq!(tags_cell(&[]), "");
+    assert!(cell_tags("").is_empty());
+    // Any line break between names, and blank lines are skipped; the
+    // names themselves are kept as written, for check_tags.
+    assert_eq!(
+        cell_tags("a\r\nb\rc\n\n \r\n d \n"),
+        ["a", "b", "c", " d "].map(str::to_string)
+    );
+}
