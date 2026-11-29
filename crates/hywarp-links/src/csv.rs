@@ -175,5 +175,22 @@ pub fn parse(text: &str, max_records: usize) -> Result<Vec<Record>, CsvError> {
     }
 }
 
+/// A link's tags as one cell: one name per line. Tag names hold no
+/// control characters ([`check_tag`](crate::check_tag)), so no name can
+/// hold the separator, while commas, semicolons and quotes stay theirs.
+pub fn tags_cell(names: &[String]) -> String {
+    names.join("\n")
+}
+
+/// The tag names in a cell, one per line, with LF, CRLF or a lone CR
+/// between them; blank lines are skipped. The names still need
+/// [`check_tags`](crate::check_tags).
+pub fn cell_tags(cell: &str) -> Vec<String> {
+    cell.split(['\r', '\n'])
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;

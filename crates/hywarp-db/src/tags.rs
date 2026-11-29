@@ -7,7 +7,7 @@
 //! `link_tags`, and every version of the link keeps the names it had.
 //! Callers check the user's role in the workspace first.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Change, Db, DbError};
 
@@ -297,6 +297,8 @@ impl Db {
         .fetch_all(&self.pool)
         .await?;
         let mut names = group(rows);
+        // A set, as an export asks for every link of a workspace at once.
+        let ids: HashSet<&i64> = ids.iter().collect();
         names.retain(|id, _| ids.contains(id));
         Ok(names)
     }
