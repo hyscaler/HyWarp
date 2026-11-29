@@ -54,8 +54,8 @@ fn new_link<'a>(
     }
 }
 
-/// An organization with `user` in `role`, made by hand: nothing creates
-/// organizations yet.
+/// An organization with `user` in `role`, inserted directly so the test
+/// needs no owner flow.
 async fn organization(db: &Db, user: &User, role: &'static str) -> i64 {
     let insert: &'static str = format!(
         "INSERT INTO workspaces (kind, name, slug, created_at, updated_at) \
@@ -291,7 +291,6 @@ async fn links() {
             .unwrap();
         assert_eq!((found.len(), total), (0, 0), "{which}");
 
-        // Updates.
         let patch = LinkPatch {
             slug: Some("go"),
             target_url: Some("https://example.com/new"),

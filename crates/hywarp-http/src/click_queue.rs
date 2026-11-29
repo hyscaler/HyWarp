@@ -17,11 +17,9 @@ use tokio::sync::{Mutex, mpsc};
 use crate::Ready;
 use crate::metrics::Metrics;
 
-/// Clicks that can wait for the worker. A queued click is about a hundred
-/// bytes, so the queue costs a hundred kilobytes at most. One worker
-/// records a few hundred clicks a second, so this absorbs a burst of a few
-/// seconds; a longer flood loses the surplus, which statistics can bear and
-/// a redirect must not wait for.
+/// Clicks that can wait for the worker: about a hundred kilobytes of memory,
+/// and a burst of a few seconds at the few hundred clicks a second one worker
+/// records. A longer flood loses the surplus; a redirect never waits.
 pub(crate) const CAPACITY: usize = 1024;
 
 /// A click waiting to be recorded.

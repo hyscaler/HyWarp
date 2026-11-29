@@ -385,7 +385,6 @@ async fn organizations_are_made_renamed_deleted_and_restored() {
             assert_eq!(errors.as_object().unwrap().len(), 1, "{body}: {errors}");
         }
 
-        // Renaming.
         let path = format!("/api/v1/organizations/{org}");
         let renamed = ada
             .call(
