@@ -812,7 +812,7 @@ async fn reset(
         return Err("the two passwords differ; nothing was changed".into());
     }
     let hash = hywarp_auth::check_password_policy(&password)
-        .map_err(|err| format!("the password {err}"))
+        .map_err(|err| format!("password: {err}"))
         .and_then(|()| hywarp_auth::hash_password(&password).map_err(crypto_error))?;
     // From the command line: no signed-in user made the change.
     let change = hywarp_db::Change {

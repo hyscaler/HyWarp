@@ -120,10 +120,13 @@ async fn blocked_hosts() {
             errors["pattern"]
                 .as_str()
                 .unwrap()
-                .starts_with("must be a host name"),
+                .starts_with("Enter a host name"),
             "{errors}"
         );
-        assert_eq!(errors["reason"], "must be 1 to 500 characters");
+        assert_eq!(
+            errors["reason"],
+            "Enter a reason of at most 500 characters."
+        );
         let added = admin
             .call(
                 Method::POST,
@@ -176,10 +179,13 @@ async fn blocked_hosts() {
             let refused = create(&mut bob, mine, json!({"target_url": target})).await;
             let json = problem(&refused, StatusCode::UNPROCESSABLE_ENTITY);
             assert_eq!(
-                json["detail"], "That destination is blocked.",
+                json["detail"], "This destination is blocked. Choose another.",
                 "{which} {target}"
             );
-            assert_eq!(json["errors"]["target_url"], "is blocked");
+            assert_eq!(
+                json["errors"]["target_url"],
+                "This destination is blocked. Choose another."
+            );
         }
         // Other errors come first.
         let both = create(
@@ -210,7 +216,7 @@ async fn blocked_hosts() {
             .await;
         assert_eq!(
             problem(&moved, StatusCode::UNPROCESSABLE_ENTITY)["detail"],
-            "That destination is blocked."
+            "This destination is blocked. Choose another."
         );
         // A change that leaves the target alone is fine.
         let renamed = bob
@@ -407,7 +413,10 @@ async fn takedowns() {
             errors["slug"].as_str().unwrap().starts_with("Use 1 to"),
             "{errors}"
         );
-        assert_eq!(errors["reason"], "must be 1 to 500 characters");
+        assert_eq!(
+            errors["reason"],
+            "Enter a reason of at most 500 characters."
+        );
         let none = admin
             .call(
                 Method::POST,
@@ -417,7 +426,7 @@ async fn takedowns() {
             .await;
         assert_eq!(
             problem(&none, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["slug"],
-            "is not a live link"
+            "No live link has this slug."
         );
 
         let down = admin

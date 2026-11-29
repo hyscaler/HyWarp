@@ -34,11 +34,12 @@ pub(crate) const INVITATION_SECONDS: i64 = 7 * 86_400;
 /// be used to send email in bulk.
 const INVITES_PER_USER: usize = 20;
 
-const TAKEN: &str = "is taken, choose another";
-const NO_ADDRESS: &str = "gives no usable address: choose one (3 to 40 letters, digits or dashes)";
+const TAKEN: &str = "This address is taken. Choose another.";
+const NO_ADDRESS: &str =
+    "This name gives no usable address. Enter an address of 3 to 40 letters, digits or dashes.";
 const LAST_OWNER: &str =
     "An organization needs at least one owner. Make someone else an owner first.";
-const ROLES: &str = "must be owner, admin, member or viewer";
+const ROLES: &str = "Choose owner, admin, member or viewer.";
 
 /// An organization's name and slug, checked.
 pub(crate) struct Checked {

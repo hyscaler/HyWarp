@@ -309,8 +309,11 @@ async fn links_are_checked() {
     .await;
     let errors = &problem(&bad, StatusCode::UNPROCESSABLE_ENTITY)["errors"];
     assert_eq!(errors["slug"], "This slug is reserved. Choose another.");
-    assert_eq!(errors["target_url"], "must start with http:// or https://");
-    assert_eq!(errors["title"], "must be at most 200 characters");
+    assert_eq!(
+        errors["target_url"],
+        "The destination must start with http:// or https://."
+    );
+    assert_eq!(errors["title"], "Use at most 200 characters.");
     // The longest title fits.
     let longest = create(
         &mut ada,
@@ -328,7 +331,7 @@ async fn links_are_checked() {
     .await;
     assert_eq!(
         problem(&own, StatusCode::UNPROCESSABLE_ENTITY)["errors"]["target_url"],
-        "must not point at this service"
+        "The destination cannot point at this service. Use the address it leads to."
     );
     let id = link(&mut ada, mine, "ok").await;
     let bad = ada
@@ -681,7 +684,8 @@ async fn the_short_host_only_redirects() {
         let answer = create(&mut ada, mine, json!({"target_url": target})).await;
         let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
-            json["errors"]["target_url"], "must not point at this service",
+            json["errors"]["target_url"],
+            "The destination cannot point at this service. Use the address it leads to.",
             "{target}"
         );
     }
@@ -1031,7 +1035,7 @@ async fn links_expire_and_are_disabled() {
         )
         .await;
         let json = problem(&answer, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(json["errors"]["expires_at"], "must be in the future");
+        assert_eq!(json["errors"]["expires_at"], "Choose a time in the future.");
     }
     let made = create(
         &mut ada,
@@ -1122,7 +1126,7 @@ async fn links_expire_and_are_disabled() {
         )
         .await;
     let json = problem(&past, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(json["errors"]["expires_at"], "must be in the future");
+    assert_eq!(json["errors"]["expires_at"], "Choose a time in the future.");
     let extended = ada
         .call(
             Method::PATCH,
@@ -1283,7 +1287,7 @@ async fn a_link_has_a_preview_page() {
                 );
                 // A personal workspace is not named to visitors.
                 assert!(!page.contains("Shared in"), "{page}");
-                assert!(page.contains(">Continue</a>"), "{page}");
+                assert!(page.contains(">Continue to this address</a>"), "{page}");
                 assert!(!page.contains("<script"), "{page}");
                 assert!(!page.contains("<b>"), "{page}");
             }

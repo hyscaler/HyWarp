@@ -76,7 +76,7 @@ fn organization_slugs() {
         &"a".repeat(ORGANIZATION_SLUG_MAX + 1),
     ] {
         let err = check_organization_slug(bad).unwrap_err();
-        assert!(err.starts_with("must be 3 to 40"), "{bad}: {err}");
+        assert!(err.starts_with("Use 3 to 40"), "{bad}: {err}");
     }
     assert_eq!(
         check_organization_slug("Admin").unwrap_err(),
@@ -147,15 +147,15 @@ fn targets() {
     let err = |url: &str| check_target(url, &[own]).unwrap_err();
     assert_eq!(
         err(&format!("https://e.com/{}", "a".repeat(TARGET_MAX))),
-        "must be at most 2048 characters"
+        "Use at most 2048 characters."
     );
     // Counted once encoded.
     assert_eq!(
         err(&format!("https://e.com/{}", "é".repeat(TARGET_MAX / 6 + 1))),
-        "must be at most 2048 characters"
+        "Use at most 2048 characters."
     );
     for spaced in ["https://e.com/a b", "https://e.com/\u{7}"] {
-        assert_eq!(err(spaced), "must not contain spaces");
+        assert_eq!(err(spaced), "The destination cannot contain spaces.");
     }
     for scheme in [
         "ftp://e.com",
@@ -166,7 +166,7 @@ fn targets() {
     ] {
         assert_eq!(
             err(scheme),
-            "must start with http:// or https://",
+            "The destination must start with http:// or https://.",
             "{scheme}"
         );
     }
@@ -175,7 +175,10 @@ fn targets() {
         "https://u:p@e.com/",
         "https://@e.com",
     ] {
-        assert_eq!(err(creds), "must not contain a user name or password");
+        assert_eq!(
+            err(creds),
+            "Remove the user name and password from the destination."
+        );
     }
     for host in [
         "https://",
@@ -188,7 +191,7 @@ fn targets() {
     ] {
         assert_eq!(
             err(host),
-            "must have a valid host (an international name in its xn-- form)",
+            "The destination needs a valid host. Write an international name in its xn-- form.",
             "{host}"
         );
     }
@@ -199,14 +202,14 @@ fn targets() {
     ] {
         assert_eq!(
             err(loop_back),
-            "must not point at this service",
+            "The destination cannot point at this service. Use the address it leads to.",
             "{loop_back}"
         );
     }
     // An address on IPv6, as this service's own host.
     assert_eq!(
         check_target("http://[::1]:8080/a", &["[::1]:8080"]).unwrap_err(),
-        "must not point at this service"
+        "The destination cannot point at this service. Use the address it leads to."
     );
 }
 
@@ -220,7 +223,7 @@ fn targets_may_not_point_at_any_own_host() {
     ] {
         assert_eq!(
             check_target(url, &own).unwrap_err(),
-            "must not point at this service",
+            "The destination cannot point at this service. Use the address it leads to.",
             "{url}"
         );
     }
@@ -390,7 +393,7 @@ fn host_patterns() {
         &format!("{long}x"),
     ] {
         let err = check_host_pattern(bad).unwrap_err();
-        assert!(err.starts_with("must be a host name"), "{bad}: {err}");
+        assert!(err.starts_with("Enter a host name"), "{bad}: {err}");
     }
 }
 
@@ -590,7 +593,7 @@ fn tag_names() {
         &"a".repeat(TAG_MAX + 1),
     ] {
         let err = check_tag(bad).unwrap_err();
-        assert!(err.starts_with("must be 1 to 32"), "{bad:?}: {err}");
+        assert!(err.starts_with("Use 1 to 32"), "{bad:?}: {err}");
     }
     assert_eq!(tag_key("ProMo"), "promo");
 }
@@ -607,7 +610,10 @@ fn tag_sets() {
     assert_eq!(check_tags(&ten).unwrap().len(), TAGS_PER_LINK_MAX);
     let mut eleven = ten.clone();
     eleven.push("more".into());
-    assert_eq!(check_tags(&eleven).unwrap_err(), "at most 10 tags per link");
+    assert_eq!(
+        check_tags(&eleven).unwrap_err(),
+        "A link has at most 10 tags."
+    );
     // Repeats do not count twice.
     eleven.push("T0".into());
     assert!(check_tags(&eleven).is_err());

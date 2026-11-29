@@ -6,17 +6,17 @@ use super::*;
 fn password_policy() {
     assert_eq!(
         check_password_policy("short"),
-        Err("must be at least 12 characters".into())
+        Err("Use at least 12 characters.".into())
     );
     assert_eq!(check_password_policy("twelve chars"), Ok(()));
     // Characters, not bytes.
     assert_eq!(
         check_password_policy("ééééééééééé"),
-        Err("must be at least 12 characters".into())
+        Err("Use at least 12 characters.".into())
     );
     assert_eq!(
         check_password_policy(&"x".repeat(257)),
-        Err("must be at most 256 characters".into())
+        Err("Use at most 256 characters.".into())
     );
 }
 
