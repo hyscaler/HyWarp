@@ -53,7 +53,8 @@ export function DeletedUsers() {
                     disabled={restore.isPending}
                     onClick={() =>
                       restore.mutate(user.id, {
-                        onSuccess: () => toast.success(`${user.name} is back.`),
+                        onSuccess: () =>
+                          toast.success(`${user.name} is restored.`),
                         onError: handleServerError,
                       })
                     }

@@ -97,7 +97,7 @@ export function BlockHostDialog({
                     />
                   </FormControl>
                   <FormDescription>
-                    International names in their xn-- form.
+                    Write international names in their xn-- form.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -112,7 +112,7 @@ export function BlockHostDialog({
                   <FormControl>
                     <Input autoComplete='off' {...field} />
                   </FormControl>
-                  <FormDescription>For other admins.</FormDescription>
+                  <FormDescription>Shown to other admins.</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

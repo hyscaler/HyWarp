@@ -146,7 +146,9 @@ export function MembersSection({
           handleConfirm={() =>
             removeMember.mutate(removing.user_id, {
               onSuccess: () => {
-                toast.success(leaving ? 'You left.' : 'Member removed.')
+                toast.success(
+                  leaving ? 'You left the organization.' : 'Member removed.'
+                )
                 setRemoving(null)
                 if (leaving) navigate({ to: '/organizations' })
               },

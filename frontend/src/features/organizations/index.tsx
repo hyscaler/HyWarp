@@ -138,7 +138,7 @@ export function Organizations() {
                           onClick={() =>
                             restore.mutate(org.id, {
                               onSuccess: () =>
-                                toast.success(`${org.name} is back.`),
+                                toast.success(`${org.name} is restored.`),
                               onError: (error) =>
                                 hasStatus(error, 409)
                                   ? toast.error(

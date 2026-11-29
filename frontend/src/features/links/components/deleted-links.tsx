@@ -64,7 +64,8 @@ export function DeletedLinks({
                     disabled={restore.isPending}
                     onClick={() =>
                       restore.mutate(link.id, {
-                        onSuccess: () => toast.success(`${link.slug} is back.`),
+                        onSuccess: () =>
+                          toast.success(`${link.slug} is restored.`),
                         onError: (error) =>
                           hasStatus(error, 409)
                             ? toast.error(

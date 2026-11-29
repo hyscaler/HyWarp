@@ -134,7 +134,7 @@ export function SettingsTokens() {
             <TableBody>
               {data?.items.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5}>No tokens.</TableCell>
+                  <TableCell colSpan={5}>No tokens yet.</TableCell>
                 </TableRow>
               )}
               {data?.items.map((token) => (

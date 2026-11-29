@@ -29,7 +29,7 @@ export function Otp() {
         </CardContent>
         <CardFooter>
           <p className='text-sm text-muted-foreground'>
-            Lost access to your app?{' '}
+            Cannot get a code?{' '}
             <Link
               to='/sign-in'
               search={{ redirect }}
