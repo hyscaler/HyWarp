@@ -23,8 +23,8 @@ export default mergeConfig(
           'lcov',
         ],
         include: ['src/**/*.{ts,tsx}'],
-        // Left out of coverage: shadcn/ui primitives (vendored, never edited
-        // by hand), the generated route tree, route files, presentational
+        // Left out of coverage: shadcn/ui primitives (vendored, edited only
+        // for focus, size and contrast), the generated route tree, route files, presentational
         // pages and components that only compose primitives, constants, and
         // the app entry point. Logic lives in api, lib, stores and hooks,
         // which are held to 100% below.

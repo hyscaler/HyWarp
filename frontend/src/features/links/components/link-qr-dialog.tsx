@@ -37,6 +37,8 @@ export function LinkQrDialog({
           <img
             src={url}
             alt={`QR code for ${link.short_url}`}
+            width={256}
+            height={256}
             className='mx-auto aspect-square w-full max-w-64 rounded border bg-white'
             onError={() => setFailed(true)}
           />
