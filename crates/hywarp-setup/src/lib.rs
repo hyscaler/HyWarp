@@ -7,7 +7,7 @@
 //!
 //! Install connects, migrates and creates the first admin before it writes
 //! `.env`, so a failure at any point leaves no configuration behind and the
-//! wizard simply starts again.
+//! wizard starts again.
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
