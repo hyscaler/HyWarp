@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-29: Contrast colours, status icons, touch targets
+
+- The owner approved the proposed palette changes ([ADR 0007](docs/adr/0007-frontend.md), amendment of 2026-11-29): control borders reach 3:1 (light 3.12:1, dark 3.14:1), the light focus ring 3.44:1 on a highlighted menu item, light muted text 4.66:1 on the muted surface. Control fills keep their old tint through a new `--input-fill` token
+- Link statuses show an icon beside the label (a clock for Expired, a pause for Disabled, and one each for the others), so Expired and Disabled no longer differ by text alone
+- Buttons are at least 44 px tall (icon buttons 44 px wide) on touch screens, set once in the shared button component; they stay 36 px with a mouse
+- The security contact is security@hywarp.com
+
 ## 2026-11-29: Wording pass on the text people read
 
 - Server field messages are whole sentences in the form of the slug ones: the destination ("The destination must start with http:// or https://."), title, expiry ("Choose a time in the future."), tags, hosts, organization addresses and roles, passwords, token expiry and the setup wizard. The meaning, limits and security properties are unchanged; no message says more than before

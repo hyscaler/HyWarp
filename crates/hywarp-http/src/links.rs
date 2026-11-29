@@ -854,7 +854,7 @@ macro_rules! page_style {
     () => {
         "\
         :root{color-scheme:light dark;--bg:oklch(0.97 0.001 106.424);--fg:oklch(0.147 0.004 49.25);\
-        --muted:oklch(0.553 0.013 58.071);--card:oklch(1 0 0);\
+        --muted:oklch(0.54 0.013 58.071);--card:oklch(1 0 0);\
         --border:oklch(0.923 0.003 48.717);--primary:oklch(0.5 0.1 58);\
         --on-primary:oklch(0.985 0.001 106.423)}\
         @media (prefers-color-scheme:dark){:root{--bg:oklch(0.147 0.004 49.25);\

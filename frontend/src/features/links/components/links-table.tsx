@@ -6,7 +6,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { LinkStatus, Page, ShortLink, WorkspaceRole } from '@/api/types'
+import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
 import { formatTimestamp, previewUrl } from '@/lib/format'
 import { canChangeLink } from '@/lib/permissions'
 import { useCurrentUser } from '@/hooks/use-session'
@@ -27,6 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { StatusBadge } from './status-badge'
 
 type Props = {
   page: Page<ShortLink> | undefined
@@ -45,17 +46,6 @@ type Props = {
 }
 
 const COLUMNS = 8
-
-const STATUS_BADGES: Record<
-  LinkStatus,
-  { label: string; variant: 'secondary' | 'outline' | 'destructive' }
-> = {
-  active: { label: 'Active', variant: 'secondary' },
-  expired: { label: 'Expired', variant: 'outline' },
-  disabled: { label: 'Disabled', variant: 'outline' },
-  blocked: { label: 'Blocked', variant: 'destructive' },
-  taken_down: { label: 'Taken down', variant: 'destructive' },
-}
 
 function copy(link: ShortLink, url: string = link.short_url) {
   navigator.clipboard.writeText(url).then(
@@ -156,9 +146,7 @@ export function LinksTable({
             </div>
           </TableCell>
           <TableCell>
-            <Badge variant={STATUS_BADGES[link.status].variant}>
-              {STATUS_BADGES[link.status].label}
-            </Badge>
+            <StatusBadge status={link.status} />
             {link.expires_at !== null && (
               <div className='text-xs text-nowrap text-muted-foreground'>
                 {link.status === 'expired' ? 'Expired ' : 'Expires '}
