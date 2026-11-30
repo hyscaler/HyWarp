@@ -16,6 +16,10 @@ use crate::{ApiError, App, Authed, Body, ClientIp, Ready, SignedIn, cookies, ses
 const LOGIN_TRIES_PER_IP: usize = 20;
 /// Failed logins allowed per account per window.
 const LOGIN_TRIES_PER_EMAIL: usize = 5;
+/// Failed logins of an address or an account in the window after which a
+/// login must carry a CAPTCHA token, when a CAPTCHA is configured
+/// (ADR 0020).
+pub(crate) const LOGIN_CAPTCHA_AFTER: usize = 3;
 /// Wrong TOTP codes allowed per pending session per window.
 const TOTP_TRIES: usize = 5;
 /// Sign-ups allowed per client address per window.
@@ -77,6 +81,39 @@ fn session_cookie(
 pub(crate) struct Login {
     email: String,
     password: String,
+    captcha_token: Option<String>,
+}
+
+/// The CAPTCHA of a login (ADR 0020). A first sign-in is never asked for
+/// one: only an address or an account with `LOGIN_CAPTCHA_AFTER` failed
+/// logins in the window is. A challenge that is not passed counts against
+/// the address like a failed login, so the provider cannot be called
+/// without end.
+async fn login_challenge(
+    app: &App,
+    ready: &Ready,
+    token: Option<&str>,
+    ip: &str,
+    (ip_key, email_key): (&str, &str),
+) -> Result<(), ApiError> {
+    let Some(captcha) = &ready.config.captcha else {
+        return Ok(());
+    };
+    let now = app.now();
+    let failures = {
+        let limiter = app.inner.limiter.lock().await;
+        limiter
+            .count(ip_key, now)
+            .max(limiter.count(email_key, now))
+    };
+    if failures < LOGIN_CAPTCHA_AFTER {
+        return Ok(());
+    }
+    let checked = crate::captcha::check(app, captcha, token, ip).await;
+    if checked.is_err() {
+        app.inner.limiter.lock().await.fail(ip_key, now);
+    }
+    checked
 }
 
 /// `POST /api/v1/auth/login`.
@@ -97,6 +134,8 @@ pub(crate) async fn login(
             .and_then(|()| limiter.check(&email_key, LOGIN_TRIES_PER_EMAIL, now))
             .map_err(ApiError::too_many)?;
     }
+    let token = body.captcha_token.as_deref();
+    login_challenge(&app, &ready, token, &ip, (&ip_key, &email_key)).await?;
     let found = ready.db.credentials_by_email(&email).await?;
     // Unknown users are checked against a dummy hash, so the answer takes
     // the same time and does not reveal which emails exist.
@@ -185,6 +224,7 @@ pub(crate) struct SignUp {
     organization_name: Option<String>,
     organization_slug: Option<String>,
     invitation: Option<String>,
+    captcha_token: Option<String>,
 }
 
 /// `POST /api/v1/auth/sign-up`: a new member account, signed in, with an
@@ -228,6 +268,9 @@ pub(crate) async fn sign_up(
     let Some(answers) = answers.filter(|_| errors.is_empty()) else {
         return Err(ApiError::invalid(errors));
     };
+    // Before any lookup, hash or email. An invitation is no substitute:
+    // a member could invite addresses of their own (ADR 0020).
+    crate::captcha::guard(&app, &ready, body.captcha_token.as_deref(), &ip).await?;
     let invitation = match body.invitation.as_deref() {
         Some(token) => Some(crate::organizations::pending(&ready, token, now).await?),
         None => None,

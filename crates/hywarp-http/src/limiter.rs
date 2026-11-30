@@ -35,10 +35,9 @@ impl Limiter {
         }
     }
 
-    /// `Err(seconds to wait)` when `key` reached `max` failures by `now`.
-    pub fn check(&self, key: &str, max: usize, now: i64) -> Result<(), u64> {
-        let recent: Vec<i64> = self
-            .failures
+    /// The times of `key`'s failures still in the window at `now`.
+    fn recent(&self, key: &str, now: i64) -> Vec<i64> {
+        self.failures
             .get(key)
             .map(|times| {
                 times
@@ -47,7 +46,17 @@ impl Limiter {
                     .filter(|t| now - t < self.window)
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// How many failures `key` has in the window at `now`.
+    pub fn count(&self, key: &str, now: i64) -> usize {
+        self.recent(key, now).len()
+    }
+
+    /// `Err(seconds to wait)` when `key` reached `max` failures by `now`.
+    pub fn check(&self, key: &str, max: usize, now: i64) -> Result<(), u64> {
+        let recent = self.recent(key, now);
         if recent.len() < max {
             return Ok(());
         }
