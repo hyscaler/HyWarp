@@ -2,6 +2,15 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: The workspace switcher and organization settings
+
+- A switcher at the top of the sidebar chooses the workspace the whole dashboard shows, kept per user in the browser; the Organizations list became the Organization page, with General, Members, Invitations, Activity and Danger zone tabs ([ADR 0023](docs/adr/0023-organization-switcher-and-settings.md))
+- Organizations have a description and a logo: PNG, JPEG or WebP by their bytes, 256 KiB at most, stored in the database, served to members only; new `logo` fuzz target
+- Invitations can be sent again (new token, new week, 3 times per invitation in 15 minutes), show how the last send went, and without SMTP hand the link to the inviter, which amends ADR 0012
+- Members and invitations come in pages, members can be searched, and ownership is transferred in one write
+- Audit events carry their workspace and a few words of detail (migration 0014, with a backfill), so Owners and Admins read their organization's own activity, without client addresses
+- The link wizard creates in the switcher's workspace; a link to another workspace switches to it
+
 ## 2026-11-30: A new home page, split sign-in pages and a mark
 
 - The home page at `/` is full width: a dark stone first screen with a short link, its click chart and its QR code drawn in code (a sample on `example.com` names, labelled as one), what a link can do, organizations with a table of the four roles, an example API call, and the two ways in side by side: an account on this server, or hosting HyWarp yourself (GitHub and hywarp.com). It reads the same on every installation and claims only what the product does

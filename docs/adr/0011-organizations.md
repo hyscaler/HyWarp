@@ -1,6 +1,6 @@
 # 0011: Personal workspaces and organizations
 
-- Status: Accepted; built, with the details in [ADR 0012](0012-organization-details.md)
+- Status: Accepted; built, with the details in [ADR 0012](0012-organization-details.md); the switcher, the description and logo, and the transfer of ownership are in [ADR 0023](0023-organization-switcher-and-settings.md)
 - Date: 2026-11-27
 
 ## Context

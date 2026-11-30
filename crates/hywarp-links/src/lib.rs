@@ -51,6 +51,7 @@ pub const RESERVED: &[&str] = &[
     "login",
     "logout",
     "metrics",
+    "organization",
     "organizations",
     "orgs",
     "otp",

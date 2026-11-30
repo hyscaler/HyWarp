@@ -92,12 +92,7 @@ export const organizationsApi = {
     api.post<Invitation>(`${base(id)}/invitations/${invitationId}/resend`),
   revokeInvitation: (id: number, invitationId: number) =>
     api.delete<void>(`${base(id)}/invitations/${invitationId}`),
-  activity: (
-    id: number,
-    page: number,
-    perPage: number,
-    signal?: AbortSignal
-  ) =>
+  activity: (id: number, page: number, perPage: number, signal?: AbortSignal) =>
     api.get<Page<Activity>>(
       `${base(id)}/activity?${pageParams(page, perPage).toString()}`,
       signal

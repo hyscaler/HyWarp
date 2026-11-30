@@ -48,7 +48,7 @@ const PHRASES: Record<string, Phrase> = {
 export function describeActivity(
   event: Pick<Activity, 'action' | 'detail'>
 ): string {
-  return Object.hasOwn(PHRASES, event.action)
+  return Object.prototype.hasOwnProperty.call(PHRASES, event.action)
     ? PHRASES[event.action](event.detail || null)
     : event.action
 }

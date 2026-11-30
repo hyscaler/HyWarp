@@ -1,6 +1,6 @@
 # 0012: Organization details
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR 0023](0023-organization-switcher-and-settings.md): invitations can be sent again, and work without SMTP by a link shown once to the inviter
 - Date: 2026-11-28
 
 ## Context

@@ -758,6 +758,20 @@ async fn resending_counts_as_inviting() {
         let email = format!("guest{n}@example.com");
         ids.push(id_of(&invite(&mut owner, org, &email, "viewer").await));
     }
+    // The list comes in pages, newest first.
+    let page = owner
+        .call(
+            Method::GET,
+            &at(org, "/invitations?page=2&per_page=5"),
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(
+        (&page["items"][0]["email"], &page["total"], &page["page"]),
+        (&json!("guest12@example.com"), &json!(18), &json!(2))
+    );
+    assert_eq!(page["items"].as_array().unwrap().len(), 5);
     let resend = |id: i64| at(org, &format!("/invitations/{id}/resend"));
     for id in [ids[0], ids[1]] {
         let answer = owner.call(Method::POST, &resend(id), None).await;

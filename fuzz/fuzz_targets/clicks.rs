@@ -12,10 +12,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let (own, referrer) = text.split_once('\n').unwrap_or(("hywarp.example", text));
     if let Some(host) = hywarp_links::referrer_host(referrer, own) {
-        assert!(
-            !host.is_empty() && host.len() <= hywarp_links::HOST_MAX,
-            "{host:?}"
-        );
+        assert!(!host.is_empty() && host.len() <= hywarp_links::HOST_MAX, "{host:?}");
         assert!(
             host.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.'),
@@ -28,8 +25,8 @@ fuzz_target!(|data: &[u8]| {
         );
     }
     let _ = hywarp_links::is_bot(text);
-    let day = data.iter().fold(0i64, |acc, byte| {
-        acc.wrapping_mul(257).wrapping_add(i64::from(*byte))
-    });
+    let day = data
+        .iter()
+        .fold(0i64, |acc, byte| acc.wrapping_mul(257).wrapping_add(i64::from(*byte)));
     let _ = hywarp_links::day_label(day);
 });

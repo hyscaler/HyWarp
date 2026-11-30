@@ -6,7 +6,7 @@ import {
   problemResponse,
   wrapperFor,
 } from '@/test/helpers'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Workspace } from '@/api/types'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -36,6 +36,8 @@ function signedIn(items: Workspace[] = [personal, acme]) {
 }
 
 afterEach(() => {
+  // Hooks still mounted would choose again when the store is emptied.
+  cleanup()
   localStorage.clear()
   useWorkspaceStore.getState().reload()
 })

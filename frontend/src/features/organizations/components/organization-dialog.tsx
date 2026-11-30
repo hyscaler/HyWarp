@@ -6,6 +6,7 @@ import { applyFieldErrors } from '@/lib/form-errors'
 import { handleServerError } from '@/lib/handle-server-error'
 import { type OrganizationValues, organizationSchema } from '@/lib/validation'
 import { useCreateOrganization } from '@/hooks/use-organizations'
+import { useWorkspace } from '@/hooks/use-workspace'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,10 +29,11 @@ import { Input } from '@/components/ui/input'
 
 const FIELDS = ['name', 'slug'] as const
 
-/** Creates an organization the user owns, then opens its settings. */
+/** Creates an organization the user owns, switches to it and opens its members. */
 export function OrganizationDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const create = useCreateOrganization()
+  const { select } = useWorkspace()
   const form = useForm<OrganizationValues>({
     resolver: zodResolver(organizationSchema),
     defaultValues: { name: '', slug: '' },
@@ -44,10 +46,8 @@ export function OrganizationDialog({ onClose }: { onClose: () => void }) {
         onSuccess: (made) => {
           toast.success(`${made.name} is ready. Invite its members.`)
           onClose()
-          navigate({
-            to: '/organizations/$id',
-            params: { id: String(made.id) },
-          })
+          select(made.id)
+          navigate({ to: '/organization', search: { tab: 'members' } })
         },
         onError: (error) => {
           if (applyFieldErrors(error, form.setError, FIELDS)) return

@@ -51,6 +51,11 @@ interface Workspace {
   // The caller's role in it; the owner of a personal workspace is 'owner'
   role: WorkspaceRole
   created_at: number
+  // What an organization says about itself; '' when it says nothing
+  description: string
+  // Where members load its logo from, `/api/v1/organizations/{id}/logo?v=...`;
+  // null without one
+  logo: string | null
 }
 
 // A member of an organization, with their account's email and name
@@ -74,6 +79,15 @@ interface Invitation {
   created_at: number
   created_by: number | null
   expires_at: number
+  // When its link last went out; null for invitations older than this field
+  sent_at: number | null
+  // What became of that. By email: 'pending', then 'sent' (the mail server
+  // took it) or 'failed'. 'link': the server sends no email and gave the
+  // link to the inviter
+  send_status: 'pending' | 'sent' | 'failed' | 'link' | null
+  // The invitation's link: only in the answer to creating it or sending it
+  // again, and only when the server sends no email. null everywhere else
+  link: string | null
 }
 
 interface Link {
@@ -230,7 +244,7 @@ Passwords: at least 12 characters, at most 256.
 | DELETE | `/api/v1/me/tokens/{id}` | | `204`, or `404` for no such token of the caller's |
 | GET | `/api/v1/tokens` | | `{"items": ApiToken[]}`: every token in use, for admins |
 | DELETE | `/api/v1/tokens/{id}` | | `204`: an admin revokes anyone's token |
-| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `link.imported`, `tag.created`, `tag.updated`, `tag.deleted`, `tag.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `member.promoted`, `member.owner_appointed`, `organization.ownerless`, `invitation.created`, `invitation.revoked`, `blocked_host.created`, `blocked_host.deleted`, `blocked_host.restored`, `takedown.created`, `takedown.lifted`, `takedown.restored` |
+| GET | `/api/v1/audit?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "ip"}], "total", "page", "per_page"}`, newest first. Actions: `login`, `login.failed`, `logout`, `sign_up`, `password.changed`, `password.reset`, `login.sso`, `totp.enabled`, `totp.disabled`, `token.created`, `token.revoked`, `user.created`, `user.updated`, `user.deleted`, `user.restored`, `setup.completed`, `link.created`, `link.updated`, `link.deleted`, `link.restored`, `link.imported`, `tag.created`, `tag.updated`, `tag.deleted`, `tag.restored`, `organization.created`, `organization.updated`, `organization.deleted`, `organization.restored`, `organization.transferred`, `organization.logo_set`, `organization.logo_removed`, `member.joined`, `member.role_changed`, `member.removed`, `member.left`, `member.promoted`, `member.owner_appointed`, `organization.ownerless`, `invitation.created`, `invitation.resent`, `invitation.revoked`, `blocked_host.created`, `blocked_host.deleted`, `blocked_host.restored`, `takedown.created`, `takedown.lifted`, `takedown.restored` |
 
 ## Workspaces and links
 
@@ -282,16 +296,22 @@ An organization is a workspace with members ([ADR 0011](adr/0011-organizations.m
 | POST | `/api/v1/organizations` | `{"name", "slug"?}` | `201 Workspace`, the caller its Owner. Without a slug one is made from the name. Invalid or a slug taken: `422` with `errors` on `name` or `slug` |
 | GET | `/api/v1/organizations/deleted` | | `{"items": [Workspace & {"deleted_at", "deleted_by"}]}`: deleted organizations the caller is an Owner of, most recently deleted first |
 | GET | `/api/v1/organizations/{id}` | | `Workspace`. Every member |
-| PATCH | `/api/v1/organizations/{id}` | any of `{"name", "slug"}` | `Workspace`. Owners; others `403`. A slug taken: `422` |
+| PATCH | `/api/v1/organizations/{id}` | any of `{"name", "slug", "description"}` | `Workspace`. Admins and owners change the description (one line, at most 280 characters, empty to clear it); only owners the name and the slug, alone or beside a description: others `403`. A slug taken: `422` |
 | DELETE | `/api/v1/organizations/{id}` | | `204`, a soft delete: its links stop redirecting, its slug is free, and it leaves every member's workspace list until restored. Owners |
 | POST | `/api/v1/organizations/{id}/restore` | | `Workspace`. Owners of the deleted organization; not deleted: `404`; its slug was taken since: `409` |
-| GET | `/api/v1/organizations/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "name", "slug"}]}`, oldest first. Admins and owners |
-| GET | `/api/v1/organizations/{id}/members` | | `{"items": Member[]}`, by role from Owner down, then by name. Every member |
+| GET | `/api/v1/organizations/{id}/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "name", "slug", "description", "logo_hash"}]}`, oldest first; `logo_hash` is the SHA-256 of the logo a version had, never its bytes. Admins and owners |
+| PUT | `/api/v1/organizations/{id}/logo` | the bytes of an image, up to 256 KiB | `Workspace`. Admins and owners. The bytes decide what it is: a PNG, JPEG or WebP image is kept, anything else (an SVG, HTML, a larger file) is `422` on `logo`, whatever name or `Content-Type` it came with; more than one byte over the cap is `413` ([ADR 0023](adr/0023-organization-switcher-and-settings.md)) |
+| GET | `/api/v1/organizations/{id}/logo` | | The logo, for every member, as `image/png`, `image/jpeg` or `image/webp` with `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`. No logo: `404` |
+| DELETE | `/api/v1/organizations/{id}/logo` | | `204`. Admins and owners. No logo: `404` |
+| POST | `/api/v1/organizations/{id}/transfer` | `{"user_id"}` | `Workspace`, the caller's role now `admin`: that member becomes Owner and the caller Admin, in one write. Owners. The caller themselves: `422` on `user_id`; not a member: `404`; the member left in the meantime: `409` |
+| GET | `/api/v1/organizations/{id}/activity?page=1&per_page=20` | | `{"items": [{"id", "created_at", "created_by", "created_by_email", "action", "target", "detail"}], "total", "page", "per_page"}`: what happened in this organization, newest first, never another's and never a client address. `detail` is a few words kept with the event (a member's email, a link's slug, a tag's name, the settings changed), null for events older than this field. Actions: the `organization.*`, `member.*`, `invitation.*`, `link.*` and `tag.*` actions of the audit log. Admins and owners |
+| GET | `/api/v1/organizations/{id}/members?q=&page=1&per_page=20` | | `{"items": Member[], "total", "page", "per_page"}`, by role from Owner down, then by name; `q` matches the name or the email without regard to case. Every member |
 | PATCH | `/api/v1/organizations/{id}/members/{user_id}` | `{"role"}` | `Member`. Admins and owners. Only an Owner grants Owner or changes an Owner; the last Owner cannot be demoted: `409` |
 | DELETE | `/api/v1/organizations/{id}/members/{user_id}` | | `204`, a soft removal: their links stay with the organization. Admins and owners remove others (only Owners remove an Owner); every member may remove themselves (leave). The last Owner cannot leave: `409` |
 | GET | `/api/v1/organizations/{id}/members/history` | | `{"items": [{"version", "change", "changed_at", "changed_by", "user_id", "role"}]}`, every membership's versions, oldest first. Admins and owners |
-| GET | `/api/v1/organizations/{id}/invitations` | | `{"items": Invitation[]}`, newest first. Admins and owners |
-| POST | `/api/v1/organizations/{id}/invitations` | `{"email", "role"}` | `201 Invitation`, and an email with a link to `/invite?token=...`, valid for 7 days. Admins and owners, for a role no higher than their own (only Owners invite Owners: `403`). Already a member or invited (and not expired): `409`; invalid: `422`; more than 20 per inviter in 15 minutes: `429`. Without SMTP: `409`, since the link only ever travels by email |
+| GET | `/api/v1/organizations/{id}/invitations?page=1&per_page=20` | | `{"items": Invitation[], "total", "page", "per_page"}`, newest first. Admins and owners |
+| POST | `/api/v1/organizations/{id}/invitations` | `{"email", "role"}` | `201 Invitation`, valid for 7 days. With SMTP an email carries the link to `/invite?token=...` and `send_status` starts as `pending`; without SMTP the answer carries the link once, in `link`, for the inviter to pass on. Admins and owners, for a role no higher than their own (only Owners invite Owners: `403`). Already a member or invited (and not expired): `409`; invalid: `422`; more than 20 per inviter in 15 minutes, resends included: `429` |
+| POST | `/api/v1/organizations/{id}/invitations/{invitation_id}/resend` | | `Invitation`, sent again with a new token and a new 7 days, an expired one too; the link sent before stops working. Without SMTP the new link is in `link`. Admins and owners (an Owner invitation: Owners only). Accepted, revoked or another organization's: `404`; the email joined since, or has a newer pending invitation: `409`; more than 3 times per invitation in 15 minutes, or past the inviter's 20: `429` |
 | DELETE | `/api/v1/organizations/{id}/invitations/{invitation_id}` | | `204`; the link stops working. Admins and owners (an Owner invitation: Owners only) |
 | POST | `/api/v1/invitations/lookup` | `{"token"}` | `{"organization": {"name", "slug"}, "email", "role", "expires_at", "registered"}` without signing in, so the invite page can offer sign-in (`registered: true`) or sign-up. Used, revoked, expired or unknown: `400` |
 | POST | `/api/v1/invitations/accept` | `{"token"}` | `Workspace` of the organization joined. Signed in, with a confirmed email equal to the invited one: otherwise `403` (the invitation stays usable). Used, revoked, expired or unknown: `400`; already a member: `409` |
@@ -299,7 +319,7 @@ An organization is a workspace with members ([ADR 0011](adr/0011-organizations.m
 Rules:
 
 - Organization names: 1 to 100 characters. Slugs: 3 to 40 lower-case letters, digits or `-`, starting and ending with a letter or digit, unique among live workspaces, and not one of the reserved names of link slugs. Sent slugs are lower-cased
-- Invitations are single use, bound to the invited email, and stored only as the SHA-256 of their token; the token is never shown to the inviter
+- Invitations are single use, bound to the invited email, and stored only as the SHA-256 of their token; with SMTP the token is never shown to the inviter, and without SMTP only in the answer to the write that made it
 
 ## Abuse controls (site admins only, `403` otherwise)
 

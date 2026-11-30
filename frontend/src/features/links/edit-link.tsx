@@ -2,6 +2,7 @@ import { getRouteApi } from '@tanstack/react-router'
 import { canChangeLink } from '@/lib/permissions'
 import { useLink, useWorkspaces } from '@/hooks/use-links'
 import { useCurrentUser } from '@/hooks/use-session'
+import { useLinkedWorkspace } from '@/hooks/use-workspace'
 import { LinkPage } from './components/link-page'
 import { LinkWizard } from './components/link-wizard'
 
@@ -17,6 +18,9 @@ export function EditLink({ id }: { id: number }) {
   const workspace = workspaces.data?.items.find(
     (item) => item.id === link.data?.workspace_id
   )
+  // Opening a link of another workspace switches the dashboard to it; a
+  // link the user may not see was never loaded.
+  useLinkedWorkspace(link.data?.workspace_id)
   const loading = link.isPending || workspaces.isPending
 
   let notice: string | null = null
