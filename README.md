@@ -23,6 +23,7 @@ Early development, not yet released. Short links with redirects and click statis
   - PostgreSQL
 - **Accounts**: Argon2id passwords, cookie sessions with CSRF tokens, rate-limited logins, TOTP two-factor sign-in (optional, or required for admins or everyone), admin and member roles, and `hywarp admin reset-password` for recovery
 - **Self sign-up** for visitors, rate-limited, creating member accounts
+- **CAPTCHA**, optional, on sign-up, password reset requests and repeated failed sign-ins: Cloudflare Turnstile, hCaptcha or Google reCAPTCHA
 - **Single sign-on** with any OpenID Connect provider (Google, Microsoft, Keycloak and others)
 - **Email** over SMTP: password reset links, and confirmation of self sign-ups
 - **Records** keep `created_at` and `updated_at` (ADR 0009)

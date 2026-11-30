@@ -50,7 +50,7 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
 - **The short host check** applies only with `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)): on that host every request but `/healthz` and a slug redirect is `404`, so no frontend, API or cookie is ever served there. Other hosts pass untouched
 - **Extractors** do the checks, so a handler cannot forget one: `Authed` (session cookie, sliding expiry, CSRF on unsafe methods, a disabled user is signed out), `Admin` (role), `ClientIp` (`X-Forwarded-For` only with `BEHIND_PROXY=true`), `Body<T>` (JSON whose errors become problem documents)
 - **Errors** are RFC 7807 `application/problem+json`; field errors carry `errors: {field: message}`. Internal errors are logged with detail and answered with a generic `500`
-- **State**: `App` holds the mode (setup or ready) behind a lock, the in-memory rate limiter, and the `Runtime`: the clock and randomness, injected so tests control time and can make randomness fail
+- **State**: `App` holds the mode (setup or ready) behind a lock, the in-memory rate limiter, and the `Runtime`: the clock and randomness, injected so tests control time and can make randomness fail, and point the optional CAPTCHA check (ADR 0020) at a provider of their own
 
 ## Database
 

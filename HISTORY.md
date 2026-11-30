@@ -2,6 +2,16 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: Optional CAPTCHA on the public forms
+
+- [ADR 0020](docs/adr/0020-captcha.md): Cloudflare Turnstile, hCaptcha or Google reCAPTCHA, off unless `CAPTCHA_PROVIDER`, `CAPTCHA_SITE_KEY` and `CAPTCHA_SECRET_KEY` are set. Rate limits count per address, and a bot spread over many addresses could still sign up in bulk
+- Sign-up (with an invitation too) and password reset requests always need a token; a sign-in needs one after 3 failures of its address or account in 15 minutes, counted by the limiter that was there. API tokens and redirects are never challenged
+- reCAPTCHA is v2, the checkbox: pass or fail like the other two, with a challenge a doubted person can solve, and no score threshold to tune
+- The server checks the token before any lookup by email, password hash or email, and fails closed: a provider that cannot be asked means `503`, not an open form
+- The call goes through the HTTP client single sign-on already used, now shared in `outbound.rs`; no new dependency. It is the one opt-in exception to ADR 0002's rule of no run-time dependency but the database
+- The Content Security Policy is unchanged without a CAPTCHA and opens for the one chosen provider with it
+- Found by the tests on the way: serde reads a struct from a JSON array, so `[true]` would have counted as a pass (a verdict must now be an object), and a provider that echoed our secret key in an error code would have put it in the log (only codes from our own list are logged)
+
 ## 2026-11-29: Contrast colours, status icons, touch targets
 
 - The owner approved the proposed palette changes ([ADR 0007](docs/adr/0007-frontend.md), amendment of 2026-11-29): control borders reach 3:1 (light 3.12:1, dark 3.14:1), the light focus ring 3.44:1 on a highlighted menu item, light muted text 4.66:1 on the muted surface. Control fills keep their old tint through a new `--input-fill` token
