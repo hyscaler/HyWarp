@@ -4,8 +4,10 @@
 //! directly: what a slug may be, which target URLs are accepted, and how a
 //! slug is generated from random bytes; what an organization's slug may
 //! be; and which hosts site admins block. [`csv`] reads and writes the CSV
-//! of link imports and exports.
+//! of link imports and exports, and [`agent`] reads a visitor's device,
+//! system and browser from a `User-Agent`.
 
+pub mod agent;
 pub mod csv;
 
 /// Longest slug, in characters.
