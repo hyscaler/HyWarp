@@ -96,6 +96,10 @@ pub struct Workspace {
     pub role: WorkspaceRole,
     /// Unix seconds.
     pub created_at: i64,
+    /// What an organization says about itself; empty when it says nothing.
+    pub description: String,
+    /// The SHA-256 of its logo, in hex; `None` without a logo.
+    pub logo_hash: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -106,6 +110,8 @@ pub(crate) struct WorkspaceRow {
     slug: Option<String>,
     role: String,
     created_at: i64,
+    description: String,
+    logo_hash: Option<String>,
 }
 
 impl From<WorkspaceRow> for Workspace {
@@ -122,6 +128,8 @@ impl From<WorkspaceRow> for Workspace {
             slug: row.slug,
             role: WorkspaceRole::parse(&row.role).unwrap_or(WorkspaceRole::Viewer),
             created_at: row.created_at,
+            description: row.description,
+            logo_hash: row.logo_hash,
         }
     }
 }
@@ -347,7 +355,8 @@ impl Db {
     /// personal one first, then organizations by name.
     pub async fn workspaces(&self, user_id: i64) -> Result<Vec<Workspace>, DbError> {
         sqlx::query_as::<_, WorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at FROM workspaces w \
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, w.logo_hash \
+             FROM workspaces w \
              JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE m.user_id = $1 AND m.deleted_at IS NULL AND w.deleted_at IS NULL \
              ORDER BY CASE WHEN w.kind = 'personal' THEN 0 ELSE 1 END, w.name, w.id",

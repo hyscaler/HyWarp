@@ -20,8 +20,16 @@ export const queryKeys = {
   organization: (id: number) => ['organizations', id] as const,
   organizationMembers: (id: number) =>
     ['organizations', id, 'members'] as const,
-  organizationInvitations: (id: number) =>
-    ['organizations', id, 'invitations'] as const,
+  organizationMembersPage: (
+    id: number,
+    q: string,
+    page: number,
+    perPage: number
+  ) => ['organizations', id, 'members', { q, page, perPage }] as const,
+  organizationInvitations: (id: number, page: number, perPage: number) =>
+    ['organizations', id, 'invitations', { page, perPage }] as const,
+  organizationActivity: (id: number, page: number, perPage: number) =>
+    ['organizations', id, 'activity', { page, perPage }] as const,
   deletedOrganizations: ['organizations', 'deleted'] as const,
   invitation: (token: string) => ['invitations', token] as const,
   links: ['links'] as const,

@@ -110,17 +110,22 @@ async fn member_link(authed: &Authed, id: i64) -> Result<Link, ApiError> {
 
 /// [`member_link`] and the range asked for, while detailed analytics are
 /// on; `404` while they are off, when no click rows are shown.
-async fn detailed(authed: &Authed, id: i64, query: &RangeQuery) -> Result<VisitRange, ApiError> {
+async fn detailed(
+    authed: &Authed,
+    id: i64,
+    query: &RangeQuery,
+) -> Result<(Link, VisitRange), ApiError> {
     let link = member_link(authed, id).await?;
     if !authed.ready.config.analytics.detailed {
         return Err(ApiError::not_found());
     }
     let (from_day, to_day) = range(query, authed.now)?;
-    Ok(VisitRange {
+    let range = VisitRange {
         link_id: link.id,
         from_day,
         to_day,
-    })
+    };
+    Ok((link, range))
 }
 
 fn shares_json(shares: &[Share]) -> Vec<Value> {
@@ -242,7 +247,7 @@ pub(crate) async fn clicks(
         from: query.from,
         to: query.to,
     };
-    let range = detailed(&authed, id, &asked).await?;
+    let (_, range) = detailed(&authed, id, &asked).await?;
     let limit = query.limit.unwrap_or(PAGE).clamp(1, PAGE_MAX);
     let before = query.before.unwrap_or(i64::MAX);
     // One more than asked for tells whether a page follows.
@@ -258,13 +263,14 @@ pub(crate) async fn clicks(
 /// `GET /api/v1/links/{id}/clicks.csv?from=&to=`: the clicks of
 /// [`clicks`] as a CSV download, the newest [`EXPORT_MAX`] of the range,
 /// with times in UTC. Cells that a spreadsheet would run as a formula
-/// start with `'`. The export is written to the audit log.
+/// start with `'`. The export is written to the audit log, in the link's
+/// workspace.
 pub(crate) async fn export(
     authed: Authed,
     Path(id): Path<i64>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Response, ApiError> {
-    let range = detailed(&authed, id, &query).await?;
+    let (link, range) = detailed(&authed, id, &query).await?;
     let found = authed.ready.db.visits(range, i64::MAX, EXPORT_MAX).await?;
     // A byte order mark, so spreadsheets read the file as UTF-8.
     let mut out = String::from("\u{feff}");
@@ -292,7 +298,7 @@ pub(crate) async fn export(
             ],
         );
     }
-    links::record(&authed, "link.clicks_exported", id).await;
+    links::record(&authed, "link.clicks_exported", &link).await;
     // Computed outside the macro, which skips its fields when nothing logs.
     let count = found.len();
     tracing::info!(by = authed.user.id, link_id = id, count, "clicks exported");

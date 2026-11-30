@@ -29,6 +29,7 @@ mod links;
 mod links_csv;
 mod metrics;
 mod mobile_only;
+mod organization_settings;
 mod organizations;
 mod policy;
 mod setup_flow;

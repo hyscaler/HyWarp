@@ -131,6 +131,19 @@ export const organizationSchema = z.object({
   slug: organizationSlugSchema,
 })
 
+export const ORGANIZATION_DESCRIPTION_MAX = 280
+
+/** An organization's settings: its name, address and what it says about itself. */
+export const organizationSettingsSchema = organizationSchema.extend({
+  description: z
+    .string()
+    .trim()
+    .max(
+      ORGANIZATION_DESCRIPTION_MAX,
+      `Use at most ${ORGANIZATION_DESCRIPTION_MAX} characters.`
+    ),
+})
+
 /** The sign-up form: an account, and optionally an organization to own. */
 export const signUpSchema = z
   .object({
@@ -245,6 +258,9 @@ export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
 export type CreateUserValues = z.infer<typeof createUserSchema>
 export type EditUserValues = z.infer<typeof editUserSchema>
 export type OrganizationValues = z.infer<typeof organizationSchema>
+export type OrganizationSettingsValues = z.infer<
+  typeof organizationSettingsSchema
+>
 export type SignUpValues = z.infer<typeof signUpSchema>
 export type InviteValues = z.infer<typeof inviteSchema>
 export type LinkValues = z.infer<typeof linkSchema>

@@ -1,9 +1,12 @@
 import { Link } from '@tanstack/react-router'
 import { APP_NAME } from '@/config/app'
-import { Link2, ShieldCheck, UserCog, Users } from 'lucide-react'
+import { Building2, Link2, ShieldCheck, UserCog, Users } from 'lucide-react'
 import { isAdmin } from '@/stores/auth-store'
 import { formatTimestamp } from '@/lib/format'
+import { workspaceName } from '@/lib/workspaces'
+import { useLinks } from '@/hooks/use-links'
 import { useCurrentUser } from '@/hooks/use-session'
+import { useWorkspace } from '@/hooks/use-workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,6 +21,10 @@ import { Main } from '@/components/layout/main'
 
 export function Dashboard() {
   const user = useCurrentUser()
+  const { current: workspace } = useWorkspace()
+  // One row is enough: only the total is shown.
+  const links = useLinks(workspace?.id, '', '', 1, 1)
+  const name = workspace ? workspaceName(workspace) : 'your workspace'
 
   return (
     <>
@@ -39,12 +46,49 @@ export function Dashboard() {
                 <Link2 className='size-4' /> Links
               </CardTitle>
               <CardDescription>
-                Create short links and manage where they go.
+                Short links in {name}, and where they go.
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className='space-y-3'>
+              <p className='text-sm'>
+                <span className='text-2xl font-bold tabular-nums'>
+                  {links.data ? links.data.total : '...'}
+                </span>{' '}
+                <span className='text-muted-foreground'>
+                  {links.data?.total === 1 ? 'link' : 'links'}
+                </span>
+              </p>
               <Button size='sm' asChild>
                 <Link to='/links'>Open links</Link>
+              </Button>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className='flex items-center gap-2'>
+                <Building2 className='size-4' /> Workspace
+              </CardTitle>
+              <CardDescription>
+                {workspace?.kind === 'organization'
+                  ? `You are working in ${name}. Its members share these links.`
+                  : 'You are working in Personal. Only you see these links.'}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className='space-y-2 text-sm'>
+              {workspace?.kind === 'organization' && (
+                <div className='flex items-center justify-between'>
+                  <span className='text-muted-foreground'>Your role</span>
+                  <Badge variant='secondary' className='capitalize'>
+                    {workspace.role}
+                  </Badge>
+                </div>
+              )}
+              <Button variant='outline' size='sm' asChild>
+                <Link to='/organization'>
+                  {workspace?.kind === 'organization'
+                    ? 'Organization settings'
+                    : 'Create an organization'}
+                </Link>
               </Button>
             </CardContent>
           </Card>

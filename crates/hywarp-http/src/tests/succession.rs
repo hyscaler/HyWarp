@@ -34,6 +34,7 @@ async fn join(world: &World, workspace_id: i64, user: &User, role: WorkspaceRole
             role,
             token_hash: &hash,
             expires_at: START + 86_400,
+            send_status: hywarp_db::SEND_PENDING,
             change: Change {
                 at: START,
                 by: Some(inviter.id),

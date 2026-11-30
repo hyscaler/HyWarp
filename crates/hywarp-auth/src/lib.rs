@@ -104,7 +104,12 @@ pub fn encode_token(bytes: &[u8]) -> String {
 /// The SHA-256 of a token, in hex: what the database keeps, so a leaked
 /// table holds no usable session.
 pub fn token_hash(token: &str) -> String {
-    data_encoding::HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
+    digest_hex(token.as_bytes())
+}
+
+/// The SHA-256 of `bytes`, in hex.
+pub fn digest_hex(bytes: &[u8]) -> String {
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 /// The PKCE `S256` challenge for a verifier (RFC 7636).

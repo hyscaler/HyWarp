@@ -35,6 +35,7 @@ import { Route as InstallationStep5RouteImport } from './routes/installation/ste
 import { Route as AuthenticatedAuditIndexRouteImport } from './routes/_authenticated/audit/index'
 import { Route as AuthenticatedLinksIndexRouteImport } from './routes/_authenticated/links/index'
 import { Route as AuthenticatedLinksNewRouteImport } from './routes/_authenticated/links/new'
+import { Route as AuthenticatedOrganizationIndexRouteImport } from './routes/_authenticated/organization/index'
 import { Route as AuthenticatedOrganizationsIndexRouteImport } from './routes/_authenticated/organizations/index'
 import { Route as AuthenticatedOrganizationsIdRouteImport } from './routes/_authenticated/organizations/$id'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
@@ -179,6 +180,12 @@ const AuthenticatedLinksNewRoute = AuthenticatedLinksNewRouteImport.update({
   path: '/links/new',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOrganizationIndexRoute =
+  AuthenticatedOrganizationIndexRouteImport.update({
+    id: '/organization/',
+    path: '/organization/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedOrganizationsIndexRoute =
   AuthenticatedOrganizationsIndexRouteImport.update({
     id: '/organizations/',
@@ -287,6 +294,7 @@ export interface FileRoutesByFullPath {
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit/': typeof AuthenticatedAuditIndexRoute
   '/links/': typeof AuthenticatedLinksIndexRoute
+  '/organization/': typeof AuthenticatedOrganizationIndexRoute
   '/organizations/': typeof AuthenticatedOrganizationsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
@@ -325,6 +333,7 @@ export interface FileRoutesByTo {
   '/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/audit': typeof AuthenticatedAuditIndexRoute
   '/links': typeof AuthenticatedLinksIndexRoute
+  '/organization': typeof AuthenticatedOrganizationIndexRoute
   '/organizations': typeof AuthenticatedOrganizationsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
@@ -367,6 +376,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/tokens': typeof AuthenticatedSettingsTokensRoute
   '/_authenticated/audit/': typeof AuthenticatedAuditIndexRoute
   '/_authenticated/links/': typeof AuthenticatedLinksIndexRoute
+  '/_authenticated/organization/': typeof AuthenticatedOrganizationIndexRoute
   '/_authenticated/organizations/': typeof AuthenticatedOrganizationsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
@@ -409,6 +419,7 @@ export interface FileRouteTypes {
     | '/settings/tokens'
     | '/audit/'
     | '/links/'
+    | '/organization/'
     | '/organizations/'
     | '/settings/'
     | '/tokens/'
@@ -447,6 +458,7 @@ export interface FileRouteTypes {
     | '/settings/tokens'
     | '/audit'
     | '/links'
+    | '/organization'
     | '/organizations'
     | '/settings'
     | '/tokens'
@@ -488,6 +500,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/tokens'
     | '/_authenticated/audit/'
     | '/_authenticated/links/'
+    | '/_authenticated/organization/'
     | '/_authenticated/organizations/'
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
@@ -701,6 +714,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLinksNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/organization/': {
+      id: '/_authenticated/organization/'
+      path: '/organization'
+      fullPath: '/organization/'
+      preLoaderRoute: typeof AuthenticatedOrganizationIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/organizations/': {
       id: '/_authenticated/organizations/'
       path: '/organizations'
@@ -822,6 +842,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedOrganizationsIdRoute: typeof AuthenticatedOrganizationsIdRoute
   AuthenticatedAuditIndexRoute: typeof AuthenticatedAuditIndexRoute
   AuthenticatedLinksIndexRoute: typeof AuthenticatedLinksIndexRoute
+  AuthenticatedOrganizationIndexRoute: typeof AuthenticatedOrganizationIndexRoute
   AuthenticatedOrganizationsIndexRoute: typeof AuthenticatedOrganizationsIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
@@ -839,6 +860,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedOrganizationsIdRoute: AuthenticatedOrganizationsIdRoute,
   AuthenticatedAuditIndexRoute: AuthenticatedAuditIndexRoute,
   AuthenticatedLinksIndexRoute: AuthenticatedLinksIndexRoute,
+  AuthenticatedOrganizationIndexRoute: AuthenticatedOrganizationIndexRoute,
   AuthenticatedOrganizationsIndexRoute: AuthenticatedOrganizationsIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,

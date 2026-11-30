@@ -700,6 +700,19 @@ pub fn router(app: App) -> Router {
                 .delete(organizations::delete),
         )
         .route("/organizations/{id}/restore", post(organizations::restore))
+        .route(
+            "/organizations/{id}/transfer",
+            post(organizations::transfer),
+        )
+        .route("/organizations/{id}/activity", get(organizations::activity))
+        // Takes an image instead of small JSON, up to its own limit.
+        .route(
+            "/organizations/{id}/logo",
+            get(organizations::logo)
+                .put(organizations::set_logo)
+                .delete(organizations::remove_logo)
+                .layer(DefaultBodyLimit::max(organizations::LOGO_BODY_MAX)),
+        )
         .route("/organizations/{id}/history", get(organizations::history))
         .route("/organizations/{id}/members", get(organizations::members))
         .route(
@@ -717,6 +730,10 @@ pub fn router(app: App) -> Router {
         .route(
             "/organizations/{id}/invitations/{invitation_id}",
             delete(organizations::revoke),
+        )
+        .route(
+            "/organizations/{id}/invitations/{invitation_id}/resend",
+            post(organizations::resend),
         )
         .route("/invitations/lookup", post(organizations::lookup))
         .route("/invitations/accept", post(organizations::accept))

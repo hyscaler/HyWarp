@@ -45,14 +45,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { TagInput } from './tag-input'
 import { WizardSteps } from './wizard-steps'
@@ -73,11 +65,8 @@ const STEP_HINTS: Record<WizardStep, { create: string; edit: string }> = {
 }
 
 type Props = {
-  /** The workspace a new link is created in, or the one the link is in. */
+  /** The workspace chosen in the sidebar: a new link is created in it, and the link edited is in it. */
   workspace: Workspace
-  /** The workspaces a new link can be created in; the choice shows with two or more. */
-  choices?: Workspace[]
-  onWorkspace?: (id: number) => void
   /** The link to edit; a new link without one. */
   link?: ShortLink
   /** The step the address asks for. */
@@ -87,14 +76,7 @@ type Props = {
 }
 
 /** Creates a link, or edits one, a step at a time. */
-export function LinkWizard({
-  workspace,
-  choices = [],
-  onWorkspace,
-  link,
-  asked,
-  onStep,
-}: Props) {
+export function LinkWizard({ workspace, link, asked, onStep }: Props) {
   const navigate = useNavigate()
   const createLink = useCreateLink(workspace.id)
   const updateLink = useUpdateLink()
@@ -247,37 +229,10 @@ export function LinkWizard({
             {step === 1 && (
               <>
                 <div className='space-y-2'>
-                  {choices.length > 1 && onWorkspace ? (
-                    <>
-                      <Label htmlFor='link-workspace'>Workspace</Label>
-                      <Select
-                        value={String(workspace.id)}
-                        onValueChange={(next) => onWorkspace(Number(next))}
-                      >
-                        <SelectTrigger id='link-workspace' className='w-full'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {choices.map((choice) => (
-                            <SelectItem
-                              key={choice.id}
-                              value={String(choice.id)}
-                            >
-                              {workspaceLabel(choice)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <p className='text-sm text-muted-foreground'>
-                        Everyone in the workspace sees the link.
-                      </p>
-                    </>
-                  ) : (
-                    <p className='text-sm'>
-                      <span className='text-muted-foreground'>Workspace: </span>
-                      {workspaceLabel(workspace)}
-                    </p>
-                  )}
+                  <p className='text-sm'>
+                    <span className='text-muted-foreground'>Workspace: </span>
+                    {workspaceLabel(workspace)}
+                  </p>
                 </div>
                 <FormField
                   control={form.control}

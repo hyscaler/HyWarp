@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { queryKeys } from '@/lib/query-keys'
 import {
   useAcceptInvitation,
+  useActivity,
   useCreateOrganization,
   useDeletedOrganizations,
   useDeleteOrganization,
@@ -20,10 +21,14 @@ import {
   useInvite,
   useMembers,
   useOrganization,
+  useRemoveLogo,
   useRemoveMember,
+  useResendInvitation,
   useRestoreOrganization,
   useRevokeInvitation,
+  useSetLogo,
   useSetMemberRole,
+  useTransferOwnership,
   useUpdateOrganization,
 } from './use-organizations'
 
@@ -34,41 +39,75 @@ const org = {
   slug: 'acme',
   role: 'owner',
   created_at: 1,
+  description: '',
+  logo: null,
 }
+const empty = { items: [], total: 0, page: 1, per_page: 20 }
 
 describe('organization queries', () => {
-  it('read an organization, its members, invitations and deleted ones', async () => {
+  it('read an organization, its members, invitations, activity and deleted ones', async () => {
     const fetch = mockFetch(
       jsonResponse(org),
-      jsonResponse({ items: [] }),
-      jsonResponse({ items: [] }),
+      jsonResponse(empty),
+      jsonResponse(empty),
+      jsonResponse(empty),
       jsonResponse({ items: [] })
     )
     const wrapper = wrapperFor(makeQueryClient())
     const one = renderHook(() => useOrganization(5), { wrapper })
     await waitFor(() => expect(one.result.current.isSuccess).toBe(true))
-    const members = renderHook(() => useMembers(5), { wrapper })
+    const members = renderHook(() => useMembers(5, 'ada', 2, 20), { wrapper })
     await waitFor(() => expect(members.result.current.isSuccess).toBe(true))
-    const invitations = renderHook(() => useInvitations(5, true), { wrapper })
+    const invitations = renderHook(() => useInvitations(5, 1, 20, true), {
+      wrapper,
+    })
     await waitFor(() => expect(invitations.result.current.isSuccess).toBe(true))
+    const activity = renderHook(() => useActivity(5, 3, 50, true), { wrapper })
+    await waitFor(() => expect(activity.result.current.isSuccess).toBe(true))
     const deleted = renderHook(() => useDeletedOrganizations(), { wrapper })
     await waitFor(() => expect(deleted.result.current.isSuccess).toBe(true))
     expect(fetch.mock.calls.map((_, i) => callOf(fetch, i).url)).toEqual([
       '/api/v1/organizations/5',
-      '/api/v1/organizations/5/members',
-      '/api/v1/organizations/5/invitations',
+      '/api/v1/organizations/5/members?page=2&per_page=20&q=ada',
+      '/api/v1/organizations/5/invitations?page=1&per_page=20',
+      '/api/v1/organizations/5/activity?page=3&per_page=50',
       '/api/v1/organizations/deleted',
     ])
   })
 
-  it('wait for permission to see invitations', () => {
+  it('wait for permission to see invitations and activity', () => {
     const fetch = mockFetch()
-    const { result } = renderHook(() => useInvitations(5, false), {
-      wrapper: wrapperFor(makeQueryClient()),
+    const wrapper = wrapperFor(makeQueryClient())
+    const invitations = renderHook(() => useInvitations(5, 1, 20, false), {
+      wrapper,
     })
-    expect(result.current.fetchStatus).toBe('idle')
+    const activity = renderHook(() => useActivity(5, 1, 20, false), { wrapper })
+    expect(invitations.result.current.fetchStatus).toBe('idle')
+    expect(activity.result.current.fetchStatus).toBe('idle')
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('look at the invitations again while an email is on its way', async () => {
+    const invitation = { id: 9, email: 'a@example.com', send_status: 'pending' }
+    const fetch = mockFetch(
+      jsonResponse({ ...empty, items: [invitation], total: 1 }),
+      jsonResponse({
+        ...empty,
+        items: [{ ...invitation, send_status: 'sent' }],
+        total: 1,
+      })
+    )
+    const { result } = renderHook(() => useInvitations(5, 1, 20, true), {
+      wrapper: wrapperFor(makeQueryClient()),
+    })
+    await waitFor(
+      () => expect(result.current.data?.items[0]?.send_status).toBe('sent'),
+      { timeout: 5000 }
+    )
+    // Settled: no third look.
+    await new Promise((resolve) => setTimeout(resolve, 2200))
+    expect(fetch).toHaveBeenCalledTimes(2)
+  }, 10_000)
 
   it('look an invitation up once, without retrying a refusal', async () => {
     const fetch = mockFetch(
@@ -99,6 +138,10 @@ describe('organization mutations', () => {
       jsonResponse({ user_id: 2 }),
       noContent(),
       jsonResponse({ id: 9 }, 201),
+      noContent(),
+      jsonResponse(org),
+      jsonResponse({ id: 9 }),
+      jsonResponse(org),
       noContent(),
       jsonResponse(org)
     )
@@ -140,6 +183,22 @@ describe('organization mutations', () => {
       (h) => h.mutateAsync(9)
     )
     await run(useAcceptInvitation, (h) => h.mutateAsync('tok'))
+    await run(
+      () => useResendInvitation(5),
+      (h) => h.mutateAsync(9)
+    )
+    await run(
+      () => useSetLogo(5),
+      (h) => h.mutateAsync(new Blob(['png']))
+    )
+    await run(
+      () => useRemoveLogo(5),
+      (h) => h.mutateAsync()
+    )
+    await run(
+      () => useTransferOwnership(5),
+      (h) => h.mutateAsync(2)
+    )
     expect(
       fetch.mock.calls.map((_, i) => [
         callOf(fetch, i).init.method,
@@ -155,6 +214,10 @@ describe('organization mutations', () => {
       ['POST', '/api/v1/organizations/5/invitations'],
       ['DELETE', '/api/v1/organizations/5/invitations/9'],
       ['POST', '/api/v1/invitations/accept'],
+      ['POST', '/api/v1/organizations/5/invitations/9/resend'],
+      ['PUT', '/api/v1/organizations/5/logo'],
+      ['DELETE', '/api/v1/organizations/5/logo'],
+      ['POST', '/api/v1/organizations/5/transfer'],
     ])
   })
 })

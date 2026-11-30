@@ -201,31 +201,38 @@ pub(crate) async fn delete(
         .delete_user(id, &authed.change())
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let mut events = vec![("user.deleted", format!("user:{id}"))];
+    let mut events = vec![("user.deleted", format!("user:{id}"), None)];
     for (workspace_id, user_id) in &succession.promoted {
         let target = format!("organization:{workspace_id}:user:{user_id}");
-        events.push(("member.promoted", target));
+        events.push(("member.promoted", target, Some(*workspace_id)));
     }
     for workspace_id in &succession.deleted {
         events.push((
             "organization.deleted",
             format!("organization:{workspace_id}"),
+            Some(*workspace_id),
         ));
     }
     for workspace_id in &succession.ownerless {
         events.push((
             "organization.ownerless",
             format!("organization:{workspace_id}"),
+            Some(*workspace_id),
         ));
     }
-    for (action, target) in &events {
-        crate::audit::record(
+    for (action, target, workspace_id) in &events {
+        let scope = workspace_id.map(|workspace_id| crate::audit::Scope {
+            workspace_id,
+            detail: None,
+        });
+        crate::audit::write(
             &authed.ready,
             authed.now,
             Some(&authed.user),
             action,
             Some(target),
             &authed.ip.0,
+            scope,
         )
         .await;
     }

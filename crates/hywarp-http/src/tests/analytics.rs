@@ -1006,6 +1006,18 @@ async fn clicks_are_exported_as_csv() {
         .collect();
     assert_eq!(exports.len(), 2, "{audit}");
     assert_eq!(exports[0]["target"], format!("link:{id}"));
+    // In the link's workspace, so its Owners and Admins see it too.
+    assert_eq!(
+        world
+            .t
+            .db
+            .text_for_tests(
+                "SELECT CAST(workspace_id AS TEXT) || ' ' || detail FROM audit_events \
+                 WHERE action = 'link.clicks_exported' ORDER BY id LIMIT 1"
+            )
+            .await,
+        Some(format!("{} Launch", personal(&mut ada).await))
+    );
     assert_eq!(exports[0]["created_by_email"], "ada@example.com");
 }
 

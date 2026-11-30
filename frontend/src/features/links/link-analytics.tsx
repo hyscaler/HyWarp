@@ -10,6 +10,7 @@ import {
   utcToday,
 } from '@/lib/analytics'
 import { useLinkAnalytics } from '@/hooks/use-links'
+import { useLinkedWorkspace } from '@/hooks/use-workspace'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -61,6 +62,9 @@ export function LinkAnalytics({ id }: { id: number }) {
   const problem = rangeProblem(range)
   const analytics = useLinkAnalytics(id, problem ? null : range)
   const data = analytics.data
+  // Opening a link of another workspace switches the dashboard to it; a
+  // link the user may not see was never loaded.
+  useLinkedWorkspace(data?.workspace_id)
   const detail = data?.detail ?? null
   const people = data ? data.range_clicks - data.range_bots : 0
 
@@ -79,8 +83,8 @@ export function LinkAnalytics({ id }: { id: number }) {
       />
       {analytics.isError && (
         <p role='alert' className='text-sm'>
-          The analytics could not be loaded. The link may have been deleted, or
-          you may not be a member of its workspace.
+          This link could not be loaded. It may have been deleted, or you may
+          not be a member of its workspace.
         </p>
       )}
       {!problem && analytics.isPending && (

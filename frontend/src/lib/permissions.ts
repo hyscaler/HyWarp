@@ -45,6 +45,11 @@ export function canManageOrganization(role: WorkspaceRole): boolean {
   return role === 'owner'
 }
 
+/** Whether this role changes the description and logo, and reads the activity: Admins and Owners. */
+export function canEditProfile(role: WorkspaceRole): boolean {
+  return RANK[role] >= RANK.admin
+}
+
 /** Whether this role manages members and invitations: Admins and Owners. */
 export function canManageMembers(role: WorkspaceRole): boolean {
   return RANK[role] >= RANK.admin
