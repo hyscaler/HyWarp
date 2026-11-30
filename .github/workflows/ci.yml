@@ -103,7 +103,10 @@ jobs:
           path: frontend/dist/
           retention-days: 7
 
+  # Both need the frontend build: without it the binary embeds a notice
+  # page, and the asset code that compresses and serves files goes untested.
   coverage:
+    needs: [frontend]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -118,6 +121,10 @@ jobs:
       HYWARP_TEST_POSTGRES_URL: postgres://hywarp:test-only@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
       - run: rustup component add llvm-tools-preview
       - run: cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
       # 100% of lines, regions and functions (ADR 0006). The exclusions are
@@ -127,31 +134,33 @@ jobs:
           --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$'
           --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100
           --lcov --output-path lcov.info
-      - run: cargo llvm-cov report --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$' --summary-only
+      - if: always()
+        run: cargo llvm-cov report --ignore-filename-regex '/tests/|/tests\.rs$|/testkit\.rs$|/tty\.rs$' --summary-only
       - uses: actions/upload-artifact@v4
         with:
           name: lcov
           path: lcov.info
           retention-days: 7
 
+  # On SQLite alone, as docs/TESTING.md explains, and in 24 shards: before
+  # the first release every mutant is tested, far more than one runner
+  # gets through in its time limit.
   mutants:
+    needs: [frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: hywarp
-          POSTGRES_PASSWORD: test-only
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U hywarp" --health-interval 5s --health-timeout 5s --health-retries 30
-    env:
-      HYWARP_TEST_POSTGRES_URL: postgres://hywarp:test-only@localhost:5432/postgres
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
       - run: cargo install --locked "cargo-mutants@$CARGO_MUTANTS_VERSION"
       # The changes since the previous release tag; before the first release
       # this diffs against the empty tree, so it mutates everything.
@@ -159,11 +168,11 @@ jobs:
           previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${GITHUB_SHA}^" 2>/dev/null || git hash-object -t tree /dev/null)"
           git diff "$previous" HEAD > tag.diff
       # No surviving mutants in changed code.
-      - run: cargo mutants --workspace --in-place --in-diff tag.diff --no-shuffle
+      - run: cargo mutants --workspace --in-place --in-diff tag.diff --no-shuffle --shard ${{ matrix.shard }}/24
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: mutants-out
+          name: mutants-out-${{ matrix.shard }}
           path: mutants.out/
 
   fuzz:
@@ -195,7 +204,7 @@ jobs:
       - run: rustup component add clippy
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # SQLite only: the database servers run in Linux containers.
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   package:
     needs: [frontend]

@@ -8,14 +8,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs them only for tags. Push a `tes
 
 | Gate | Command | Bar |
 | --- | --- | --- |
-| Rust tests | `cargo test --workspace` | All pass, on SQLite and every supported database server |
+| Rust tests | `cargo test --workspace` | All pass, on SQLite and every supported database server; CI also runs them and clippy on macOS and Windows, on SQLite |
 | Coverage | `cargo llvm-cov --workspace --ignore-filename-regex '/tests/\|/tests\.rs$\|/testkit\.rs$\|/tty\.rs$' --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100` | 100% of lines, regions and functions |
 | Mutation | `env -u CARGO_TARGET_DIR -u HYWARP_TEST_POSTGRES_URL cargo mutants --workspace --in-diff <diff>` | No surviving mutant in changed code |
 | Fuzzing | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=60` | No crash; CI runs each target for a minute |
 | Frontend | `cd frontend && npm run lint && npm run typecheck && npm run test:coverage` | 100% of `src/api`, `src/lib`, `src/stores`, `src/hooks` |
 | Lints | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `scripts/check-spdx.sh` | Clean |
 | Supply chain | `cargo deny check`, `cargo audit`, `cargo vet`, gitleaks | Clean |
-| Release | `scripts/package.sh` and `scripts/smoke-test.sh` | The archive installs, sets up and serves |
+| Release | `scripts/package.sh` and `scripts/smoke-test.sh --boot` | The archive installs, sets up and serves, also when the system starts it at boot; CI checks one archive each on Linux, macOS and Windows |
 
 Mutation testing builds each job in its own copy of the tree under `TMPDIR` (in RAM after `scripts/ram-target.sh`), so `CARGO_TARGET_DIR` must be unset for it: with one shared target folder, parallel jobs overwrite each other's builds and a job can test another mutant. It runs on SQLite alone, since every mutant runs the whole suite and each PostgreSQL test makes a database; the PostgreSQL paths are held by the tests and the coverage run. `.cargo/mutants.toml` leaves out the test helpers (`testkit.rs`), as the coverage gate does.
 
