@@ -209,6 +209,11 @@ export interface ShortLink {
   expires_at: number | null
   /** Switched off by hand: it answers 410 like an expired link. */
   disabled: boolean
+  /**
+   * Only phones and tablets are redirected; other visitors get the QR code
+   * of the short link (ADR 0021).
+   */
+  mobile_only: boolean
   /** Worked out by the server: disabled wins over expired. */
   status: LinkStatus
   /** Clicks counted so far. */
@@ -259,6 +264,7 @@ export interface LinkVersion {
   title: string
   expires_at: number | null
   disabled: boolean
+  mobile_only: boolean
   tags: string[]
 }
 
@@ -285,6 +291,8 @@ export interface CreateLinkInput {
   /** Must be in the future; `null` (when updating) clears it. */
   expires_at?: number | null
   disabled?: boolean
+  /** Redirect only phones and tablets (ADR 0021). */
+  mobile_only?: boolean
   /** Tag names; unknown ones are created. Replaces the tags when updating. */
   tags?: string[]
 }
