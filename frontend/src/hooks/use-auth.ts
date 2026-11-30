@@ -1,13 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { authApi, isMfaRequired } from '@/api/auth'
+import { type LoginInput, authApi, isMfaRequired } from '@/api/auth'
 import type { LoginResult, Session } from '@/api/types'
 import { clearSession, storeSession } from '@/lib/queries'
 
 export function useLogin() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { email: string; password: string }) =>
-      authApi.login(input.email, input.password),
+    mutationFn: (input: LoginInput) => authApi.login(input),
     onSuccess: (result: LoginResult) => {
       if (!isMfaRequired(result)) storeSession(queryClient, result)
     },

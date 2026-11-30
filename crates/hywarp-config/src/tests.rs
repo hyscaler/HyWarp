@@ -581,3 +581,187 @@ fn short_url() {
         "SHORT_URL must be a scheme, a host and an optional port, with no path."
     );
 }
+
+fn captcha_env(pairs: &[(&str, &str)]) -> Result<Option<Captcha>, ConfigError> {
+    let dir = home();
+    let mut all = vec![("DATABASE_URL", "sqlite://a.db")];
+    all.extend_from_slice(pairs);
+    load(dir.path(), &env(&all)).map(|config| config.unwrap().captcha)
+}
+
+const CAPTCHA: [(&str, &str); 3] = [
+    ("CAPTCHA_PROVIDER", "turnstile"),
+    ("CAPTCHA_SITE_KEY", "aaaa-bbbb_cc.1"),
+    ("CAPTCHA_SECRET_KEY", "  s3cret "),
+];
+
+#[test]
+fn captcha_is_off_unless_configured() {
+    assert_eq!(captcha_env(&[]), Ok(None));
+    // Empty values count as unset, as everywhere else.
+    assert_eq!(
+        captcha_env(&[
+            ("CAPTCHA_PROVIDER", ""),
+            ("CAPTCHA_SITE_KEY", " "),
+            ("CAPTCHA_SECRET_KEY", ""),
+            ("CAPTCHA_SEND_CLIENT_IP", ""),
+        ]),
+        Ok(None)
+    );
+}
+
+#[test]
+fn captcha_settings() {
+    let captcha = captcha_env(&CAPTCHA).unwrap().unwrap();
+    assert_eq!(captcha.provider, CaptchaProvider::Turnstile);
+    assert_eq!(captcha.site_key, "aaaa-bbbb_cc.1");
+    assert_eq!(captcha.secret_key.expose(), "s3cret");
+    assert!(!captcha.send_client_ip);
+    // The secret is not in what a debug print shows.
+    let shown = format!("{captcha:?}");
+    assert!(shown.contains("aaaa-bbbb_cc.1"), "{shown}");
+    assert!(!shown.contains("s3cret"), "{shown}");
+
+    for (name, provider) in [
+        ("turnstile", CaptchaProvider::Turnstile),
+        ("hcaptcha", CaptchaProvider::Hcaptcha),
+        ("recaptcha", CaptchaProvider::Recaptcha),
+    ] {
+        let mut pairs = CAPTCHA.to_vec();
+        pairs.extend([
+            ("CAPTCHA_PROVIDER", name),
+            ("CAPTCHA_SEND_CLIENT_IP", "true"),
+        ]);
+        let captcha = captcha_env(&pairs).unwrap().unwrap();
+        assert_eq!(captcha.provider, provider);
+        assert!(captcha.send_client_ip);
+        assert_eq!(provider.as_str(), name);
+        assert_eq!(CaptchaProvider::parse(name), Some(provider));
+    }
+    assert_eq!(CaptchaProvider::parse("Turnstile"), None);
+    assert_eq!(CaptchaProvider::parse(""), None);
+
+    // A site key as long as allowed.
+    let longest = "k".repeat(200);
+    let mut pairs = CAPTCHA.to_vec();
+    pairs.push(("CAPTCHA_SITE_KEY", &longest));
+    assert_eq!(captcha_env(&pairs).unwrap().unwrap().site_key, longest);
+}
+
+#[test]
+fn captcha_settings_that_do_not_start() {
+    let together =
+        "CAPTCHA_PROVIDER goes with CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY, all three or none.";
+    // Any one or two of the three.
+    for kept in [[0, 0], [1, 1], [2, 2], [0, 1], [0, 2], [1, 2]] {
+        let pairs: Vec<_> = kept.iter().map(|n| CAPTCHA[*n]).collect();
+        assert_eq!(
+            captcha_env(&pairs).unwrap_err().to_string(),
+            together,
+            "{kept:?}"
+        );
+    }
+    let too_long = "k".repeat(201);
+    for (key, value, message) in [
+        (
+            "CAPTCHA_PROVIDER",
+            "friendly",
+            "CAPTCHA_PROVIDER must be turnstile, hcaptcha or recaptcha.",
+        ),
+        (
+            "CAPTCHA_SITE_KEY",
+            "key\"><script>",
+            "CAPTCHA_SITE_KEY must be the provider's site key: letters, digits, '-', '_' and '.', at most 200 characters.",
+        ),
+        (
+            "CAPTCHA_SITE_KEY",
+            too_long.as_str(),
+            "CAPTCHA_SITE_KEY must be the provider's site key: letters, digits, '-', '_' and '.', at most 200 characters.",
+        ),
+        (
+            "CAPTCHA_SECRET_KEY",
+            "two words",
+            "CAPTCHA_SECRET_KEY must be the provider's secret key, without spaces.",
+        ),
+        (
+            "CAPTCHA_SEND_CLIENT_IP",
+            "maybe",
+            "CAPTCHA_SEND_CLIENT_IP must be true or false.",
+        ),
+    ] {
+        let mut pairs = CAPTCHA.to_vec();
+        pairs.push((key, value));
+        let message_shown = captcha_env(&pairs).unwrap_err().to_string();
+        assert_eq!(message_shown, message);
+        // No message repeats the secret.
+        assert!(!message_shown.contains("s3cret"));
+    }
+    assert_eq!(
+        captcha_env(&[("CAPTCHA_SEND_CLIENT_IP", "true")])
+            .unwrap_err()
+            .to_string(),
+        "CAPTCHA_SEND_CLIENT_IP needs CAPTCHA_PROVIDER, CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY."
+    );
+}
+
+#[test]
+fn captcha_providers() {
+    let hcaptcha: &[&str] = &["https://hcaptcha.com", "https://*.hcaptcha.com"];
+    let none: &[&str] = &[];
+    let facts = [
+        (
+            CaptchaProvider::Turnstile,
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            CaptchaSources {
+                script: &["https://challenges.cloudflare.com"],
+                frame: &["https://challenges.cloudflare.com"],
+                style: none,
+                connect: none,
+            },
+        ),
+        (
+            CaptchaProvider::Hcaptcha,
+            "https://api.hcaptcha.com/siteverify",
+            CaptchaSources {
+                script: hcaptcha,
+                frame: hcaptcha,
+                style: hcaptcha,
+                connect: hcaptcha,
+            },
+        ),
+        (
+            CaptchaProvider::Recaptcha,
+            "https://www.google.com/recaptcha/api/siteverify",
+            CaptchaSources {
+                script: &[
+                    "https://www.google.com/recaptcha/",
+                    "https://www.gstatic.com/recaptcha/",
+                ],
+                frame: &[
+                    "https://www.google.com/recaptcha/",
+                    "https://recaptcha.google.com/recaptcha/",
+                ],
+                style: none,
+                connect: &["https://www.google.com/recaptcha/"],
+            },
+        ),
+    ];
+    assert_eq!(facts.map(|(provider, _, _)| provider), CaptchaProvider::ALL);
+    for (provider, verify_url, sources) in facts {
+        assert_eq!(provider.verify_url(), verify_url);
+        assert_eq!(provider.sources(), sources);
+        // Tokens and the secret travel over TLS only, and every allowed
+        // source is an HTTPS one.
+        assert!(provider.verify_url().starts_with("https://"));
+        for source in [
+            sources.script,
+            sources.frame,
+            sources.style,
+            sources.connect,
+        ]
+        .concat()
+        {
+            assert!(source.starts_with("https://"), "{source}");
+        }
+    }
+}

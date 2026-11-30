@@ -264,10 +264,14 @@ fn config_check() {
         "{}",
         ran.out
     );
+    assert!(ran.out.ends_with("CAPTCHA: off\n"), "{}", ran.out);
     let env = [
         ("DATABASE_URL", db),
         ("LOG_FORMAT", "text"),
         ("BEHIND_PROXY", "true"),
+        ("CAPTCHA_PROVIDER", "hcaptcha"),
+        ("CAPTCHA_SITE_KEY", "10000000-ffff-ffff-ffff-000000000001"),
+        ("CAPTCHA_SECRET_KEY", "s3cr3t-9"),
     ];
     let other = tempfile::tempdir().unwrap();
     let dir_arg = other.path().display().to_string();
@@ -279,6 +283,28 @@ fn config_check() {
     );
     assert!(ran.out.contains("Logs: text"), "{}", ran.out);
     assert!(ran.out.contains("8080 behind a proxy\n"), "{}", ran.out);
+    assert!(
+        ran.out.ends_with(
+            "CAPTCHA: hcaptcha, site key 10000000-ffff-ffff-ffff-000000000001, secret key ***\n"
+        ),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("s3cr3t-9"), "{}", ran.out);
+    // Half a CAPTCHA configuration does not start.
+    let ran = hywarp(
+        dir.path(),
+        &[("DATABASE_URL", db), ("CAPTCHA_PROVIDER", "turnstile")],
+        "",
+        &["config", "check"],
+    );
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            1,
+            "error: CAPTCHA_PROVIDER goes with CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY, all three or none.\n"
+        )
+    );
     let ran = hywarp(
         dir.path(),
         &[("DATABASE_URL", db), ("PORT", "0")],
