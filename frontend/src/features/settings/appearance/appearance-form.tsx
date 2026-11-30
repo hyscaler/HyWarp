@@ -55,7 +55,7 @@ export function AppearanceForm() {
                 className='grid max-w-xl grid-cols-1 gap-6 pt-2 sm:grid-cols-3'
               >
                 <FormItem>
-                  <FormLabel className='[&:has([data-state=checked])>div]:border-primary'>
+                  <FormLabel className='flex-col items-stretch gap-0 [&:has([data-state=checked])>div]:border-primary'>
                     <FormControl>
                       <RadioGroupItem value='light' className='sr-only' />
                     </FormControl>
@@ -81,7 +81,7 @@ export function AppearanceForm() {
                   </FormLabel>
                 </FormItem>
                 <FormItem>
-                  <FormLabel className='[&:has([data-state=checked])>div]:border-primary'>
+                  <FormLabel className='flex-col items-stretch gap-0 [&:has([data-state=checked])>div]:border-primary'>
                     <FormControl>
                       <RadioGroupItem value='dark' className='sr-only' />
                     </FormControl>
@@ -107,12 +107,42 @@ export function AppearanceForm() {
                   </FormLabel>
                 </FormItem>
                 <FormItem>
-                  <FormLabel className='[&:has([data-state=checked])>div]:border-primary'>
+                  <FormLabel className='flex-col items-stretch gap-0 [&:has([data-state=checked])>div]:border-primary'>
                     <FormControl>
                       <RadioGroupItem value='system' className='sr-only' />
                     </FormControl>
-                    <div className='flex h-full items-center justify-center rounded-md border-2 border-muted p-4 text-sm text-muted-foreground hover:border-accent'>
-                      Follows your operating system
+                    <div className='items-center rounded-md border-2 border-muted p-1 hover:border-accent'>
+                      {/* Half light, half dark: the theme follows the system. */}
+                      <div className='grid grid-cols-2 overflow-hidden rounded-sm'>
+                        <div className='space-y-2 bg-[#ecedef] p-2'>
+                          <div className='space-y-2 rounded-md bg-white p-2 shadow-xs'>
+                            <div className='h-2 w-3/4 rounded-lg bg-[#ecedef]' />
+                            <div className='h-2 w-full rounded-lg bg-[#ecedef]' />
+                          </div>
+                          <div className='flex items-center space-x-2 rounded-md bg-white p-2 shadow-xs'>
+                            <div className='h-4 w-4 shrink-0 rounded-full bg-[#ecedef]' />
+                            <div className='h-2 w-full rounded-lg bg-[#ecedef]' />
+                          </div>
+                          <div className='flex items-center space-x-2 rounded-md bg-white p-2 shadow-xs'>
+                            <div className='h-4 w-4 shrink-0 rounded-full bg-[#ecedef]' />
+                            <div className='h-2 w-full rounded-lg bg-[#ecedef]' />
+                          </div>
+                        </div>
+                        <div className='space-y-2 bg-neutral-950 p-2'>
+                          <div className='space-y-2 rounded-md bg-neutral-800 p-2 shadow-xs'>
+                            <div className='h-2 w-3/4 rounded-lg bg-neutral-400' />
+                            <div className='h-2 w-full rounded-lg bg-neutral-400' />
+                          </div>
+                          <div className='flex items-center space-x-2 rounded-md bg-neutral-800 p-2 shadow-xs'>
+                            <div className='h-4 w-4 shrink-0 rounded-full bg-neutral-400' />
+                            <div className='h-2 w-full rounded-lg bg-neutral-400' />
+                          </div>
+                          <div className='flex items-center space-x-2 rounded-md bg-neutral-800 p-2 shadow-xs'>
+                            <div className='h-4 w-4 shrink-0 rounded-full bg-neutral-400' />
+                            <div className='h-2 w-full rounded-lg bg-neutral-400' />
+                          </div>
+                        </div>
+                      </div>
                     </div>
                     <span className='block w-full p-2 text-center font-normal'>
                       System
