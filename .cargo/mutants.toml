@@ -1,7 +1,36 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# cargo mutants settings (docs/TESTING.md). Left out, as they are from the
-# coverage gate (coverage-exclusions.md):
+# cargo mutants settings (docs/TESTING.md). Every exclusion is listed with
+# its reason in coverage-exclusions.md.
+
+# Files left out, as they are from the coverage gate:
 # - test helpers: they are not shipped, and the database helpers mostly run
 #   only against PostgreSQL, which mutation runs skip
 # - tty.rs: reading from a real terminal, which tests do not have
-exclude_globs = ["**/testkit.rs", "crates/hywarp/src/tty.rs"]
+# - the service's windows.rs: only Windows compiles it and mutation testing
+#   runs on Linux, where no test can catch a change to it; the Windows test
+#   run holds it
+exclude_globs = [
+  "**/testkit.rs",
+  "crates/hywarp/src/tty.rs",
+  "crates/hywarp-service/src/windows.rs",
+]
+
+# Mutants that change nothing a test could see.
+exclude_re = [
+  # Argon2::default() is Argon2id, version 19, 19 MiB, 2 passes and 1 lane:
+  # the cost argon2() sets by hand. The `passwords` test pins that cost in
+  # the hash, so the two cannot drift apart unseen.
+  'replace argon2 -> Argon2<.static> with Default::default\(\)$',
+  # 19 / 1024 is 0 KiB, which Params::new refuses, so the cost falls back
+  # to the same defaults.
+  'replace \* with / in argon2$',
+  # A code that is not six digits never equals a generated one, with or
+  # without the early return for it.
+  'replace \|\| with && in totp::verify$',
+]
+
+# A mutant whose tests run into a wait (a server that never comes up, a
+# stop that is never obeyed) fails once that wait ends. The default floor
+# of 20 seconds would cut such a run short and report a timeout, which
+# counts as a failure.
+minimum_test_timeout = 60
