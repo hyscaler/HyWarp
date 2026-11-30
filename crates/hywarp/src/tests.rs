@@ -49,6 +49,56 @@ impl BufRead for Unreadable {
     fn consume(&mut self, _: usize) {}
 }
 
+/// Answers given line by line, then the end of the input. The commands are
+/// run with this rather than [`Lines`], which has its own test: an input
+/// that never ends would keep a wizard asking forever, and a test hanging.
+struct Script(std::vec::IntoIter<String>);
+
+impl Script {
+    fn new(input: &str) -> Script {
+        Script(
+            input
+                .lines()
+                .map(String::from)
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+    }
+}
+
+impl Input for Script {
+    fn line(&mut self) -> io::Result<String> {
+        self.0
+            .next()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
+    }
+
+    fn secret(&mut self) -> io::Result<String> {
+        self.line()
+    }
+}
+
+/// How long a command may run before its test fails. None takes more than
+/// a few seconds; one that never ends (a server that should have refused
+/// to start, a wizard that asks forever) must not hang the tests.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Keeps what a command prints, and panics once that is more than any
+/// command prints: a wizard asking the same question without end.
+struct Capped(Vec<u8>);
+
+impl Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        assert!(self.0.len() < 1 << 20, "the command prints without end");
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Runs `args` in `home` with `env`, `input` as standard input.
 fn hywarp(home: &Path, env: &[(&str, &str)], input: &str, args: &[&str]) -> Ran {
     hywarp_as(home, env, None, input, args)
@@ -87,29 +137,37 @@ fn hywarp_full(
     args: &[&str],
     server: &Path,
 ) -> Ran {
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut lines = Lines(Box::new(Cursor::new(input.as_bytes().to_vec())));
-    let code = run(Context {
-        args: std::iter::once("hywarp")
-            .chain(args.iter().copied())
-            .map(OsString::from)
-            .collect(),
-        env: env
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-        home: home.to_path_buf(),
-        euid,
-        server: (server.to_path_buf(), vec!["start".into()]),
-        input: &mut lines,
-        out: &mut out,
-        err: &mut err,
+    let args: Vec<OsString> = std::iter::once("hywarp")
+        .chain(args.iter().copied())
+        .map(OsString::from)
+        .collect();
+    let env: HashMap<String, String> = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let (home, server) = (home.to_path_buf(), server.to_path_buf());
+    let mut lines = Script::new(input);
+    // On its own thread, so the test can stop waiting for it.
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut out, mut err) = (Capped(Vec::new()), Vec::new());
+        let code = run(Context {
+            args,
+            env,
+            home,
+            euid,
+            server: (server, vec!["start".into()]),
+            input: &mut lines,
+            out: &mut out,
+            err: &mut err,
+        });
+        let _ = done.send(Ran {
+            code,
+            out: String::from_utf8(out.0).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        });
     });
-    Ran {
-        code,
-        out: String::from_utf8(out).unwrap(),
-        err: String::from_utf8(err).unwrap(),
-    }
+    ran.recv_timeout(PATIENCE).expect("the command ends")
 }
 
 #[cfg(unix)]
@@ -568,6 +626,92 @@ async fn reset(t: &TestDb, input: &str, args: &[&str]) -> Ran {
 }
 
 const NEW: &str = "another long password\nanother long password\n";
+
+/// A runtime whose clock jumps to the next timer, so two seconds of
+/// waiting take none.
+fn paused() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap()
+}
+
+/// [`bind`], and how long it took on the runtime's clock. A bind that
+/// never gives up fails the test.
+async fn bound(address: SocketAddr) -> (std::io::Result<tokio::net::TcpListener>, Duration) {
+    let asked = tokio::time::Instant::now();
+    let bound = tokio::time::timeout(Duration::from_secs(60), bind(address)).await;
+    (bound.expect("bind gives up"), asked.elapsed())
+}
+
+#[test]
+fn a_busy_address_is_waited_for() {
+    paused().block_on(async {
+        // Freed after a moment, as by a server that is stopping.
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = taken.local_addr().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            drop(taken);
+        });
+        let (listener, waited) = bound(address).await;
+        assert_eq!(listener.unwrap().local_addr().unwrap(), address);
+        assert_eq!(waited, Duration::from_millis(300));
+    });
+}
+
+#[test]
+fn a_taken_address_is_given_up_after_two_seconds() {
+    paused().block_on(async {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (listener, waited) = bound(taken.local_addr().unwrap()).await;
+        assert_eq!(listener.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+        assert_eq!(waited, Duration::from_secs(2));
+    });
+}
+
+#[test]
+fn an_address_that_can_never_be_bound_fails_at_once() {
+    paused().block_on(async {
+        // Reserved for documentation (RFC 5737): no machine has it.
+        let (listener, waited) = bound("192.0.2.1:8080".parse().unwrap()).await;
+        assert_ne!(listener.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+        assert_eq!(waited, Duration::ZERO);
+    });
+}
+
+#[tokio::test]
+async fn a_running_server_sweeps_expired_sessions() {
+    let t = installed().await;
+    let ada = with_user(&t, "ada@example.com").await;
+    t.db.create_session(&NewSession {
+        token_hash: "hash",
+        user_id: ada.id,
+        csrf_token: "csrf",
+        mfa_pending: false,
+        now: 1,
+        expires_at: 2,
+        ip: "127.0.0.1",
+        user_agent: "test",
+    })
+    .await
+    .unwrap();
+    let config = hywarp_config::load(t.dir.path(), &HashMap::new()).unwrap();
+    let ready = Ready {
+        db: t.db.clone(),
+        config: Arc::new(config.unwrap()),
+    };
+    let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
+    let swept = async {
+        while t.db.session("hash", 0).await.unwrap().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let swept = tokio::time::timeout(Duration::from_secs(10), swept).await;
+    sweeping.abort();
+    assert!(swept.is_ok(), "the expired session is still there");
+}
 
 async fn add_session(t: &TestDb, user_id: i64) {
     t.db.create_session(&NewSession {

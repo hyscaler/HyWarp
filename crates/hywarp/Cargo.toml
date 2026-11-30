@@ -32,6 +32,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 hywarp-db = { workspace = true, features = ["testkit"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
