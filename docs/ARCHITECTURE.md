@@ -11,7 +11,7 @@ The workspace is a stack: each crate depends only on the ones below it.
 | `hywarp-setup` | db, auth, config | The wizard's checks and `install`, shared by the browser and terminal wizards |
 | `hywarp-db` | config | `Db`: every query and both migration sets |
 | `hywarp-auth` | | Argon2id, tokens, TOTP; no I/O |
-| `hywarp-links` | | Short link rules: slugs, reserved names, target URLs, generated slugs, organization slugs, blocked host patterns, UTC times and the CSV reader and writer of link imports and exports; no I/O |
+| `hywarp-links` | | Short link rules: slugs, reserved names, target URLs, generated slugs, organization slugs, blocked host patterns, telling a phone or tablet from other visitors, UTC times and the CSV reader and writer of link imports and exports; no I/O |
 | `hywarp-config` | | `.env` loading, validation and atomic writing |
 | `hywarp-service` | | Lock, pid and stop files, signals, spawning, log rotation and tailing |
 | `hywarp-web` | | `build.rs` embeds `frontend/dist`, gzipped, with ETags |
@@ -43,7 +43,8 @@ Install migrates the chosen database, creates the admin, writes `.env` last and 
 TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check -> router
         /healthz, /readyz
         /api/v1/...      -> extractors -> handler -> Db
-        GET /{slug}      -> 302 to a live link's target (410 when taken down or its host is blocked)
+        GET /{slug}      -> 302 to a live link's target (410 when taken down or its host is blocked;
+                            the QR code of a mobile-only link for anything but a phone or tablet)
         anything else    -> embedded frontend (index.html for app routes)
 ```
 

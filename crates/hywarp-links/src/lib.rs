@@ -366,6 +366,40 @@ pub fn is_bot(user_agent: &str) -> bool {
     agent.is_empty() || MARKERS.iter().any(|marker| agent.contains(marker))
 }
 
+/// Whether a request comes from a phone or tablet, for mobile-only links
+/// (docs/adr/0021-mobile-only-links.md), from two request headers: `hint`
+/// is `Sec-CH-UA-Mobile` and `user_agent` is `User-Agent`. No agent, or
+/// one that [`is_bot`], is never mobile, whatever the hint says: a link
+/// preview fetcher that copies a phone's agent is not sent on. After that
+/// a hint of `?1` settles it. Any other hint settles nothing, since
+/// Android tablets send `?0`, and the agent decides: Android, an iPhone,
+/// iPad or iPod, or a browser that calls itself mobile or a tablet. Only
+/// the first 512 characters of the agent are read. A guess from what the
+/// client says about itself, never an access control.
+pub fn is_mobile(hint: Option<&str>, user_agent: Option<&str>) -> bool {
+    const MARKERS: [&str; 10] = [
+        "android",
+        "iphone",
+        "ipad",
+        "ipod",
+        "mobile",
+        "tablet",
+        "opera mini",
+        "blackberry",
+        "kindle",
+        "silk/",
+    ];
+    let Some(agent) = user_agent.filter(|agent| !is_bot(agent)) else {
+        return false;
+    };
+    if hint.is_some_and(|hint| hint.trim() == "?1") {
+        return true;
+    }
+    let agent: String = agent.chars().take(512).collect();
+    let agent = agent.to_ascii_lowercase();
+    MARKERS.iter().any(|marker| agent.contains(marker))
+}
+
 /// A day number (days since 1970-01-01, UTC) as `YYYY-MM-DD`.
 pub fn day_label(day: i64) -> String {
     // Howard Hinnant's civil-from-days, on days counted from 0000-03-01.

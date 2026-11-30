@@ -49,6 +49,9 @@ export const linksApi = {
       signal
     )
   },
+  /** A live link, for every member of its workspace. */
+  get: (id: number, signal?: AbortSignal) =>
+    api.get<ShortLink>(`/links/${id}`, signal),
   create: (workspaceId: number, input: CreateLinkInput) =>
     api.post<ShortLink>(`/workspaces/${workspaceId}/links`, input),
   update: (id: number, input: UpdateLinkInput) =>

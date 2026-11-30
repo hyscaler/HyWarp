@@ -88,7 +88,7 @@ fn agents_are_classified() {
             agent(Tablet, "Android", "Chrome"),
         ),
         (
-            "Mozilla/5.0 (Windows Phone 10.0; Lumia 950) AppleWebKit/537.36 Safari/537.36",
+            "Mozilla/5.0 (Windows Phone 10.0; Lumia 950) AppleWebKit/537.36 Mobile Safari/537.36",
             agent(Phone, "Windows Phone", "Safari"),
         ),
         (
@@ -116,7 +116,7 @@ fn agents_are_classified() {
             agent(Phone, "iOS", "Edge"),
         ),
         (
-            "Mozilla/5.0 (PlayBook; U; RIM OS 2.1.0) Safari/536.2",
+            "Mozilla/5.0 (PlayBook; U; RIM Tablet OS 2.1.0) Safari/536.2",
             agent(Tablet, OTHER, "Safari"),
         ),
         ("Reader (Kindle/3.0)", agent(Tablet, OTHER, OTHER)),
@@ -124,6 +124,17 @@ fn agents_are_classified() {
         ("SomeApp/1.0 Mobile", agent(Phone, OTHER, OTHER)),
         ("Mozilla/5.0 (X11) Thing/1", agent(Desktop, "Linux", OTHER)),
         ("curl/8.5.0", agent(Other, OTHER, OTHER)),
+        // A crawler that copies a phone's agent is no phone, as for
+        // mobile-only links.
+        (
+            "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X) AppleWebKit/537.36 \
+             Chrome/120.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1)",
+            agent(Other, "Android", "Chrome"),
+        ),
+        (
+            "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/120.0.0.0 Safari/537.36",
+            agent(Desktop, "Linux", "Chrome"),
+        ),
         ("", agent(Other, OTHER, OTHER)),
     ] {
         assert_eq!(classify(header), expected, "{header}");

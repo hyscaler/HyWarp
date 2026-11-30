@@ -236,6 +236,7 @@ async fn links_carry_their_clicks_and_keep_them_when_deleted() {
                 title: "",
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: false,
                 tags: &[],
                 change,
             };

@@ -52,6 +52,14 @@ export function useDeletedLinks(
   })
 }
 
+/** One live link, by its ID. */
+export function useLink(id: number) {
+  return useQuery({
+    queryKey: queryKeys.link(id),
+    queryFn: ({ signal }) => linksApi.get(id, signal),
+  })
+}
+
 export function useLinkHistory(id: number) {
   return useQuery({
     queryKey: queryKeys.linkHistory(id),

@@ -48,12 +48,9 @@ pub struct Agent {
     pub browser: &'static str,
 }
 
-/// Words that name a tablet. An iPad also says `Mobile`, so tablets are
-/// looked for before phones.
-const TABLETS: [&str; 5] = ["ipad", "tablet", "kindle", "silk/", "playbook"];
-
-/// Words that name a phone.
-const PHONES: [&str; 4] = ["mobi", "iphone", "ipod", "windows phone"];
+/// Words by which a phone or tablet ([`crate::is_mobile`]) says it is a
+/// tablet. An iPad also says `Mobile`, so these are looked for first.
+const TABLETS: [&str; 4] = ["ipad", "tablet", "kindle", "silk/"];
 
 /// Operating systems by the word that names them; the first match wins, so
 /// a phone that also says `Linux` or `Mac OS X` is told apart first.
@@ -114,19 +111,26 @@ fn named(agent: &str, names: &[(&str, &'static str)]) -> &'static str {
 
 /// Reads the device, operating system and browser from a `User-Agent`.
 /// Only its first [`USER_AGENT_MAX`] characters are read.
+///
+/// Whether the device is a phone or tablet at all is what
+/// [`crate::is_mobile`] says of the agent, the rule mobile-only links go
+/// by (docs/adr/0021-mobile-only-links.md), so the two never disagree;
+/// here a tablet is then told from a phone. A program is neither.
 pub fn classify(user_agent: &str) -> Agent {
     let agent = capped_user_agent(user_agent).to_ascii_lowercase();
     let says = |words: &[&str]| words.iter().any(|word| agent.contains(word));
     let system = named(&agent, &SYSTEMS);
     // An Android tablet is an Android device that does not say `Mobile`.
-    let device = if says(&TABLETS) || (system == "Android" && !agent.contains("mobi")) {
+    let device = if !crate::is_mobile(None, Some(&agent)) {
+        if DESKTOPS.contains(&system) {
+            Device::Desktop
+        } else {
+            Device::Other
+        }
+    } else if says(&TABLETS) || (system == "Android" && !agent.contains("mobi")) {
         Device::Tablet
-    } else if says(&PHONES) {
-        Device::Phone
-    } else if DESKTOPS.contains(&system) {
-        Device::Desktop
     } else {
-        Device::Other
+        Device::Phone
     };
     Agent {
         device,

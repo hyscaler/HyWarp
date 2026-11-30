@@ -93,6 +93,7 @@ fn link_json(
         "deleted_by": link.deleted_by,
         "expires_at": link.expires_at,
         "disabled": link.disabled_at.is_some(),
+        "mobile_only": link.mobile_only.0,
         "status": status.as_str(),
         "clicks": link.clicks,
         "tags": tags,
@@ -123,6 +124,7 @@ fn version_json(version: &LinkVersion) -> Value {
         "title": version.title,
         "expires_at": version.expires_at,
         "disabled": version.disabled_at.is_some(),
+        "mobile_only": version.mobile_only.0,
         "tags": version.tags.lines().collect::<Vec<_>>(),
     })
 }
@@ -400,6 +402,7 @@ pub(crate) struct Create {
     title: Option<String>,
     expires_at: Option<i64>,
     disabled: Option<bool>,
+    mobile_only: Option<bool>,
     tags: Option<Vec<String>>,
 }
 
@@ -446,6 +449,7 @@ pub(crate) async fn create(
         title: &title,
         expires_at: body.expires_at,
         disabled: body.disabled == Some(true),
+        mobile_only: body.mobile_only == Some(true),
         tags: &tags,
     };
     let (link, created) = insert(&app, &authed, workspace_id, slug, &fresh).await?;
@@ -470,6 +474,7 @@ struct Fresh<'a> {
     title: &'a str,
     expires_at: Option<i64>,
     disabled: bool,
+    mobile_only: bool,
     tags: &'a [String],
 }
 
@@ -497,6 +502,7 @@ async fn insert(
                 title: fresh.title,
                 expires_at: fresh.expires_at,
                 disabled_at: fresh.disabled.then_some(authed.now),
+                mobile_only: fresh.mobile_only,
                 tags: fresh.tags,
                 change: authed.change(),
             })
@@ -531,13 +537,15 @@ pub(crate) struct Update {
     #[serde(default, deserialize_with = "nullable")]
     expires_at: Option<Option<i64>>,
     disabled: Option<bool>,
+    mobile_only: Option<bool>,
     tags: Option<Vec<String>>,
 }
 
 /// `PATCH /api/v1/links/{id}`: by its creator, or an admin or owner. An
 /// empty slug leaves the slug as it is; a `null` `expires_at` clears the
 /// expiry, and one that is sent must be in the future unless it is the
-/// expiry the link has already. `tags` replaces the link's tags: names the
+/// expiry the link has already. `mobile_only` turns the phone and tablet
+/// rule on or off (docs/adr/0021-mobile-only-links.md). `tags` replaces the link's tags: names the
 /// workspace does not have yet are created, and leaving it out keeps them.
 pub(crate) async fn update(
     State(app): State<App>,
@@ -570,6 +578,7 @@ pub(crate) async fn update(
         title: title.as_deref(),
         expires_at: body.expires_at,
         disabled: body.disabled,
+        mobile_only: body.mobile_only,
         tags: tags.as_deref(),
     };
     match authed
@@ -793,19 +802,30 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
             if status != hywarp_links::LinkStatus::Active {
                 return gone();
             }
-            // The preview shows where the link goes and counts nothing; a
-            // taken-down or blocked link has none (answered above).
-            if preview {
-                return preview_page(&found);
-            }
-            app.inner.metrics.lock().await.redirected();
-            // A `HEAD` asks what a `GET` would answer; nobody was sent.
-            // A `GET` is counted, and with detailed analytics on a browser
-            // gets a brief page in place of the `302` (ADR 0022).
-            if req.method() == Method::GET {
-                return crate::brief::count_and_answer(&app, ready, &found, &req).await;
-            }
-            redirect(&found.target_url)
+            let mobile_only = found.mobile_only.0;
+            let answer = if mobile_only && !from_mobile(req.headers()) {
+                // Anything but a phone or tablet gets the QR code of the
+                // short address, for the redirect and the preview alike:
+                // no destination, no click
+                // (docs/adr/0021-mobile-only-links.md).
+                phone_page(&format!("{}/{slug}", ready.config.server.link_base()))
+            } else if preview {
+                // The preview shows where the link goes and counts nothing;
+                // a taken-down or blocked link has none (answered above).
+                preview_page(&found)
+            } else {
+                app.inner.metrics.lock().await.redirected();
+                // A `HEAD` asks what a `GET` would answer; nobody was sent.
+                // A `GET` is counted, and with detailed analytics on a
+                // browser gets a brief page in place of the `302`
+                // (ADR 0022).
+                if req.method() == Method::GET {
+                    crate::brief::count_and_answer(&app, ready, &found, &req).await
+                } else {
+                    redirect(&found.target_url)
+                }
+            };
+            if mobile_only { varied(answer) } else { answer }
         }
         Ok(None) => no_link(),
         Err(err) => ApiError::from(err).into_response(),
@@ -850,6 +870,28 @@ pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next)
         return ApiError::not_found().into_response();
     }
     next.run(req).await
+}
+
+/// The client hint Chromium browsers send with every request over HTTPS:
+/// `?1` on a phone, `?0` elsewhere.
+const SEC_CH_UA_MOBILE: header::HeaderName = header::HeaderName::from_static("sec-ch-ua-mobile");
+
+/// Whether the request says it comes from a phone or tablet. A header that
+/// is not text counts as not sent.
+fn from_mobile(headers: &HeaderMap) -> bool {
+    let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    hywarp_links::is_mobile(text(SEC_CH_UA_MOBILE), text(header::USER_AGENT))
+}
+
+/// Marks an answer of a mobile-only link as depending on the two headers
+/// the device is read from, so a cache that keeps it despite `no-store`
+/// never serves a phone's redirect to a desktop, or the QR page to a phone.
+fn varied(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::VARY,
+        HeaderValue::from_static("Sec-CH-UA-Mobile, User-Agent"),
+    );
+    response
 }
 
 /// Queues a click for the background worker, so the redirect never waits
@@ -908,7 +950,10 @@ macro_rules! page_style {
         padding:0 1.25rem;background:var(--primary);color:var(--on-primary);\
         border-radius:.5rem;text-decoration:none;font-weight:600}\
         .go:hover{text-decoration:underline}\
-        .go:focus-visible{outline:2px solid var(--primary);outline-offset:2px}"
+        .go:focus-visible{outline:2px solid var(--primary);outline-offset:2px}\
+        .qr{display:block;box-sizing:border-box;width:100%;max-width:16rem;margin:1rem 0;\
+        padding:.5rem;background:#fff;border:1px solid var(--border);border-radius:.5rem}\
+        .qr svg{display:block;width:100%;height:auto}"
     };
 }
 pub(crate) use page_style;
@@ -1010,6 +1055,56 @@ pub(crate) fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// What a mobile-only link answers anything but a phone or tablet
+/// (docs/adr/0021-mobile-only-links.md): the QR code of the short address
+/// `url`, the address as text, and a line saying to open it on a phone.
+/// Never the destination or the link's title, and no way on from here. The
+/// code is drawn in the page, black on white in light and dark alike so a
+/// camera reads it; the page has no script, loads nothing, is never cached
+/// and sends no referrer, and counts no click.
+pub(crate) fn phone_page(url: &str) -> Response {
+    let code = match crate::qr::inline(url) {
+        Ok(code) => code,
+        Err(err) => return err.into_response(),
+    };
+    let address = escape(url);
+    let page = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
+         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta name=\"robots\" content=\"noindex\">\n<title>Open this link on a phone or tablet</title>\n\
+         <style>{style}</style>\n</head>\n<body>\n<main>\n\
+         <h1>Open this link on a phone or tablet</h1>\n\
+         <div class=\"qr\" role=\"img\" aria-label=\"QR code of {address}\">{code}</div>\n\
+         <p class=\"note\">Scan the code with its camera, or type this address into its browser:</p>\n\
+         <p class=\"target\">{address}</p>\n\
+         </main>\n</body>\n</html>\n",
+        style = page_style!(),
+    );
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(
+                    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
+                     form-action 'none'; frame-ancestors 'none'",
+                ),
+            ),
+            (
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            ),
+        ],
+        page,
+    )
+        .into_response()
 }
 
 /// The preview page (`/{slug}+`, docs/adr/0014-short-link-domain.md): the
