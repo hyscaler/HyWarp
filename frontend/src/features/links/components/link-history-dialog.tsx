@@ -47,6 +47,7 @@ export function LinkHistoryDialog({
                   <TableHead>Destination</TableHead>
                   <TableHead>Title</TableHead>
                   <TableHead>Tags</TableHead>
+                  <TableHead>Mobile only</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -63,6 +64,7 @@ export function LinkHistoryDialog({
                     </TableCell>
                     <TableCell>{v.title}</TableCell>
                     <TableCell>{v.tags.join(', ')}</TableCell>
+                    <TableCell>{v.mobile_only ? 'Yes' : 'No'}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

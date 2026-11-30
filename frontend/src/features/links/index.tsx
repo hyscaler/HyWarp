@@ -20,7 +20,6 @@ import { Main } from '@/components/layout/main'
 import { OrganizationDialog } from '@/features/organizations/components/organization-dialog'
 import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
-import { LinkDialog } from './components/link-dialog'
 import { LinkHistoryDialog } from './components/link-history-dialog'
 import { LinkImportDialog } from './components/link-import-dialog'
 import { LinkQrDialog } from './components/link-qr-dialog'
@@ -36,11 +35,9 @@ const PER_PAGE = 20
 const ANY_TAG = 'any-tag'
 
 type DialogState =
-  | { kind: 'create' }
   | { kind: 'import' }
   | { kind: 'organization' }
   | { kind: 'tags' }
-  | { kind: 'edit'; link: ShortLink }
   | { kind: 'delete'; link: ShortLink }
   | { kind: 'history'; link: ShortLink }
   | { kind: 'stats'; link: ShortLink }
@@ -124,8 +121,10 @@ export function Links() {
               </Button>
             )}
             {workspace && canCreateLinks(workspace.role) && (
-              <Button onClick={() => setDialog({ kind: 'create' })}>
-                <Plus /> New link
+              <Button asChild>
+                <Link to='/links/new' search={{ workspace: workspace.id }}>
+                  <Plus /> New link
+                </Link>
               </Button>
             )}
           </div>
@@ -195,7 +194,12 @@ export function Links() {
               onPageChange={(next) =>
                 navigate({ search: (prev) => ({ ...prev, page: next }) })
               }
-              onEdit={(link) => setDialog({ kind: 'edit', link })}
+              onEdit={(link) =>
+                navigate({
+                  to: '/links/$id/edit',
+                  params: { id: String(link.id) },
+                })
+              }
               onDelete={(link) => setDialog({ kind: 'delete', link })}
               onHistory={(link) => setDialog({ kind: 'history', link })}
               onStats={(link) => setDialog({ kind: 'stats', link })}
@@ -221,18 +225,8 @@ export function Links() {
       {workspace && dialog?.kind === 'tags' && (
         <TagsDialog workspaceId={workspace.id} onClose={close} />
       )}
-      {workspace && dialog?.kind === 'create' && (
-        <LinkDialog workspaceId={workspace.id} onClose={close} />
-      )}
       {workspace && dialog?.kind === 'import' && (
         <LinkImportDialog workspaceId={workspace.id} onClose={close} />
-      )}
-      {workspace && dialog?.kind === 'edit' && (
-        <LinkDialog
-          workspaceId={workspace.id}
-          link={dialog.link}
-          onClose={close}
-        />
       )}
       {dialog?.kind === 'delete' && (
         <LinkDeleteDialog link={dialog.link} onClose={close} />

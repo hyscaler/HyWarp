@@ -721,6 +721,7 @@ async fn stocked() -> (World, Client) {
             title: "",
             expires_at: None,
             disabled_at: None,
+            mobile_only: false,
             tags: &[],
             change,
         })

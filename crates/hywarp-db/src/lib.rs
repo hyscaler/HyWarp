@@ -151,6 +151,17 @@ impl Role {
     }
 }
 
+/// A yes or no column, stored as `0` or `1` on every engine
+/// (docs/ARCHITECTURE.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flag(pub bool);
+
+impl From<i64> for Flag {
+    fn from(stored: i64) -> Flag {
+        Flag(stored != 0)
+    }
+}
+
 /// Who changed a record, and when (ADR 0009).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {

@@ -330,6 +330,77 @@ fn bots() {
     assert!(is_bot(&format!("{}bot", "a".repeat(509))));
 }
 
+const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+const DESKTOP_CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+#[test]
+fn phones_and_tablets_by_user_agent() {
+    for mobile in [
+        IPHONE,
+        "Mozilla/5.0 (iPad; CPU OS 16_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Safari/604.1",
+        "Mozilla/5.0 (iPod; U; CPU like Mac OS X; en) AppleWebKit/420.1",
+        // An Android phone, and a tablet, which leaves out "Mobile".
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Tablet; rv:133.0) Gecko/133.0 Firefox/133.0",
+        "Mozilla/5.0 (Mobile; rv:48.0) Gecko/48.0 Firefox/48.0 KAIOS/2.5",
+        "Opera/9.80 (J2ME/MIDP; Opera Mini/7.1.32052/29.3709; U; en) Presto/2.8.119 Version/11.10",
+        "Mozilla/5.0 (BlackBerry; U; BlackBerry 9900; en) AppleWebKit/534.11+",
+        "Mozilla/5.0 (X11; U; Linux armv7l; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Silk/108.4.1 like Chrome/108.0.5359.220 Safari/537.36",
+        "MOZILLA/5.0 (IPHONE; CPU IPHONE OS 17_5 LIKE MAC OS X)",
+    ] {
+        assert!(is_mobile(None, Some(mobile)), "{mobile}");
+        // A hint of "not mobile" settles nothing: Android tablets send it.
+        assert!(is_mobile(Some("?0"), Some(mobile)), "{mobile}");
+    }
+    for other in [
+        DESKTOP_CHROME,
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+        "WhatsApp/2.23.20.0 A",
+        "okhttp/4.12.0",
+    ] {
+        assert!(!is_mobile(None, Some(other)), "{other}");
+        assert!(!is_mobile(Some("?0"), Some(other)), "{other}");
+        assert!(!is_mobile(Some("yes"), Some(other)), "{other}");
+    }
+    // Only the start of a long agent is read.
+    assert!(!is_mobile(
+        None,
+        Some(&format!("{}android", "a".repeat(512)))
+    ));
+    assert!(is_mobile(
+        None,
+        Some(&format!("{}android", "a".repeat(505)))
+    ));
+}
+
+#[test]
+fn the_mobile_hint_settles_it_for_a_browser() {
+    assert!(is_mobile(Some("?1"), Some(DESKTOP_CHROME)));
+    assert!(is_mobile(Some(" ?1 "), Some(DESKTOP_CHROME)));
+    assert!(!is_mobile(Some("?0"), Some(DESKTOP_CHROME)));
+    assert!(!is_mobile(Some("1"), Some(DESKTOP_CHROME)));
+    assert!(!is_mobile(Some(""), Some(DESKTOP_CHROME)));
+}
+
+#[test]
+fn programs_are_never_mobile() {
+    // No agent, an empty one, and crawlers that copy a phone's agent.
+    let googlebot = "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    for hint in [None, Some("?1"), Some("?0")] {
+        assert!(!is_mobile(hint, None));
+        assert!(!is_mobile(hint, Some("")));
+        assert!(!is_mobile(hint, Some(googlebot)));
+        assert!(!is_mobile(hint, Some("curl/8.5.0")));
+        assert!(!is_mobile(
+            hint,
+            Some("facebookexternalhit/1.1 (iPhone; Mobile)")
+        ));
+    }
+}
+
 #[test]
 fn days() {
     for (day, label) in [

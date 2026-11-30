@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   MoreHorizontal,
+  Smartphone,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
@@ -108,6 +109,16 @@ export function LinksTable({
             </div>
             {link.title && (
               <div className='text-xs text-muted-foreground'>{link.title}</div>
+            )}
+            {link.mobile_only && (
+              <Badge
+                variant='outline'
+                className='mt-1'
+                title='Phones and tablets are redirected. Other devices see a QR code.'
+              >
+                <Smartphone aria-hidden='true' />
+                Mobile only
+              </Badge>
             )}
             {link.takedown && (
               <div className='text-xs wrap-anywhere text-destructive'>

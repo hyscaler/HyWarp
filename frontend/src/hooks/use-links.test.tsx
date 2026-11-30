@@ -14,6 +14,7 @@ import {
   useDeletedLinks,
   useDeleteLink,
   useImportLinks,
+  useLink,
   useLinkHistory,
   useLinkStats,
   useLinks,
@@ -37,6 +38,7 @@ const link = {
   deleted_by: null,
   expires_at: null,
   disabled: false,
+  mobile_only: false,
   status: 'active' as const,
   clicks: 3,
   tags: [],
@@ -137,5 +139,15 @@ describe('link hooks', () => {
       ['POST', '/api/v1/links/7/restore'],
       ['POST', '/api/v1/workspaces/4/links.csv'],
     ])
+  })
+})
+
+describe('useLink', () => {
+  it('reads one link by its ID', async () => {
+    const fetch = mockFetch(jsonResponse(link))
+    const wrapper = wrapperFor(makeQueryClient())
+    const one = renderHook(() => useLink(7), { wrapper })
+    await waitFor(() => expect(one.result.current.data?.slug).toBe('go'))
+    expect(callOf(fetch).url).toBe('/api/v1/links/7')
   })
 })
