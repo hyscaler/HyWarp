@@ -48,7 +48,7 @@ fn output(command: &mut Command) -> (Option<i32>, String, String) {
         .stderr(stderr.try_clone().unwrap())
         .status()
         .unwrap();
-    let mut read = |file: &mut std::fs::File| {
+    let read = |file: &mut std::fs::File| {
         let mut bytes = Vec::new();
         file.seek(std::io::SeekFrom::Start(0)).unwrap();
         file.read_to_end(&mut bytes).unwrap();

@@ -2,21 +2,30 @@
 
 ## The archive
 
-Each release has an archive per platform (`hywarp_<version>_<os>_<arch>.tar.gz`), `SHA256SUMS.txt` and a CycloneDX SBOM. An archive holds one folder:
+Each release has an archive per platform, `SHA256SUMS.txt` and a CycloneDX SBOM:
+
+| System | Archive |
+| --- | --- |
+| Linux x86_64, ARM64 (static, musl) | `hywarp_<version>_linux_amd64.tar.gz`, `hywarp_<version>_linux_arm64.tar.gz` |
+| macOS Intel, Apple silicon (macOS 11 or later) | `hywarp_<version>_macos_amd64.tar.gz`, `hywarp_<version>_macos_arm64.tar.gz` |
+| Windows x86_64 | `hywarp_<version>_windows_amd64.zip` |
+
+An archive holds one folder:
 
 ```
 hywarp/
-  hywarp            the binary, frontend included
+  hywarp            the binary, frontend included (hywarp.exe on Windows)
   .env.example     every setting, documented
   README.txt       quick start
   LICENSE, THIRD_PARTY.md
+  install-...      the start at boot for this system (below)
 ```
 
 That folder is the installation. Everything the server writes stays in it, private to the user running it:
 
 | Path | What |
 | --- | --- |
-| `.env` | Configuration and secrets, mode 0600; the server refuses a readable one |
+| `.env` | Configuration and secrets, mode 0600; the server refuses a readable one (on Windows, where there are no modes, the folder's access list protects it) |
 | `data/hywarp.db` | The SQLite database, if chosen |
 | `logs/hywarp.log` | Service output, rotated at 10 MiB, five kept |
 | `run/` | `hywarp.lock` (held while running), `hywarp.pid`, `hywarp.stop` |
@@ -25,14 +34,45 @@ That folder is the installation. Everything the server writes stays in it, priva
 
 ## Install
 
+Run it as an ordinary user, never root (it refuses).
+
+Linux (the binaries are static; no libraries are needed):
+
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf hywarp_1.0.0_linux_amd64.tar.gz
+tar -xzf hywarp_0.1.0_linux_amd64.tar.gz
 cd hywarp
 ./hywarp service start      # prints the setup secret
 ```
 
-Run it as an ordinary user, never root (it refuses). The Linux binaries are static; no libraries are needed.
+macOS:
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+tar -xzf hywarp_0.1.0_macos_arm64.tar.gz
+xattr -dr com.apple.quarantine hywarp     # see Unsigned binaries
+cd hywarp
+./hywarp service start
+```
+
+Windows, in PowerShell:
+
+```powershell
+Get-FileHash hywarp_0.1.0_windows_amd64.zip    # compare with SHA256SUMS.txt
+Unblock-File hywarp_0.1.0_windows_amd64.zip
+Expand-Archive hywarp_0.1.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
+cd $env:LOCALAPPDATA\hywarp
+.\hywarp.exe service start
+```
+
+On Windows `.env` has no mode bits, so keep the folder where only you can read it: a folder in your profile, such as `%LOCALAPPDATA%`, is private by default. `install-task.ps1` (below) also limits the folder to you, SYSTEM and Administrators. When a script captures the output of `hywarp.exe service start` through a pipe, the pipe stays open until the server stops, because Windows passes the caller's handles to the server; redirect that output to a file instead.
+
+## Unsigned binaries
+
+The macOS and Windows binaries are not signed or notarized.
+
+- **macOS**: a browser marks a download as quarantined, and macOS then refuses to run the binary ("cannot be opened because the developer cannot be verified", or on newer releases "Apple could not verify it is free of malware"). Remove the flag from the unpacked folder once: `xattr -dr com.apple.quarantine hywarp`. A download with `curl` is not quarantined. Do this before `install-launchd.sh` too
+- **Windows**: SmartScreen may show "Windows protected your PC" on the first run. Choose "More info", then "Run anyway". `Unblock-File` on the zip before unpacking it avoids the prompt. PowerShell's default policy blocks scripts, so run `install-task.ps1` with `-ExecutionPolicy Bypass`, as shown below
 
 ## Behind a reverse proxy
 
@@ -46,8 +86,12 @@ Set `SHORT_URL=https://short.example` to address links there, apart from `PUBLIC
 
 The service commands manage the process, not the boot. Each archive carries what starts the server at boot on its system; stop the background copy first (`./hywarp service stop`), since the system then runs the server itself:
 
-- **Linux** (systemd): `sudo ./install-systemd.sh` writes `/etc/systemd/system/hywarp.service` for this folder and the user that owns it, then enables and starts it. The unit runs `hywarp start` in the foreground as that user, restarts it on failure, keeps its log in the journal (`journalctl -u hywarp`), and confines it: no new privileges, a read-only system except the installation folder, no capabilities. `--print` shows the unit without installing it
-- **cron** anywhere: `@reboot /opt/hywarp/hywarp service start`
+- **Linux** (systemd): `sudo ./install-systemd.sh` writes `/etc/systemd/system/hywarp.service` for this folder and the user that owns it, then enables and starts it. The unit runs `hywarp start` in the foreground as that user, restarts it on failure, keeps its log in the journal (`journalctl -u hywarp`), and confines it: no new privileges, a read-only system except the installation folder, a private `/tmp`, no capabilities. `--print` shows the unit without installing it; `--uninstall` stops and removes it
+- **macOS** (launchd): `sudo ./install-launchd.sh` writes `/Library/LaunchDaemons/com.hywarp.server.plist` for this folder and the user that owns it, and loads it. launchd runs `hywarp start` in the foreground as that user from boot, without anyone signed in, restarts it when it fails, and appends its output to `logs/hywarp.log` (`./hywarp service log`). `--print` shows the property list; `--uninstall` stops and removes it
+- **Windows** (Task Scheduler): from an elevated PowerShell in the folder, `powershell -ExecutionPolicy Bypass -File .\install-task.ps1` registers the task `HyWarp`, which runs `hywarp.exe start` at boot as the user running the script, without that user signed in (an S4U logon, with no stored password) and not elevated. Its output goes to `logs\hywarp.log`. The script limits the folder to that user, SYSTEM and Administrators. `-Print` shows what it would register; `-Uninstall` stops and removes the task. `-User` registers it for another account
+- **cron** on Linux or macOS: `@reboot /opt/hywarp/hywarp service start`
+
+The server these start is the same one `service start` runs, so `hywarp service status`, `service log` (macOS and Windows) and `service stop` work on it. A server stopped with `service stop` exits cleanly, and the system leaves it stopped until the next boot; one that fails is restarted (systemd and launchd after 5 seconds; the task asks Task Scheduler to retry up to three times, a minute apart). Why each system starts it this way is in [ADR 0019](adr/0019-start-at-boot.md).
 
 ## Upgrade
 
@@ -79,7 +123,7 @@ The image runs as user 10001, keeps its installation in the `/var/lib/hywarp` vo
 
 ## Build the archives
 
-On Linux, with cargo-zigbuild and zig:
+Each system builds its own: Linux with cargo-zigbuild and zig (both Linux targets), macOS with Xcode's command line tools and GNU tar (`brew install gnu-tar`, both macOS targets), Windows with the MSVC build tools and Python, from Git Bash.
 
 ```sh
 (cd frontend && npm ci && npm run build)
@@ -87,6 +131,6 @@ scripts/package.sh x86_64-unknown-linux-musl dist
 scripts/smoke-test.sh dist/hywarp_*_linux_amd64.tar.gz
 ```
 
-Builds are reproducible: the same commit and toolchain give the same bytes.
+The smoke test takes `--boot` to also install, check and remove the start at boot, which needs root or an administrator. Builds are reproducible: the same commit and toolchain give the same bytes. Build paths are remapped out of the binaries, and Windows links with `/Brepro`, so the executable holds no link time.
 
-CI builds every archive on `test-*` and `vX.Y.Z` tags, and publishes them as a release on `vX.Y.Z` tags.
+CI builds every archive on `test-*` and `vX.Y.Z` tags, runs the smoke test with `--boot` on Linux x86_64, macOS ARM64 and Windows x86_64, and publishes the archives as a release on `vX.Y.Z` tags, with the notes in `docs/releases/<version>.md`.
