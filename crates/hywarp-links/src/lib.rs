@@ -4,9 +4,11 @@
 //! directly: what a slug may be, which target URLs are accepted, and how a
 //! slug is generated from random bytes; what an organization's slug may
 //! be; and which hosts site admins block. [`csv`] reads and writes the CSV
-//! of link imports and exports.
+//! of link imports and exports, and [`logo`] tells what an uploaded logo
+//! is.
 
 pub mod csv;
+pub mod logo;
 
 /// Longest slug, in characters.
 pub const SLUG_MAX: usize = 64;
@@ -49,6 +51,7 @@ pub const RESERVED: &[&str] = &[
     "login",
     "logout",
     "metrics",
+    "organization",
     "organizations",
     "orgs",
     "otp",
@@ -579,6 +582,23 @@ pub fn check_tag(name: &str) -> Result<String, String> {
         ))
     } else {
         Ok(name.to_string())
+    }
+}
+
+/// Longest description of an organization, in characters.
+pub const DESCRIPTION_MAX: usize = 280;
+
+/// An organization's description as typed: at most [`DESCRIPTION_MAX`]
+/// characters once trimmed, on one line, with no control characters.
+/// Empty is allowed: an organization may say nothing about itself.
+pub fn check_description(description: &str) -> Result<String, String> {
+    let description = description.trim();
+    if description.chars().count() > DESCRIPTION_MAX || description.chars().any(char::is_control) {
+        Err(format!(
+            "Use at most {DESCRIPTION_MAX} characters on one line."
+        ))
+    } else {
+        Ok(description.to_string())
     }
 }
 

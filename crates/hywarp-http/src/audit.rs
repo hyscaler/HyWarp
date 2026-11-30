@@ -9,10 +9,18 @@ use hywarp_db::{NewEvent, User};
 use serde_json::json;
 
 use crate::users::Page;
-use crate::{Admin, ApiError, Ready};
+use crate::{Admin, ApiError, Authed, Ready};
 
-/// Records an event. A failure is logged, not answered: the action itself
-/// already happened.
+/// Where an event happened: the workspace whose admins and owners read
+/// it in their own log, and a few words on its target as it was then.
+#[derive(Clone, Copy)]
+pub(crate) struct Scope<'a> {
+    pub(crate) workspace_id: i64,
+    pub(crate) detail: Option<&'a str>,
+}
+
+/// Records an event of no workspace. A failure is logged, not answered:
+/// the action itself already happened.
 pub(crate) async fn record(
     ready: &Ready,
     at: i64,
@@ -21,12 +29,41 @@ pub(crate) async fn record(
     target: Option<&str>,
     ip: &str,
 ) {
+    write(ready, at, actor, action, target, ip, None).await;
+}
+
+/// Records what `authed` did in a workspace.
+pub(crate) async fn record_in(authed: &Authed, scope: Scope<'_>, action: &str, target: &str) {
+    write(
+        &authed.ready,
+        authed.now,
+        Some(&authed.user),
+        action,
+        Some(target),
+        &authed.ip.0,
+        Some(scope),
+    )
+    .await;
+}
+
+/// Records an event, in a workspace when `scope` names one.
+pub(crate) async fn write(
+    ready: &Ready,
+    at: i64,
+    actor: Option<&User>,
+    action: &str,
+    target: Option<&str>,
+    ip: &str,
+    scope: Option<Scope<'_>>,
+) {
     let event = NewEvent {
         at,
         actor,
         action,
         target,
         ip: Some(ip),
+        workspace_id: scope.map(|scope| scope.workspace_id),
+        detail: scope.and_then(|scope| scope.detail),
     };
     if let Err(err) = ready.db.record_event(&event).await {
         tracing::warn!(%err, action, "audit event not recorded");

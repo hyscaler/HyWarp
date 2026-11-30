@@ -8,6 +8,7 @@ import {
   inviteSchema,
   linkSchema,
   organizationSchema,
+  organizationSettingsSchema,
   PASSWORD_MAX,
   passwordSchema,
   profileSchema,
@@ -239,6 +240,27 @@ describe('organization schemas', () => {
         organizationSchema.safeParse({ name: 'x'.repeat(101), slug: '' })
       )
     ).toBe('Use at most 100 characters.')
+  })
+
+  it('takes a description of up to 280 characters with the settings', () => {
+    const settings = { name: 'Acme', slug: 'acme' }
+    expect(
+      organizationSettingsSchema.parse({ ...settings, description: ' Hi ' })
+    ).toEqual({ ...settings, description: 'Hi' })
+    expect(
+      organizationSettingsSchema.safeParse({
+        ...settings,
+        description: 'x'.repeat(280),
+      }).success
+    ).toBe(true)
+    expect(
+      firstMessage(
+        organizationSettingsSchema.safeParse({
+          ...settings,
+          description: 'x'.repeat(281),
+        })
+      )
+    ).toBe('Use at most 280 characters.')
   })
 
   it('checks the slug rules', () => {

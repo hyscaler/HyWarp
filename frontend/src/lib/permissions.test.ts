@@ -5,6 +5,7 @@ import {
   canChangeLink,
   canChangeMember,
   canCreateLinks,
+  canEditProfile,
   canManageMembers,
   canManageOrganization,
   canRemoveMember,
@@ -12,6 +13,13 @@ import {
 } from './permissions'
 
 describe('organization permissions', () => {
+  it('lets Admins and Owners change the description and logo', () => {
+    expect(canEditProfile('owner')).toBe(true)
+    expect(canEditProfile('admin')).toBe(true)
+    expect(canEditProfile('member')).toBe(false)
+    expect(canEditProfile('viewer')).toBe(false)
+  })
+
   it('lets only Owners manage the organization itself', () => {
     expect(canManageOrganization('owner')).toBe(true)
     expect(canManageOrganization('admin')).toBe(false)

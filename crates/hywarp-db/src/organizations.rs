@@ -30,6 +30,27 @@ pub struct OrganizationPatch<'a> {
     pub name: Option<&'a str>,
     /// New slug.
     pub slug: Option<&'a str>,
+    /// New description; empty to say nothing.
+    pub description: Option<&'a str>,
+}
+
+/// An organization's logo: bytes the caller found to be an image of
+/// `content_type`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Logo {
+    /// The image, as uploaded.
+    pub bytes: Vec<u8>,
+    /// The type the caller found in the bytes, such as `image/png`.
+    pub content_type: String,
+    /// The SHA-256 of the bytes, in hex.
+    pub hash: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct LogoRow {
+    logo: Vec<u8>,
+    logo_type: String,
+    logo_hash: String,
 }
 
 /// A soft-deleted organization, as one of its Owners sees it.
@@ -112,6 +133,10 @@ pub struct WorkspaceVersion {
     pub name: String,
     /// Slug then.
     pub slug: Option<String>,
+    /// Description then.
+    pub description: String,
+    /// The SHA-256 of the logo then, in hex.
+    pub logo_hash: Option<String>,
 }
 
 /// A live member of a workspace.
@@ -204,7 +229,22 @@ pub struct Invitation {
     pub expires_at: i64,
     /// Unix seconds it was accepted at; `None` until then.
     pub accepted_at: Option<i64>,
+    /// Unix seconds its link last went out; `None` when that was not kept.
+    pub sent_at: Option<i64>,
+    /// What became of that: [`SEND_PENDING`], [`SEND_SENT`] or
+    /// [`SEND_FAILED`] by email, [`SEND_LINK`] when the link was handed to
+    /// the inviter.
+    pub send_status: Option<String>,
 }
+
+/// The email is on its way.
+pub const SEND_PENDING: &str = "pending";
+/// The mail server took the email.
+pub const SEND_SENT: &str = "sent";
+/// The email could not be sent.
+pub const SEND_FAILED: &str = "failed";
+/// No email: the inviter got the link to pass on.
+pub const SEND_LINK: &str = "link";
 
 impl Invitation {
     /// Whether it can still be accepted at `now`.
@@ -225,6 +265,8 @@ struct InvitationRow {
     created_by: Option<i64>,
     expires_at: i64,
     accepted_at: Option<i64>,
+    sent_at: Option<i64>,
+    send_status: Option<String>,
 }
 
 impl From<InvitationRow> for Invitation {
@@ -241,6 +283,8 @@ impl From<InvitationRow> for Invitation {
             created_by: row.created_by,
             expires_at: row.expires_at,
             accepted_at: row.accepted_at,
+            sent_at: row.sent_at,
+            send_status: row.send_status,
         }
     }
 }
@@ -258,8 +302,21 @@ pub struct NewInvitation<'a> {
     pub token_hash: &'a str,
     /// Unix seconds it stops working at.
     pub expires_at: i64,
+    /// How its link goes out: [`SEND_PENDING`] or [`SEND_LINK`].
+    pub send_status: &'a str,
     /// When, and by whom.
     pub change: Change,
+}
+
+/// What sending an invitation again needs.
+#[derive(Clone, Debug)]
+pub struct Resend<'a> {
+    /// SHA-256 of the new token; the old one stops working.
+    pub token_hash: &'a str,
+    /// Unix seconds it stops working at.
+    pub expires_at: i64,
+    /// How its link goes out: [`SEND_PENDING`] or [`SEND_LINK`].
+    pub send_status: &'a str,
 }
 
 /// The columns of a [`MemberRow`], for `concat!`.
@@ -276,8 +333,8 @@ macro_rules! member_select {
 macro_rules! invitation_select {
     () => {
         "SELECT i.id, i.workspace_id, w.name AS workspace_name, w.slug AS workspace_slug, \
-         i.email, i.role, i.created_at, i.created_by, i.expires_at, i.accepted_at \
-         FROM invitations i JOIN workspaces w ON w.id = i.workspace_id \
+         i.email, i.role, i.created_at, i.created_by, i.expires_at, i.accepted_at, i.sent_at, \
+         i.send_status FROM invitations i JOIN workspaces w ON w.id = i.workspace_id \
          WHERE i.deleted_at IS NULL AND w.deleted_at IS NULL"
     };
 }
@@ -320,6 +377,8 @@ impl Db {
                 slug: Some(new.slug.to_string()),
                 role: WorkspaceRole::Owner,
                 created_at: change.at,
+                description: String::new(),
+                logo_hash: None,
             })
             .map_err(DbError::from)
     }
@@ -360,8 +419,8 @@ impl Db {
     /// A live workspace `user_id` is a live member of, with their role.
     pub async fn workspace(&self, id: i64, user_id: i64) -> Result<Option<Workspace>, DbError> {
         sqlx::query_as::<_, WorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at FROM workspaces w \
-             JOIN workspace_members m ON m.workspace_id = w.id \
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, w.logo_hash \
+             FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE w.id = $1 AND m.user_id = $2 AND m.deleted_at IS NULL AND w.deleted_at IS NULL",
         ))
         .bind(id)
@@ -396,11 +455,12 @@ impl Db {
             let mut tx = self.pool.begin().await?;
             let done = sqlx::query(self.sql(
                 "UPDATE workspaces SET name = COALESCE($1, name), slug = COALESCE($2, slug), \
-                 updated_at = $3, updated_by = $4 \
-                 WHERE id = $5 AND kind = 'organization' AND deleted_at IS NULL",
+                 description = COALESCE($3, description), updated_at = $4, updated_by = $5 \
+                 WHERE id = $6 AND kind = 'organization' AND deleted_at IS NULL",
             ))
             .bind(patch.name)
             .bind(patch.slug)
+            .bind(patch.description)
             .bind(change.at)
             .bind(change.by)
             .bind(id)
@@ -595,8 +655,8 @@ impl Db {
         user_id: i64,
     ) -> Result<Vec<DeletedWorkspace>, DbError> {
         sqlx::query_as::<_, DeletedWorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.deleted_at, \
-             w.deleted_by FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
+            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, \
+             w.logo_hash, w.deleted_at, w.deleted_by FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE m.user_id = $1 AND m.role = 'owner' AND m.deleted_at IS NULL \
              AND w.deleted_at IS NOT NULL ORDER BY w.deleted_at DESC, w.id DESC",
         ))
@@ -637,8 +697,8 @@ impl Db {
     /// Every version of a workspace, oldest first.
     pub async fn workspace_history(&self, id: i64) -> Result<Vec<WorkspaceVersion>, DbError> {
         sqlx::query_as::<_, WorkspaceVersion>(self.sql(
-            "SELECT version, change_type, changed_at, changed_by, name, slug \
-             FROM workspaces_history WHERE workspace_id = $1 ORDER BY version",
+            "SELECT version, change_type, changed_at, changed_by, name, slug, description, \
+             logo_hash FROM workspaces_history WHERE workspace_id = $1 ORDER BY version",
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -657,9 +717,10 @@ impl Db {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(self.sql(
             "INSERT INTO workspaces_history (workspace_id, version, change_type, changed_at, \
-             changed_by, kind, name, slug) \
+             changed_by, kind, name, slug, description, logo_hash) \
              SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM workspaces_history \
-             WHERE workspace_id = $1), $2, $3, $4, kind, name, slug FROM workspaces \
+             WHERE workspace_id = $1), $2, $3, $4, kind, name, slug, description, logo_hash \
+             FROM workspaces \
              WHERE id = $5 AND deleted_at IS NULL",
         ))
         .bind(id)
@@ -670,6 +731,98 @@ impl Db {
         .execute(&mut **tx)
         .await
         .map(drop)
+    }
+
+    /// Gives a live organization `logo`, or takes its logo away with
+    /// `None`; `false` when there is no such organization.
+    pub async fn set_logo(
+        &self,
+        id: i64,
+        logo: Option<&Logo>,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let set = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE workspaces SET logo = $1, logo_type = $2, logo_hash = $3, updated_at = $4, \
+                 updated_by = $5 WHERE id = $6 AND kind = 'organization' AND deleted_at IS NULL",
+            ))
+            .bind(logo.map(|logo| logo.bytes.as_slice()))
+            .bind(logo.map(|logo| logo.content_type.as_str()))
+            .bind(logo.map(|logo| logo.hash.as_str()))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            let set = done.rows_affected() > 0;
+            if set {
+                self.keep_workspace_version(&mut tx, id, "updated", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| set)
+        };
+        set.await.map_err(DbError::from)
+    }
+
+    /// A live workspace's logo; `None` when it has none.
+    pub async fn logo(&self, id: i64) -> Result<Option<Logo>, DbError> {
+        sqlx::query_as::<_, LogoRow>(self.sql(
+            "SELECT logo, logo_type, logo_hash FROM workspaces \
+             WHERE id = $1 AND deleted_at IS NULL AND logo IS NOT NULL",
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| {
+            row.map(|row| Logo {
+                bytes: row.logo,
+                content_type: row.logo_type,
+                hash: row.logo_hash,
+            })
+        })
+        .map_err(DbError::from)
+    }
+
+    /// A page of a workspace's live members with live accounts, in the
+    /// order of [`Db::members`], whose name or email matches `search`
+    /// without regard to case, and their total.
+    pub async fn members_page(
+        &self,
+        workspace_id: i64,
+        search: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Member>, i64), DbError> {
+        let pattern = crate::links::like_pattern(search);
+        let rows = sqlx::query_as::<_, MemberRow>(self.sql(concat!(
+            member_select!(),
+            " AND m.workspace_id = $1 \
+             AND (LOWER(u.name) LIKE $2 ESCAPE '!' OR LOWER(u.email) LIKE $3 ESCAPE '!') \
+             ORDER BY CASE m.role WHEN 'owner' THEN 0 \
+             WHEN 'admin' THEN 1 WHEN 'member' THEN 2 ELSE 3 END, u.name, u.id LIMIT $4 OFFSET $5",
+        )))
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await;
+        let total = sqlx::query_scalar(self.sql(
+            "SELECT COUNT(*) FROM workspace_members m JOIN users u ON u.id = m.user_id \
+             WHERE m.deleted_at IS NULL AND u.deleted_at IS NULL AND m.workspace_id = $1 \
+             AND (LOWER(u.name) LIKE $2 ESCAPE '!' OR LOWER(u.email) LIKE $3 ESCAPE '!')",
+        ))
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::from);
+        rows.map_err(DbError::from).and_then(|rows| {
+            total.map(|total| (rows.into_iter().map(Member::from).collect(), total))
+        })
     }
 
     /// The live members of a workspace with live accounts, by role from
@@ -713,30 +866,75 @@ impl Db {
         let set = async {
             let mut tx = self.pool.begin().await?;
             self.lock_workspace(&mut tx, workspace_id).await?;
-            let done = sqlx::query(self.sql(concat!(
-                "UPDATE workspace_members SET role = $1, updated_at = $2, updated_by = $3 \
-                 WHERE workspace_id = $4 AND user_id = $5 AND deleted_at IS NULL \
-                 AND (role <> 'owner' OR $6 = 'owner' OR ",
-                owners!("$7"),
-                " > 1)",
-            )))
-            .bind(role.as_str())
-            .bind(change.at)
-            .bind(change.by)
-            .bind(workspace_id)
-            .bind(user_id)
-            .bind(role.as_str())
-            .bind(workspace_id)
-            .execute(&mut *tx)
-            .await?;
-            let set = done.rows_affected() > 0;
-            if set {
-                self.keep_member_version(&mut tx, workspace_id, user_id, "updated", change)
-                    .await?;
-            }
+            let set = self
+                .set_member_role_in(&mut tx, workspace_id, user_id, role, change)
+                .await?;
             tx.commit().await.map(|()| set)
         };
         set.await.map_err(DbError::from)
+    }
+
+    /// Gives a live member `role` inside a write that holds the workspace,
+    /// and keeps the version; `false` when nothing changed.
+    async fn set_member_role_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+        workspace_id: i64,
+        user_id: i64,
+        role: WorkspaceRole,
+        change: &Change,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(self.sql(concat!(
+            "UPDATE workspace_members SET role = $1, updated_at = $2, updated_by = $3 \
+             WHERE workspace_id = $4 AND user_id = $5 AND deleted_at IS NULL \
+             AND (role <> 'owner' OR $6 = 'owner' OR ",
+            owners!("$7"),
+            " > 1)",
+        )))
+        .bind(role.as_str())
+        .bind(change.at)
+        .bind(change.by)
+        .bind(workspace_id)
+        .bind(user_id)
+        .bind(role.as_str())
+        .bind(workspace_id)
+        .execute(&mut **tx)
+        .await?;
+        let set = done.rows_affected() > 0;
+        if set {
+            self.keep_member_version(tx, workspace_id, user_id, "updated", change)
+                .await?;
+        }
+        Ok(set)
+    }
+
+    /// Hands an organization from one Owner to another member in one
+    /// write: `to` becomes Owner and `from` Admin. `false`, with nothing
+    /// changed, when that would leave no Owner with a live account, as
+    /// when `to` left in the meantime.
+    pub async fn transfer_ownership(
+        &self,
+        workspace_id: i64,
+        from: i64,
+        to: i64,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let moved = async {
+            let mut tx = self.pool.begin().await?;
+            self.lock_workspace(&mut tx, workspace_id).await?;
+            self.make_owner_in(&mut tx, workspace_id, to, change)
+                .await?;
+            // Refused: dropping the write takes the new Owner back.
+            if self
+                .set_member_role_in(&mut tx, workspace_id, from, WorkspaceRole::Admin, change)
+                .await?
+            {
+                tx.commit().await.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        };
+        moved.await.map_err(DbError::from)
     }
 
     /// Removes a live member softly; `false` when there is no such member,
@@ -867,14 +1065,16 @@ impl Db {
             let mut tx = self.pool.begin().await?;
             sqlx::query(self.sql(
                 "INSERT INTO invitations (workspace_id, email, role, token_hash, expires_at, \
-                 created_at, updated_at, created_by, updated_by) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 sent_at, send_status, created_at, updated_at, created_by, updated_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             ))
             .bind(new.workspace_id)
             .bind(&email)
             .bind(new.role.as_str())
             .bind(new.token_hash)
             .bind(new.expires_at)
+            .bind(new.change.at)
+            .bind(new.send_status)
             .bind(new.change.at)
             .bind(new.change.at)
             .bind(new.change.by)
@@ -895,32 +1095,114 @@ impl Db {
     }
 
     /// Whether `email` has an invitation to the workspace that can still
-    /// be accepted at `now`.
-    pub async fn invited(&self, workspace_id: i64, email: &str, now: i64) -> Result<bool, DbError> {
+    /// be accepted at `now`, other than the one with the ID `except` (0
+    /// for none).
+    pub async fn invited(
+        &self,
+        workspace_id: i64,
+        email: &str,
+        now: i64,
+        except: i64,
+    ) -> Result<bool, DbError> {
         sqlx::query_scalar::<_, i64>(self.sql(
             "SELECT COUNT(*) FROM invitations WHERE workspace_id = $1 AND email = $2 \
-             AND accepted_at IS NULL AND deleted_at IS NULL AND expires_at > $3",
+             AND accepted_at IS NULL AND deleted_at IS NULL AND expires_at > $3 AND id <> $4",
         ))
         .bind(workspace_id)
         .bind(email.trim().to_lowercase())
         .bind(now)
+        .bind(except)
         .fetch_one(&self.pool)
         .await
         .map(|count| count > 0)
         .map_err(DbError::from)
     }
 
-    /// A workspace's invitations not accepted or revoked, expired ones
-    /// too, newest first.
-    pub async fn invitations(&self, workspace_id: i64) -> Result<Vec<Invitation>, DbError> {
-        sqlx::query_as::<_, InvitationRow>(self.sql(concat!(
+    /// A page of a workspace's invitations not accepted or revoked,
+    /// expired ones too, newest first, and their total.
+    pub async fn invitations_page(
+        &self,
+        workspace_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Invitation>, i64), DbError> {
+        let rows = sqlx::query_as::<_, InvitationRow>(self.sql(concat!(
             invitation_select!(),
-            " AND i.workspace_id = $1 AND i.accepted_at IS NULL ORDER BY i.id DESC",
+            " AND i.workspace_id = $1 AND i.accepted_at IS NULL ORDER BY i.id DESC \
+             LIMIT $2 OFFSET $3",
         )))
         .bind(workspace_id)
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&self.pool)
+        .await;
+        let total = sqlx::query_scalar(self.sql(
+            "SELECT COUNT(*) FROM invitations i JOIN workspaces w ON w.id = i.workspace_id \
+             WHERE i.deleted_at IS NULL AND w.deleted_at IS NULL AND i.workspace_id = $1 \
+             AND i.accepted_at IS NULL",
+        ))
+        .bind(workspace_id)
+        .fetch_one(&self.pool)
         .await
-        .map(|rows| rows.into_iter().map(Invitation::from).collect())
+        .map_err(DbError::from);
+        rows.map_err(DbError::from).and_then(|rows| {
+            total.map(|total| (rows.into_iter().map(Invitation::from).collect(), total))
+        })
+    }
+
+    /// Gives an invitation not accepted or revoked a new token and expiry,
+    /// so its old link stops working; `false` when there is none.
+    pub async fn resend_invitation(
+        &self,
+        id: i64,
+        resend: &Resend<'_>,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let resent = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE invitations SET token_hash = $1, expires_at = $2, sent_at = $3, \
+                 send_status = $4, updated_at = $5, updated_by = $6 \
+                 WHERE id = $7 AND accepted_at IS NULL AND deleted_at IS NULL",
+            ))
+            .bind(resend.token_hash)
+            .bind(resend.expires_at)
+            .bind(change.at)
+            .bind(resend.send_status)
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            let resent = done.rows_affected() > 0;
+            if resent {
+                self.keep_invitation_version(&mut tx, id, "resent", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| resent)
+        };
+        resent.await.map_err(DbError::from)
+    }
+
+    /// Notes what became of the email carrying the token with this hash.
+    /// An invitation sent again since has another hash and keeps its own
+    /// status. Like a token's last use, this is no change to the record:
+    /// it gets no version.
+    pub async fn set_invitation_send_status(
+        &self,
+        id: i64,
+        token_hash: &str,
+        status: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query(
+            self.sql("UPDATE invitations SET send_status = $1 WHERE id = $2 AND token_hash = $3"),
+        )
+        .bind(status)
+        .bind(id)
+        .bind(token_hash)
+        .execute(&self.pool)
+        .await
+        .map(drop)
         .map_err(DbError::from)
     }
 

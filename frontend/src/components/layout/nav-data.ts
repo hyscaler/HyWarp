@@ -9,7 +9,7 @@ import {
 import { auditNavItem } from '@/features/audit/nav'
 import { blockedHostsNavItem } from '@/features/blocked-hosts/nav'
 import { linksNavItem } from '@/features/links/nav'
-import { organizationsNavItem } from '@/features/organizations/nav'
+import { organizationNavItem } from '@/features/organizations/nav'
 import { takedownsNavItem } from '@/features/takedowns/nav'
 import { tokensNavItem } from '@/features/tokens/nav'
 import { type NavGroup } from './types'
@@ -20,7 +20,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
       linksNavItem,
-      organizationsNavItem,
+      organizationNavItem,
       { title: 'Users', url: '/users', icon: Users, adminOnly: true },
       auditNavItem,
       blockedHostsNavItem,

@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Download, Plus, Search, Settings, Tags, Upload } from 'lucide-react'
+import { Download, Plus, Search, Tags, Upload } from 'lucide-react'
 import { linksApi } from '@/api/links'
 import type { ShortLink } from '@/api/types'
 import { canChangeAnyLink, canCreateLinks } from '@/lib/permissions'
-import { useLinks, useWorkspaces } from '@/hooks/use-links'
+import { useLinks } from '@/hooks/use-links'
 import { useTags } from '@/hooks/use-tags'
+import { useLinkedWorkspace, useWorkspace } from '@/hooks/use-workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -17,7 +18,7 @@ import {
 } from '@/components/ui/select'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
-import { OrganizationDialog } from '@/features/organizations/components/organization-dialog'
+import { NotFoundError } from '@/features/errors/not-found-error'
 import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
 import { LinkHistoryDialog } from './components/link-history-dialog'
@@ -26,7 +27,6 @@ import { LinkQrDialog } from './components/link-qr-dialog'
 import { LinkStatsDialog } from './components/link-stats-dialog'
 import { LinksTable } from './components/links-table'
 import { TagsDialog } from './components/tags-dialog'
-import { WorkspaceSelect } from './components/workspace-select'
 
 const route = getRouteApi('/_authenticated/links/')
 const PER_PAGE = 20
@@ -36,7 +36,6 @@ const ANY_TAG = 'any-tag'
 
 type DialogState =
   | { kind: 'import' }
-  | { kind: 'organization' }
   | { kind: 'tags' }
   | { kind: 'delete'; link: ShortLink }
   | { kind: 'history'; link: ShortLink }
@@ -47,11 +46,19 @@ type DialogState =
 export function Links() {
   const search = route.useSearch()
   const navigate = route.useNavigate()
-  const workspaces = useWorkspaces()
-  const items = workspaces.data?.items ?? []
-  // The workspace asked for, or the personal one.
-  const workspace =
-    items.find((w) => w.id === search.workspace) ?? items[0] ?? null
+  // The workspace chosen in the sidebar. A link that names one chooses it,
+  // then drops the name from the address.
+  const workspaces = useWorkspace()
+  const workspace = workspaces.current
+  const linked = useLinkedWorkspace(search.workspace)
+  useEffect(() => {
+    if (linked === 'selected') {
+      navigate({
+        search: (prev) => ({ ...prev, workspace: undefined }),
+        replace: true,
+      })
+    }
+  }, [linked, navigate])
   const q = search.q ?? ''
   const page = search.page ?? 1
   const tag = search.tag ?? ''
@@ -63,6 +70,8 @@ export function Links() {
   const [query, setQuery] = useState(q)
   const [dialog, setDialog] = useState<DialogState>(null)
   const close = () => setDialog(null)
+
+  if (linked === 'missing') return <NotFoundError />
 
   return (
     <>
@@ -76,27 +85,6 @@ export function Links() {
             </p>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
-            {workspace && (
-              <WorkspaceSelect
-                workspaces={items}
-                value={workspace.id}
-                onChange={(id) => {
-                  setQuery('')
-                  navigate({ search: { workspace: id } })
-                }}
-                onCreate={() => setDialog({ kind: 'organization' })}
-              />
-            )}
-            {workspace?.kind === 'organization' && (
-              <Button asChild variant='outline'>
-                <Link
-                  to='/organizations/$id'
-                  params={{ id: String(workspace.id) }}
-                >
-                  <Settings /> Organization
-                </Link>
-              </Button>
-            )}
             {workspace && (
               <Button asChild variant='outline'>
                 <a href={linksApi.exportUrl(workspace.id)} download>
@@ -122,7 +110,7 @@ export function Links() {
             )}
             {workspace && canCreateLinks(workspace.role) && (
               <Button asChild>
-                <Link to='/links/new' search={{ workspace: workspace.id }}>
+                <Link to='/links/new'>
                   <Plus /> New link
                 </Link>
               </Button>
@@ -219,9 +207,6 @@ export function Links() {
         )}
       </Main>
 
-      {dialog?.kind === 'organization' && (
-        <OrganizationDialog onClose={close} />
-      )}
       {workspace && dialog?.kind === 'tags' && (
         <TagsDialog workspaceId={workspace.id} onClose={close} />
       )}

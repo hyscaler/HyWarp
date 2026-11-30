@@ -133,6 +133,8 @@ async fn workspaces() {
                 slug: None,
                 role: WorkspaceRole::Owner,
                 created_at: NOW,
+                description: String::new(),
+                logo_hash: None,
             },
             "{which}"
         );

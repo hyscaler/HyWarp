@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Organizations, their members and invitations (docs/API.md,
-//! docs/adr/0011-organizations.md, docs/adr/0012-organization-details.md).
+//! Organizations, their members, invitations, activity and logo
+//! (docs/API.md, docs/adr/0011-organizations.md,
+//! docs/adr/0012-organization-details.md,
+//! docs/adr/0023-organization-switcher-and-settings.md).
 //!
 //! Every handler finds the caller's live membership of a live
 //! organization first. A personal workspace, a deleted organization or
@@ -12,27 +14,44 @@
 //! its members and never its links.
 
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use hywarp_config::Mail;
 use hywarp_db::{
-    Appointment, DbError, Invitation, Member, NewInvitation, NewOrganization, OrganizationPatch,
-    User, Workspace, WorkspaceKind, WorkspaceRole,
+    Appointment, DbError, Invitation, Logo, Member, NewInvitation, NewOrganization,
+    OrganizationPatch, Resend, SEND_FAILED, SEND_LINK, SEND_PENDING, SEND_SENT, User, Workspace,
+    WorkspaceKind, WorkspaceRole,
 };
+use hywarp_links::logo::LogoType;
 use hywarp_setup::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::audit::Scope;
 use crate::links::workspace_json;
+use crate::links_csv::Upload;
+use crate::users::Page;
 use crate::{Admin, ApiError, App, Authed, Body, Ready};
 
 /// How long an invitation works: a week, long enough to be seen after a
 /// weekend away, short enough that a forgotten one stops working.
 pub(crate) const INVITATION_SECONDS: i64 = 7 * 86_400;
 
-/// Invitations one user may send per window, so an organization cannot
-/// be used to send email in bulk.
+/// Invitations one user may send per window, first sends and repeats
+/// together, so an organization cannot be used to send email in bulk.
 const INVITES_PER_USER: usize = 20;
+
+/// Times one invitation may be sent again per window, so it cannot be
+/// used to fill one inbox.
+const RESENDS_PER_INVITATION: usize = 3;
+
+/// Largest body of a logo upload: one byte over the largest logo, so a
+/// file just over the cap is refused as too large by its own check.
+pub(crate) const LOGO_BODY_MAX: usize = hywarp_links::logo::LOGO_MAX + 1;
+
+const INVITATION_SUBJECT: &str = "You are invited to an organization";
+const BAD_LOGO: &str = "Use a PNG, JPEG or WebP image of at most 256 KiB.";
 
 const TAKEN: &str = "This address is taken. Choose another.";
 const NO_ADDRESS: &str =
@@ -128,18 +147,33 @@ pub(crate) async fn record_sign_up(
         if workspace.kind == WorkspaceKind::Personal {
             continue;
         }
-        let (action, target) = if joined == Some(workspace.id) {
+        let (action, target, detail) = if joined == Some(workspace.id) {
             (
                 "member.joined",
                 format!("organization:{}:user:{}", workspace.id, user.id),
+                user.email.as_str(),
             )
         } else {
             (
                 "organization.created",
                 format!("organization:{}", workspace.id),
+                workspace.name.as_str(),
             )
         };
-        crate::audit::record(ready, now, Some(user), action, Some(&target), ip).await;
+        let scope = Scope {
+            workspace_id: workspace.id,
+            detail: Some(detail),
+        };
+        crate::audit::write(
+            ready,
+            now,
+            Some(user),
+            action,
+            Some(&target),
+            ip,
+            Some(scope),
+        )
+        .await;
     }
     Ok(())
 }
@@ -180,7 +214,10 @@ fn member_json(member: &Member) -> Value {
     })
 }
 
-fn invitation_json(invitation: &Invitation) -> Value {
+/// An invitation as listed. `link` is its link, given only to the inviter
+/// of an installation that sends no email, and only in the answer to the
+/// write that made it.
+fn invitation_json(invitation: &Invitation, link: Option<&str>) -> Value {
     json!({
         "id": invitation.id,
         "workspace_id": invitation.workspace_id,
@@ -189,11 +226,31 @@ fn invitation_json(invitation: &Invitation) -> Value {
         "created_at": invitation.created_at,
         "created_by": invitation.created_by,
         "expires_at": invitation.expires_at,
+        "sent_at": invitation.sent_at,
+        "send_status": invitation.send_status,
+        "link": link,
     })
 }
 
 fn items(items: Vec<Value>) -> Response {
     Json(json!({ "items": items })).into_response()
+}
+
+fn paged(items: Vec<Value>, total: i64, page: i64, per_page: i64) -> Response {
+    Json(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+    }))
+    .into_response()
+}
+
+/// Where a member's browser loads an organization's logo from. The start
+/// of the hash makes a new logo a new address.
+pub(crate) fn logo_path(id: i64, hash: &str) -> String {
+    let version = hash.get(..16).unwrap_or(hash);
+    format!("/api/v1/organizations/{id}/logo?v={version}")
 }
 
 /// The caller's live organization; `404` for anything else.
@@ -239,16 +296,14 @@ async fn owned(authed: &Authed, id: i64) -> Result<Workspace, ApiError> {
     organization_as(authed, id, WorkspaceRole::Owner, "Only owners can do that.").await
 }
 
-async fn record(authed: &Authed, action: &str, target: &str) {
-    crate::audit::record(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
-        action,
-        Some(target),
-        &authed.ip.0,
-    )
-    .await;
+/// Records what `authed` did in organization `id`, with a few words on
+/// what it touched for the organization's own log.
+async fn record(authed: &Authed, id: i64, action: &str, target: &str, detail: &str) {
+    let scope = Scope {
+        workspace_id: id,
+        detail: Some(detail),
+    };
+    crate::audit::record_in(authed, scope, action, target).await;
 }
 
 fn parse_role(role: &str) -> Result<WorkspaceRole, ApiError> {
@@ -279,8 +334,10 @@ pub(crate) async fn create(authed: Authed, Body(body): Body<Create>) -> Result<R
     };
     record(
         &authed,
+        workspace.id,
         "organization.created",
         &format!("organization:{}", workspace.id),
+        &workspace.name,
     )
     .await;
     tracing::info!(
@@ -301,37 +358,47 @@ pub(crate) async fn get_one(authed: Authed, Path(id): Path<i64>) -> Result<Respo
 pub(crate) struct Update {
     name: Option<String>,
     slug: Option<String>,
+    description: Option<String>,
 }
 
 /// `PATCH /api/v1/organizations/{id}`: Owners rename it or change its
-/// slug. An empty slug leaves it as it is.
+/// slug; admins and owners change its description. An empty slug leaves
+/// it as it is.
 pub(crate) async fn update(
     authed: Authed,
     Path(id): Path<i64>,
     Body(body): Body<Update>,
 ) -> Result<Response, ApiError> {
-    owned(&authed, id).await?;
+    let workspace = managed(&authed, id).await?;
+    let sent_slug = body.slug.as_deref().filter(|slug| !slug.trim().is_empty());
+    if (body.name.is_some() || sent_slug.is_some()) && workspace.role != WorkspaceRole::Owner {
+        return Err(ApiError::forbidden(
+            "Only owners can change the name or the address.",
+        ));
+    }
     let mut errors = FieldErrors::new();
     let name = body.name.as_deref().and_then(|name| {
         hywarp_setup::check_name(name)
             .map_err(|err| errors.insert("name", err))
             .ok()
     });
-    let slug = body
-        .slug
-        .as_deref()
-        .filter(|slug| !slug.trim().is_empty())
-        .and_then(|slug| {
-            hywarp_links::check_organization_slug(slug)
-                .map_err(|err| errors.insert("slug", err))
-                .ok()
-        });
+    let slug = sent_slug.and_then(|slug| {
+        hywarp_links::check_organization_slug(slug)
+            .map_err(|err| errors.insert("slug", err))
+            .ok()
+    });
+    let description = body.description.as_deref().and_then(|description| {
+        hywarp_links::check_description(description)
+            .map_err(|err| errors.insert("description", err))
+            .ok()
+    });
     if !errors.is_empty() {
         return Err(ApiError::invalid(errors));
     }
     let patch = OrganizationPatch {
         name: name.as_deref(),
         slug: slug.as_deref(),
+        description: description.as_deref(),
     };
     match authed
         .ready
@@ -345,10 +412,21 @@ pub(crate) async fn update(
         Err(DbError::Conflict) => return Err(taken("slug")),
         Err(err) => return Err(err.into()),
     }
+    let changed = [
+        ("name", name.is_some()),
+        ("address", slug.is_some()),
+        ("description", description.is_some()),
+    ];
+    let changed: Vec<&str> = changed
+        .into_iter()
+        .filter_map(|(field, sent)| sent.then_some(field))
+        .collect();
     record(
         &authed,
+        id,
         "organization.updated",
         &format!("organization:{id}"),
+        &changed.join(", "),
     )
     .await;
     tracing::info!(
@@ -357,6 +435,95 @@ pub(crate) async fn update(
         "organization updated"
     );
     get_one(authed, Path(id)).await
+}
+
+/// `PUT /api/v1/organizations/{id}/logo`: admins and owners set the logo
+/// from the bytes of a PNG, JPEG or WebP image. What the upload calls
+/// itself is never read: the bytes decide, and anything else is refused.
+pub(crate) async fn set_logo(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Upload(body): Upload,
+) -> Result<Response, ApiError> {
+    managed(&authed, id).await?;
+    let kind =
+        hywarp_links::logo::logo_type(&body).ok_or_else(|| ApiError::field("logo", BAD_LOGO))?;
+    let logo = Logo {
+        hash: hywarp_auth::digest_hex(&body),
+        content_type: kind.content_type().into(),
+        bytes: body.into(),
+    };
+    if !authed
+        .ready
+        .db
+        .set_logo(id, Some(&logo), &authed.change())
+        .await?
+    {
+        return Err(ApiError::not_found());
+    }
+    record(
+        &authed,
+        id,
+        "organization.logo_set",
+        &format!("organization:{id}"),
+        kind.content_type(),
+    )
+    .await;
+    tracing::info!(by = authed.user.id, workspace_id = id, "logo set");
+    get_one(authed, Path(id)).await
+}
+
+/// `DELETE /api/v1/organizations/{id}/logo`: admins and owners take the
+/// logo away.
+pub(crate) async fn remove_logo(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let workspace = managed(&authed, id).await?;
+    if workspace.logo_hash.is_none()
+        || !authed.ready.db.set_logo(id, None, &authed.change()).await?
+    {
+        return Err(ApiError::not_found());
+    }
+    record(
+        &authed,
+        id,
+        "organization.logo_removed",
+        &format!("organization:{id}"),
+        "",
+    )
+    .await;
+    tracing::info!(by = authed.user.id, workspace_id = id, "logo removed");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /api/v1/organizations/{id}/logo`: the logo, for members only. It
+/// goes out as the image type found when it was uploaded, never as
+/// anything a browser could run: the type is one of three constants,
+/// sniffing is off on every answer, and the policy lets the answer load
+/// nothing if it is opened on its own.
+pub(crate) async fn logo(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    organization(&authed, id).await?;
+    let logo = authed
+        .ready
+        .db
+        .logo(id)
+        .await
+        .map_err(ApiError::from)
+        .and_then(|logo| logo.ok_or_else(ApiError::not_found))?;
+    let kind = LogoType::from_content_type(&logo.content_type).ok_or_else(ApiError::not_found)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind.content_type()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox",
+            ),
+            (
+                header::HeaderName::from_static("cross-origin-resource-policy"),
+                "same-origin",
+            ),
+        ],
+        logo.bytes,
+    )
+        .into_response())
 }
 
 /// `DELETE /api/v1/organizations/{id}`: a soft delete, by an Owner.
@@ -372,8 +539,10 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
     }
     record(
         &authed,
+        id,
         "organization.deleted",
         &format!("organization:{id}"),
+        "",
     )
     .await;
     tracing::info!(
@@ -403,6 +572,8 @@ pub(crate) async fn deleted(authed: Authed) -> Result<Response, ApiError> {
                     "slug": d.workspace.slug,
                     "role": d.workspace.role.as_str(),
                     "created_at": d.workspace.created_at,
+                    "description": d.workspace.description,
+                    "logo": Value::Null,
                     "deleted_at": d.deleted_at,
                     "deleted_by": d.deleted_by,
                 })
@@ -442,8 +613,10 @@ pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Respo
     }
     record(
         &authed,
+        id,
         "organization.restored",
         &format!("organization:{id}"),
+        "",
     )
     .await;
     tracing::info!(
@@ -469,17 +642,78 @@ pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Respo
                     "changed_by": v.changed_by,
                     "name": v.name,
                     "slug": v.slug,
+                    "description": v.description,
+                    "logo_hash": v.logo_hash,
                 })
             })
             .collect(),
     ))
 }
 
-/// `GET /api/v1/organizations/{id}/members`: for every member.
-pub(crate) async fn members(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+#[derive(Deserialize)]
+pub(crate) struct MemberQuery {
+    page: Option<i64>,
+    per_page: Option<i64>,
+    q: Option<String>,
+}
+
+/// `GET /api/v1/organizations/{id}/members?q=&page=&per_page=`: a page of
+/// the members whose name or email matches `q`, for every member.
+pub(crate) async fn members(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Query(query): Query<MemberQuery>,
+) -> Result<Response, ApiError> {
     organization(&authed, id).await?;
-    let members = authed.ready.db.members(id).await?;
-    Ok(items(members.iter().map(member_json).collect()))
+    let page = Page {
+        page: query.page,
+        per_page: query.per_page,
+    };
+    let (per_page, number) = page.resolve();
+    let (members, total) = authed
+        .ready
+        .db
+        .members_page(id, query.q.as_deref(), per_page, (number - 1) * per_page)
+        .await?;
+    Ok(paged(
+        members.iter().map(member_json).collect(),
+        total,
+        number,
+        per_page,
+    ))
+}
+
+/// `GET /api/v1/organizations/{id}/activity?page=&per_page=`: what
+/// happened in this organization, newest first, for admins and owners.
+/// Only events recorded for this organization are read, and never the
+/// address they came from.
+pub(crate) async fn activity(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Query(page): Query<Page>,
+) -> Result<Response, ApiError> {
+    managed(&authed, id).await?;
+    let (per_page, number) = page.resolve();
+    let (events, total) = authed
+        .ready
+        .db
+        .list_activity(id, per_page, (number - 1) * per_page)
+        .await?;
+    let items = events
+        .iter()
+        .map(|event| {
+            json!({
+                "id": event.id,
+                "created_at": event.created_at,
+                "created_by": event.created_by,
+                "created_by_email": event.created_by_email,
+                "action": event.action,
+                "target": event.target,
+                "detail": event.detail,
+            })
+        })
+        .collect();
+    Ok(paged(items, total, number, per_page))
 }
 
 /// `GET /api/v1/organizations/{id}/members/history`: for admins and
@@ -549,8 +783,10 @@ pub(crate) async fn set_role(
     }
     record(
         &authed,
+        id,
         "member.role_changed",
         &format!("organization:{id}:user:{user_id}"),
+        &format!("{} to {}", member.email, role.as_str()),
     )
     .await;
     tracing::info!(
@@ -600,8 +836,10 @@ pub(crate) async fn remove(
     };
     record(
         &authed,
+        id,
         action,
         &format!("organization:{id}:user:{user_id}"),
+        &member.email,
     )
     .await;
     tracing::info!(
@@ -612,6 +850,55 @@ pub(crate) async fn remove(
         "membership ended"
     );
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Transfer {
+    user_id: i64,
+}
+
+/// `POST /api/v1/organizations/{id}/transfer`: an Owner hands the
+/// organization to another member, who becomes Owner while the caller
+/// becomes Admin, in one write.
+pub(crate) async fn transfer(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Body(body): Body<Transfer>,
+) -> Result<Response, ApiError> {
+    owned(&authed, id).await?;
+    let user_id = body.user_id;
+    if user_id == authed.user.id {
+        return Err(ApiError::field(
+            "user_id",
+            "You are an owner already. Choose another member.",
+        ));
+    }
+    let member = member_of(&authed, id, user_id).await?;
+    if !authed
+        .ready
+        .db
+        .transfer_ownership(id, authed.user.id, user_id, &authed.change())
+        .await?
+    {
+        return Err(ApiError::conflict(
+            "That member left in the meantime. Choose another member.",
+        ));
+    }
+    record(
+        &authed,
+        id,
+        "organization.transferred",
+        &format!("organization:{id}:user:{user_id}"),
+        &member.email,
+    )
+    .await;
+    tracing::info!(
+        by = authed.user.id,
+        workspace_id = id,
+        user_id,
+        "ownership transferred"
+    );
+    get_one(authed, Path(id)).await
 }
 
 /// `GET /api/v1/admin/organizations/ownerless`: for site admins, the live
@@ -662,8 +949,10 @@ pub(crate) async fn appoint(
     }
     record(
         &authed,
+        id,
         "member.owner_appointed",
         &format!("organization:{id}:user:{user_id}"),
+        "",
     )
     .await;
     tracing::info!(
@@ -675,11 +964,109 @@ pub(crate) async fn appoint(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `GET /api/v1/organizations/{id}/invitations`: for admins and owners.
-pub(crate) async fn invitations(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+/// `GET /api/v1/organizations/{id}/invitations?page=&per_page=`: a page
+/// of the invitations not accepted or revoked, for admins and owners.
+pub(crate) async fn invitations(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Query(page): Query<Page>,
+) -> Result<Response, ApiError> {
     managed(&authed, id).await?;
-    let invitations = authed.ready.db.invitations(id).await?;
-    Ok(items(invitations.iter().map(invitation_json).collect()))
+    let (per_page, number) = page.resolve();
+    let (invitations, total) = authed
+        .ready
+        .db
+        .invitations_page(id, per_page, (number - 1) * per_page)
+        .await?;
+    Ok(paged(
+        invitations
+            .iter()
+            .map(|invitation| invitation_json(invitation, None))
+            .collect(),
+        total,
+        number,
+        per_page,
+    ))
+}
+
+/// A new invitation token, the hash that is stored, and how its link
+/// travels: by email when the installation sends email, else through the
+/// inviter.
+struct Outgoing {
+    token: String,
+    hash: String,
+    mail: Option<Mail>,
+}
+
+impl Outgoing {
+    fn new(app: &App, authed: &Authed) -> Result<Outgoing, ApiError> {
+        let token = hywarp_auth::encode_token(&app.random::<32>()?);
+        Ok(Outgoing {
+            hash: hywarp_auth::token_hash(&token),
+            token,
+            mail: authed.ready.config.mail.clone(),
+        })
+    }
+
+    fn send_status(&self) -> &'static str {
+        if self.mail.is_some() {
+            SEND_PENDING
+        } else {
+            SEND_LINK
+        }
+    }
+
+    /// Sends the link by email in the background, or hands it to the
+    /// inviter: the invitation as its write answers it.
+    fn send(self, authed: &Authed, organization: &str, invitation: &Invitation) -> Value {
+        let public_url = authed.ready.config.server.public_url.as_str();
+        let link = format!("{public_url}/invite?token={}", self.token);
+        let Some(mail) = self.mail else {
+            return invitation_json(invitation, Some(&link));
+        };
+        let text = format!(
+            "{inviter} ({inviter_email}) invited you to join {organization} on {app_name} as {role}.\n\n\
+             Accept within a week here:\n\n\
+             {link}\n\n\
+             If you do not want to join, ignore this email.\n",
+            inviter = authed.user.name,
+            inviter_email = authed.user.email,
+            app_name = crate::APP_NAME,
+            role = invitation.role.as_str(),
+        );
+        let (ready, id, hash) = (authed.ready.clone(), invitation.id, self.hash);
+        let to = invitation.email.clone();
+        tokio::spawn(async move {
+            let sent = crate::email::send(&mail, &to, INVITATION_SUBJECT, text).await;
+            let status = match sent {
+                Ok(()) => SEND_SENT,
+                Err(err) => {
+                    tracing::warn!(%err, invitation_id = id, "invitation not sent");
+                    SEND_FAILED
+                }
+            };
+            if let Err(err) = ready.db.set_invitation_send_status(id, &hash, status).await {
+                tracing::warn!(%err, invitation_id = id, "invitation send status not kept");
+            }
+        });
+        invitation_json(invitation, None)
+    }
+}
+
+/// `409` when the account with this email is a member already.
+async fn not_a_member(authed: &Authed, id: i64, email: &str) -> Result<(), ApiError> {
+    let existing = authed.ready.db.credentials_by_email(email).await?;
+    if let Some(credentials) = existing
+        && authed
+            .ready
+            .db
+            .member(id, credentials.user.id)
+            .await?
+            .is_some()
+    {
+        return Err(ApiError::conflict("That email is already a member."));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -690,7 +1077,8 @@ pub(crate) struct Invite {
 
 /// `POST /api/v1/organizations/{id}/invitations`: admins and owners
 /// invite an email to a role no higher than their own. The link goes by
-/// email only, so this needs SMTP.
+/// email; an installation that sends none answers with the link, for the
+/// inviter to pass on.
 pub(crate) async fn invite(
     State(app): State<App>,
     authed: Authed,
@@ -698,11 +1086,6 @@ pub(crate) async fn invite(
     Body(body): Body<Invite>,
 ) -> Result<Response, ApiError> {
     let workspace = managed(&authed, id).await?;
-    let mail = authed.ready.config.mail.clone().ok_or_else(|| {
-        ApiError::conflict(
-            "Invitations go by email, and this server sends none. Ask its admin to set up SMTP.",
-        )
-    })?;
     let mut errors = FieldErrors::new();
     let email = hywarp_setup::check_email(&body.email)
         .map_err(|err| errors.insert("email", err))
@@ -727,23 +1110,13 @@ pub(crate) async fn invite(
             .map_err(ApiError::too_many)?;
         limiter.fail(&key, authed.now);
     }
-    let existing = authed.ready.db.credentials_by_email(&email).await?;
-    if let Some(credentials) = existing
-        && authed
-            .ready
-            .db
-            .member(id, credentials.user.id)
-            .await?
-            .is_some()
-    {
-        return Err(ApiError::conflict("That email is already a member."));
-    }
-    if authed.ready.db.invited(id, &email, authed.now).await? {
+    not_a_member(&authed, id, &email).await?;
+    if authed.ready.db.invited(id, &email, authed.now, 0).await? {
         return Err(ApiError::conflict(
-            "That email is already invited. Revoke the invitation to send a new one.",
+            "That email is already invited. Send that invitation again, or revoke it first.",
         ));
     }
-    let token = hywarp_auth::encode_token(&app.random::<32>()?);
+    let outgoing = Outgoing::new(&app, &authed)?;
     let invitation = authed
         .ready
         .db
@@ -751,28 +1124,18 @@ pub(crate) async fn invite(
             workspace_id: id,
             email: &email,
             role,
-            token_hash: &hywarp_auth::token_hash(&token),
+            token_hash: &outgoing.hash,
             expires_at: authed.now + INVITATION_SECONDS,
+            send_status: outgoing.send_status(),
             change: authed.change(),
         })
         .await?;
-    let public_url = authed.ready.config.server.public_url.as_str();
-    let text = format!(
-        "{inviter} ({inviter_email}) invited you to join {organization} on {app_name} as {role}.\n\n\
-         Accept within a week here:\n\n\
-         {public_url}/invite?token={token}\n\n\
-         If you do not want to join, ignore this email.\n",
-        inviter = authed.user.name,
-        inviter_email = authed.user.email,
-        organization = workspace.name,
-        app_name = crate::APP_NAME,
-        role = role.as_str(),
-    );
-    crate::email::send_later(mail, email, "You are invited to an organization", text);
     record(
         &authed,
+        id,
         "invitation.created",
         &format!("invitation:{}", invitation.id),
+        &format!("{email} as {}", role.as_str()),
     )
     .await;
     tracing::info!(
@@ -781,7 +1144,123 @@ pub(crate) async fn invite(
         invitation_id = invitation.id,
         "invitation sent"
     );
-    Ok((StatusCode::CREATED, Json(invitation_json(&invitation))).into_response())
+    let answer = outgoing.send(&authed, &workspace.name, &invitation);
+    Ok((StatusCode::CREATED, Json(answer)).into_response())
+}
+
+/// An invitation of organization `id` that is not accepted or revoked,
+/// when the caller's role reaches the role it grants; `404` when there is
+/// none, `403` with `detail` for a role too low.
+async fn open_invitation(
+    authed: &Authed,
+    workspace: &Workspace,
+    invitation_id: i64,
+    detail: &str,
+) -> Result<Invitation, ApiError> {
+    let invitation = authed
+        .ready
+        .db
+        .invitation(invitation_id)
+        .await?
+        .filter(|invitation| {
+            invitation.workspace_id == workspace.id && invitation.accepted_at.is_none()
+        })
+        .ok_or_else(ApiError::not_found)?;
+    if invitation.role > workspace.role {
+        return Err(ApiError::forbidden(detail));
+    }
+    Ok(invitation)
+}
+
+/// `409` for an invitation whose email was `invited` again since.
+fn newest(invited: bool) -> Result<(), ApiError> {
+    if invited {
+        Err(ApiError::conflict(
+            "That email has a newer invitation. Revoke this one.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// `POST /api/v1/organizations/{id}/invitations/{invitation_id}/resend`:
+/// admins and owners send an invitation again, an expired one too. It
+/// gets a new token and a new week, so the link sent before stops
+/// working: only the hash of a token is kept, so the old link could not
+/// be sent a second time anyway.
+pub(crate) async fn resend(
+    State(app): State<App>,
+    authed: Authed,
+    Path((id, invitation_id)): Path<(i64, i64)>,
+) -> Result<Response, ApiError> {
+    let workspace = managed(&authed, id).await?;
+    let invitation = open_invitation(
+        &authed,
+        &workspace,
+        invitation_id,
+        "Only owners can send an invitation to owner again.",
+    )
+    .await?;
+    let (one, user) = (
+        format!("invite-resend:{invitation_id}"),
+        format!("invite-user:{}", authed.user.id),
+    );
+    {
+        let mut limiter = app.inner.limiter.lock().await;
+        limiter
+            .check(&one, RESENDS_PER_INVITATION, authed.now)
+            .and_then(|()| limiter.check(&user, INVITES_PER_USER, authed.now))
+            .map_err(ApiError::too_many)?;
+        limiter.fail(&one, authed.now);
+        limiter.fail(&user, authed.now);
+    }
+    not_a_member(&authed, id, &invitation.email).await?;
+    // An expired invitation may have been replaced by a newer one.
+    authed
+        .ready
+        .db
+        .invited(id, &invitation.email, authed.now, invitation_id)
+        .await
+        .map_err(ApiError::from)
+        .and_then(newest)?;
+    let outgoing = Outgoing::new(&app, &authed)?;
+    let expires_at = authed.now + INVITATION_SECONDS;
+    let send_status = outgoing.send_status();
+    let resend = Resend {
+        token_hash: &outgoing.hash,
+        expires_at,
+        send_status,
+    };
+    if !authed
+        .ready
+        .db
+        .resend_invitation(invitation_id, &resend, &authed.change())
+        .await?
+    {
+        // Accepted or revoked in the meantime.
+        return Err(ApiError::not_found());
+    }
+    let invitation = Invitation {
+        expires_at,
+        sent_at: Some(authed.now),
+        send_status: Some(send_status.into()),
+        ..invitation
+    };
+    record(
+        &authed,
+        id,
+        "invitation.resent",
+        &format!("invitation:{invitation_id}"),
+        &invitation.email,
+    )
+    .await;
+    tracing::info!(
+        by = authed.user.id,
+        workspace_id = id,
+        invitation_id,
+        "invitation sent again"
+    );
+    Ok(Json(outgoing.send(&authed, &workspace.name, &invitation)).into_response())
 }
 
 /// `DELETE /api/v1/organizations/{id}/invitations/{invitation_id}`:
@@ -792,18 +1271,13 @@ pub(crate) async fn revoke(
     Path((id, invitation_id)): Path<(i64, i64)>,
 ) -> Result<Response, ApiError> {
     let workspace = managed(&authed, id).await?;
-    let invitation = authed
-        .ready
-        .db
-        .invitation(invitation_id)
-        .await?
-        .filter(|invitation| invitation.workspace_id == id && invitation.accepted_at.is_none())
-        .ok_or_else(ApiError::not_found)?;
-    if invitation.role > workspace.role {
-        return Err(ApiError::forbidden(
-            "Only owners can revoke an invitation to owner.",
-        ));
-    }
+    let invitation = open_invitation(
+        &authed,
+        &workspace,
+        invitation_id,
+        "Only owners can revoke an invitation to owner.",
+    )
+    .await?;
     if !authed
         .ready
         .db
@@ -814,8 +1288,10 @@ pub(crate) async fn revoke(
     }
     record(
         &authed,
+        id,
         "invitation.revoked",
         &format!("invitation:{invitation_id}"),
+        &invitation.email,
     )
     .await;
     tracing::info!(
@@ -902,8 +1378,10 @@ pub(crate) async fn accept(authed: Authed, Body(body): Body<Token>) -> Result<Re
     }
     record(
         &authed,
+        id,
         "member.joined",
         &format!("organization:{id}:user:{}", authed.user.id),
+        &authed.user.email,
     )
     .await;
     tracing::info!(

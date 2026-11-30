@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { getRouteApi } from '@tanstack/react-router'
+import { Search } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Member, WorkspaceRole } from '@/api/types'
+import type { Member, Workspace } from '@/api/types'
 import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
@@ -16,6 +17,7 @@ import {
 } from '@/hooks/use-organizations'
 import { useCurrentUser } from '@/hooks/use-session'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Table,
   TableBody,
@@ -25,28 +27,67 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Pager } from '../components/pager'
 import { WorkspaceRoleSelect } from './role-select'
 
-/** Who belongs to the organization; Admins and Owners change roles and remove. */
-export function MembersSection({
-  organizationId,
-  role,
-}: {
-  organizationId: number
-  role: WorkspaceRole
-}) {
-  const navigate = useNavigate()
+const route = getRouteApi('/_authenticated/organization/')
+const PER_PAGE = 20
+
+/** Who belongs to the organization, a page at a time; admins and owners change roles and remove. */
+export function MembersTab({ organization }: { organization: Workspace }) {
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
   const me = useCurrentUser()
-  const members = useMembers(organizationId)
-  const setRole = useSetMemberRole(organizationId)
-  const removeMember = useRemoveMember(organizationId)
+  const q = search.q ?? ''
+  const page = search.page ?? 1
+  const members = useMembers(organization.id, q, page, PER_PAGE)
+  const setRole = useSetMemberRole(organization.id)
+  const removeMember = useRemoveMember(organization.id)
+  const [query, setQuery] = useState(q)
   const [removing, setRemoving] = useState<Member | null>(null)
   const items = members.data?.items ?? []
   const leaving = removing !== null && removing.user_id === me?.id
+  const role = organization.role
+
+  let note: string | null = null
+  if (members.isPending) note = 'Loading members...'
+  else if (members.isError) note = 'The members could not be loaded.'
+  else if (items.length === 0) {
+    note = q
+      ? `No member's name or email contains "${q}". Clear the search to see everyone.`
+      : 'No members on this page.'
+  }
 
   return (
-    <section className='flex flex-col gap-2'>
-      <h2 className='text-lg font-semibold'>Members</h2>
+    <section className='flex flex-col gap-3' aria-labelledby='members-heading'>
+      <h2 id='members-heading' className='sr-only'>
+        Members
+      </h2>
+      <form
+        role='search'
+        className='flex w-full max-w-md gap-2'
+        onSubmit={(event) => {
+          event.preventDefault()
+          navigate({
+            search: (prev) => ({
+              ...prev,
+              q: query.trim() || undefined,
+              page: undefined,
+            }),
+          })
+        }}
+      >
+        <Input
+          type='search'
+          placeholder='Search names and emails'
+          aria-label='Search members'
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <Button type='submit' variant='outline'>
+          <Search aria-hidden='true' /> Search
+        </Button>
+      </form>
       <div className='overflow-x-auto rounded-md border'>
         <Table>
           <TableHeader>
@@ -61,17 +102,13 @@ export function MembersSection({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {members.isPending && (
+            {note && (
               <TableRow>
-                <TableCell colSpan={5} className='h-16 text-center'>
-                  Loading members...
-                </TableCell>
-              </TableRow>
-            )}
-            {members.isError && (
-              <TableRow>
-                <TableCell colSpan={5} className='h-16 text-center'>
-                  The members could not be loaded.
+                <TableCell
+                  colSpan={5}
+                  className='h-16 text-center text-muted-foreground'
+                >
+                  {note}
                 </TableCell>
               </TableRow>
             )}
@@ -121,6 +158,9 @@ export function MembersSection({
                         onClick={() => setRemoving(member)}
                       >
                         {isSelf ? 'Leave' : 'Remove'}
+                        {!isSelf && (
+                          <span className='sr-only'> {member.name}</span>
+                        )}
                       </Button>
                     )}
                   </TableCell>
@@ -130,6 +170,17 @@ export function MembersSection({
           </TableBody>
         </Table>
       </div>
+      {members.data && (
+        <Pager
+          label='Members'
+          page={page}
+          total={members.data.total}
+          perPage={members.data.per_page}
+          onPage={(next) =>
+            navigate({ search: (prev) => ({ ...prev, page: next }) })
+          }
+        />
+      )}
       {removing && (
         <ConfirmDialog
           open
@@ -137,8 +188,8 @@ export function MembersSection({
           title={leaving ? 'Leave organization' : 'Remove member'}
           desc={
             leaving
-              ? 'Leave this organization? Your links stay with it, and you need a new invitation to come back.'
-              : `Remove ${removing.name} (${removing.email})? Their links stay with the organization.`
+              ? `Leave ${organization.name}? Your links stay with it, and you need a new invitation to come back.`
+              : `Remove ${removing.name} (${removing.email}) from ${organization.name}? Their links stay with the organization.`
           }
           confirmText={leaving ? 'Leave' : 'Remove'}
           destructive
@@ -147,10 +198,12 @@ export function MembersSection({
             removeMember.mutate(removing.user_id, {
               onSuccess: () => {
                 toast.success(
-                  leaving ? 'You left the organization.' : 'Member removed.'
+                  leaving
+                    ? `You left ${organization.name}.`
+                    : `${removing.name} is removed.`
                 )
                 setRemoving(null)
-                if (leaving) navigate({ to: '/organizations' })
+                if (leaving) navigate({ search: {} })
               },
               onError: handleServerError,
             })

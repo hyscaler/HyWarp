@@ -6,7 +6,7 @@ Website: https://hywarp.com
 
 ## Status
 
-Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles and invitations, API tokens, tags, link expiry and disabling, mobile-only links, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
+Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles, invitations, a logo and their own activity log, switched in the sidebar, API tokens, tags, link expiry and disabling, mobile-only links, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
 
 ## Download and install
 

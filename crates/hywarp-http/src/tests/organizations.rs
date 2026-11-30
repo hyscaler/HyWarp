@@ -9,7 +9,7 @@ use super::email::{next_mail, smtp_server, token_in};
 use super::*;
 
 /// Worlds on every engine that send email to a test server.
-async fn mail_worlds() -> Vec<(World, UnboundedReceiver<String>)> {
+pub(super) async fn mail_worlds() -> Vec<(World, UnboundedReceiver<String>)> {
     let mut worlds = Vec::new();
     for t in testkit::all().await {
         let (url, received) = smtp_server().await;
@@ -26,7 +26,7 @@ async fn mail_worlds() -> Vec<(World, UnboundedReceiver<String>)> {
 }
 
 /// A SQLite world that sends email to a test server.
-async fn mail_world() -> (World, UnboundedReceiver<String>) {
+pub(super) async fn mail_world() -> (World, UnboundedReceiver<String>) {
     let (url, received) = smtp_server().await;
     let world = World::with_env(&[
         ("SMTP_URL", &url),
@@ -37,7 +37,7 @@ async fn mail_world() -> (World, UnboundedReceiver<String>) {
 }
 
 /// Creates an organization and answers its ID.
-async fn create(client: &mut Client, name: &str) -> i64 {
+pub(super) async fn create(client: &mut Client, name: &str) -> i64 {
     let answer = client
         .call(
             Method::POST,
@@ -49,7 +49,7 @@ async fn create(client: &mut Client, name: &str) -> i64 {
     answer.json()["id"].as_i64().unwrap()
 }
 
-async fn invite(client: &mut Client, org: i64, email: &str, role: &str) -> Answer {
+pub(super) async fn invite(client: &mut Client, org: i64, email: &str, role: &str) -> Answer {
     client
         .call(
             Method::POST,
@@ -60,7 +60,7 @@ async fn invite(client: &mut Client, org: i64, email: &str, role: &str) -> Answe
 }
 
 /// Invites `email` and answers the token the email carried.
-async fn invite_token(
+pub(super) async fn invite_token(
     client: &mut Client,
     received: &mut UnboundedReceiver<String>,
     org: i64,
@@ -74,7 +74,7 @@ async fn invite_token(
     token_in(&mail, "/invite")
 }
 
-async fn accept(client: &mut Client, token: &str) -> Answer {
+pub(super) async fn accept(client: &mut Client, token: &str) -> Answer {
     client
         .call(
             Method::POST,
@@ -84,7 +84,7 @@ async fn accept(client: &mut Client, token: &str) -> Answer {
         .await
 }
 
-async fn lookup(client: &mut Client, token: &str) -> Answer {
+pub(super) async fn lookup(client: &mut Client, token: &str) -> Answer {
     client
         .call(
             Method::POST,
@@ -95,7 +95,7 @@ async fn lookup(client: &mut Client, token: &str) -> Answer {
 }
 
 /// A signed-in member of `org` in `role`, through an invitation.
-async fn member(
+pub(super) async fn member(
     world: &World,
     received: &mut UnboundedReceiver<String>,
     owner: &mut Client,
@@ -877,15 +877,6 @@ async fn invitations_are_sent_bound_and_used_once() {
 
 #[tokio::test]
 async fn invitations_are_checked_and_limited() {
-    // Without SMTP there is no way to send the link.
-    let world = World::new().await;
-    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
-    let org = create(&mut ada, "Acme").await;
-    problem(
-        &invite(&mut ada, org, "bob@example.com", "viewer").await,
-        StatusCode::CONFLICT,
-    );
-
     let (world, mut received) = mail_world().await;
     let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
     let org = create(&mut ada, "Acme").await;
@@ -1232,13 +1223,13 @@ async fn sign_ups_with_email_make_organizations() {
 }
 
 /// A trigger that makes a write fail.
-fn fail(event: &str) -> &'static str {
+pub(super) fn fail(event: &str) -> &'static str {
     format!("CREATE TRIGGER f {event} BEGIN SELECT RAISE(ABORT, 'fault'); END").leak()
 }
 
 /// A trigger that skips a write, as if another request changed the row
 /// first.
-fn skip(event: &str) -> &'static str {
+pub(super) fn skip(event: &str) -> &'static str {
     format!("CREATE TRIGGER f {event} BEGIN SELECT RAISE(IGNORE); END").leak()
 }
 
@@ -1374,7 +1365,7 @@ impl Setup {
         world.user("dan@example.com", Role::Member).await;
         let carol_token =
             invite_token(&mut ada, &mut received, org, "carol@example.com", "viewer").await;
-        let invitation = world.t.db.invitations(org).await.unwrap()[0].id;
+        let invitation = world.t.db.invitations_page(org, 1, 0).await.unwrap().0[0].id;
         let beta = create(&mut bob, "Beta").await;
         let ada_token =
             invite_token(&mut bob, &mut received, beta, "ada@example.com", "viewer").await;
@@ -1624,6 +1615,7 @@ async fn members_do_not_join_twice() {
             role: hywarp_db::WorkspaceRole::Member,
             token_hash: "other",
             expires_at: START + 60,
+            send_status: hywarp_db::SEND_PENDING,
             change: hywarp_db::Change {
                 at: START,
                 by: Some(ada_user.id),
