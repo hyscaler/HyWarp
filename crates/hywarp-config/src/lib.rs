@@ -409,7 +409,7 @@ impl CaptchaProvider {
                     "https://recaptcha.google.com/recaptcha/",
                 ],
                 style: &[],
-                connect: &[],
+                connect: &["https://www.google.com/recaptcha/"],
             },
         }
     }

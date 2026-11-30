@@ -61,7 +61,7 @@ Without a CAPTCHA the policy is what it was, byte for byte. With one, exactly th
 | --- | --- | --- | --- | --- |
 | Turnstile | `https://challenges.cloudflare.com` | `https://challenges.cloudflare.com` | | |
 | hCaptcha | `https://hcaptcha.com https://*.hcaptcha.com` | the same | the same | the same |
-| reCAPTCHA | `https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` | `https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/` | | |
+| reCAPTCHA | `https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` | `https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/` | | `https://www.google.com/recaptcha/` |
 
 The dashboard is one page, so the policy goes out with every answer, not only with the three forms. `frame-ancestors 'none'` and `X-Frame-Options: DENY` stay: nobody frames HyWarp.
 

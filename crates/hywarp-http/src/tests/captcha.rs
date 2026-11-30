@@ -314,7 +314,7 @@ async fn the_policy_opens_for_the_one_provider_only() {
             "default-src 'self'; \
              script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; \
              style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; \
-             connect-src 'self'; \
+             connect-src 'self' https://www.google.com/recaptcha/; \
              frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; \
              frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
         ),

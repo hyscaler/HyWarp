@@ -737,7 +737,7 @@ fn captcha_providers() {
                     "https://recaptcha.google.com/recaptcha/",
                 ],
                 style: none,
-                connect: none,
+                connect: &["https://www.google.com/recaptcha/"],
             },
         ),
     ];
