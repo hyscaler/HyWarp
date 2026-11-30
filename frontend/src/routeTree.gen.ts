@@ -34,6 +34,7 @@ import { Route as InstallationStep4RouteImport } from './routes/installation/ste
 import { Route as InstallationStep5RouteImport } from './routes/installation/step-5'
 import { Route as AuthenticatedAuditIndexRouteImport } from './routes/_authenticated/audit/index'
 import { Route as AuthenticatedLinksIndexRouteImport } from './routes/_authenticated/links/index'
+import { Route as AuthenticatedLinksNewRouteImport } from './routes/_authenticated/links/new'
 import { Route as AuthenticatedOrganizationsIndexRouteImport } from './routes/_authenticated/organizations/index'
 import { Route as AuthenticatedOrganizationsIdRouteImport } from './routes/_authenticated/organizations/$id'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
@@ -44,6 +45,8 @@ import { Route as AuthenticatedTokensIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedAdminBlockedHostsIndexRouteImport } from './routes/_authenticated/admin/blocked-hosts/index'
 import { Route as AuthenticatedAdminTakedownsIndexRouteImport } from './routes/_authenticated/admin/takedowns/index'
+import { Route as AuthenticatedLinksIdCreatedRouteImport } from './routes/_authenticated/links/$id.created'
+import { Route as AuthenticatedLinksIdEditRouteImport } from './routes/_authenticated/links/$id.edit'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -170,6 +173,11 @@ const AuthenticatedLinksIndexRoute = AuthenticatedLinksIndexRouteImport.update({
   path: '/links/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedLinksNewRoute = AuthenticatedLinksNewRouteImport.update({
+  id: '/links/new',
+  path: '/links/new',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedOrganizationsIndexRoute =
   AuthenticatedOrganizationsIndexRouteImport.update({
     id: '/organizations/',
@@ -229,6 +237,18 @@ const AuthenticatedAdminTakedownsIndexRoute =
     path: '/admin/takedowns/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedLinksIdCreatedRoute =
+  AuthenticatedLinksIdCreatedRouteImport.update({
+    id: '/links/$id/created',
+    path: '/links/$id/created',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedLinksIdEditRoute =
+  AuthenticatedLinksIdEditRouteImport.update({
+    id: '/links/$id/edit',
+    path: '/links/$id/edit',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -253,6 +273,7 @@ export interface FileRoutesByFullPath {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation/': typeof InstallationIndexRoute
+  '/links/new': typeof AuthenticatedLinksNewRoute
   '/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -263,6 +284,8 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
+  '/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
+  '/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
   '/admin/takedowns/': typeof AuthenticatedAdminTakedownsIndexRoute
 }
@@ -287,6 +310,7 @@ export interface FileRoutesByTo {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation': typeof InstallationIndexRoute
+  '/links/new': typeof AuthenticatedLinksNewRoute
   '/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -297,6 +321,8 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
+  '/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
+  '/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/admin/blocked-hosts': typeof AuthenticatedAdminBlockedHostsIndexRoute
   '/admin/takedowns': typeof AuthenticatedAdminTakedownsIndexRoute
 }
@@ -325,6 +351,7 @@ export interface FileRoutesById {
   '/installation/step-4': typeof InstallationStep4Route
   '/installation/step-5': typeof InstallationStep5Route
   '/installation/': typeof InstallationIndexRoute
+  '/_authenticated/links/new': typeof AuthenticatedLinksNewRoute
   '/_authenticated/organizations/$id': typeof AuthenticatedOrganizationsIdRoute
   '/_authenticated/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -335,6 +362,8 @@ export interface FileRoutesById {
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
+  '/_authenticated/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
+  '/_authenticated/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/_authenticated/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
   '/_authenticated/admin/takedowns/': typeof AuthenticatedAdminTakedownsIndexRoute
 }
@@ -363,6 +392,7 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation/'
+    | '/links/new'
     | '/organizations/$id'
     | '/settings/account'
     | '/settings/appearance'
@@ -373,6 +403,8 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/tokens/'
     | '/users/'
+    | '/links/$id/created'
+    | '/links/$id/edit'
     | '/admin/blocked-hosts/'
     | '/admin/takedowns/'
   fileRoutesByTo: FileRoutesByTo
@@ -397,6 +429,7 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation'
+    | '/links/new'
     | '/organizations/$id'
     | '/settings/account'
     | '/settings/appearance'
@@ -407,6 +440,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/tokens'
     | '/users'
+    | '/links/$id/created'
+    | '/links/$id/edit'
     | '/admin/blocked-hosts'
     | '/admin/takedowns'
   id:
@@ -434,6 +469,7 @@ export interface FileRouteTypes {
     | '/installation/step-4'
     | '/installation/step-5'
     | '/installation/'
+    | '/_authenticated/links/new'
     | '/_authenticated/organizations/$id'
     | '/_authenticated/settings/account'
     | '/_authenticated/settings/appearance'
@@ -444,6 +480,8 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
     | '/_authenticated/users/'
+    | '/_authenticated/links/$id/created'
+    | '/_authenticated/links/$id/edit'
     | '/_authenticated/admin/blocked-hosts/'
     | '/_authenticated/admin/takedowns/'
   fileRoutesById: FileRoutesById
@@ -643,6 +681,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLinksIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/links/new': {
+      id: '/_authenticated/links/new'
+      path: '/links/new'
+      fullPath: '/links/new'
+      preLoaderRoute: typeof AuthenticatedLinksNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/organizations/': {
       id: '/_authenticated/organizations/'
       path: '/organizations'
@@ -713,6 +758,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminTakedownsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/links/$id/created': {
+      id: '/_authenticated/links/$id/created'
+      path: '/links/$id/created'
+      fullPath: '/links/$id/created'
+      preLoaderRoute: typeof AuthenticatedLinksIdCreatedRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/links/$id/edit': {
+      id: '/_authenticated/links/$id/edit'
+      path: '/links/$id/edit'
+      fullPath: '/links/$id/edit'
+      preLoaderRoute: typeof AuthenticatedLinksIdEditRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -739,12 +798,15 @@ const AuthenticatedSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedLinksNewRoute: typeof AuthenticatedLinksNewRoute
   AuthenticatedOrganizationsIdRoute: typeof AuthenticatedOrganizationsIdRoute
   AuthenticatedAuditIndexRoute: typeof AuthenticatedAuditIndexRoute
   AuthenticatedLinksIndexRoute: typeof AuthenticatedLinksIndexRoute
   AuthenticatedOrganizationsIndexRoute: typeof AuthenticatedOrganizationsIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
+  AuthenticatedLinksIdCreatedRoute: typeof AuthenticatedLinksIdCreatedRoute
+  AuthenticatedLinksIdEditRoute: typeof AuthenticatedLinksIdEditRoute
   AuthenticatedAdminBlockedHostsIndexRoute: typeof AuthenticatedAdminBlockedHostsIndexRoute
   AuthenticatedAdminTakedownsIndexRoute: typeof AuthenticatedAdminTakedownsIndexRoute
 }
@@ -752,12 +814,15 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedLinksNewRoute: AuthenticatedLinksNewRoute,
   AuthenticatedOrganizationsIdRoute: AuthenticatedOrganizationsIdRoute,
   AuthenticatedAuditIndexRoute: AuthenticatedAuditIndexRoute,
   AuthenticatedLinksIndexRoute: AuthenticatedLinksIndexRoute,
   AuthenticatedOrganizationsIndexRoute: AuthenticatedOrganizationsIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
+  AuthenticatedLinksIdCreatedRoute: AuthenticatedLinksIdCreatedRoute,
+  AuthenticatedLinksIdEditRoute: AuthenticatedLinksIdEditRoute,
   AuthenticatedAdminBlockedHostsIndexRoute:
     AuthenticatedAdminBlockedHostsIndexRoute,
   AuthenticatedAdminTakedownsIndexRoute: AuthenticatedAdminTakedownsIndexRoute,

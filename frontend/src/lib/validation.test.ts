@@ -316,6 +316,7 @@ describe('linkSchema', () => {
     title: '',
     expires_at: '',
     disabled: false,
+    mobile_only: false,
     tags: [],
   }
 

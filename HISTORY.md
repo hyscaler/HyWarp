@@ -2,6 +2,22 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: A new home page, split sign-in pages and a mark
+
+- The home page at `/` is full width: a dark stone first screen with a short link, its click chart and its QR code drawn in code (a sample on `example.com` names, labelled as one), what a link can do, organizations with a table of the four roles, an example API call, and the two ways in side by side: an account on this server, or hosting HyWarp yourself (GitHub and hywarp.com). It reads the same on every installation and claims only what the product does
+- Every signed-out page (sign-in, sign-up, forgot and reset password, the two-factor code, invitations, email confirmation) shares one layout: the brand panel beside the form from 1024 px, a short brand bar above the form below that, and a theme switch. The forms and their API calls are unchanged; their cards lose the frame inside the layout
+- The mark is an H whose crossbar bends from one stem to the other, on a bronze tile, in `frontend/src/assets/logo.tsx` alone; the favicons carry the same shapes. It is a proposal for the owner to approve or replace
+- The dark panels take the dark palette through the `dark` class, so no colour token was added ([ADR 0007](docs/adr/0007-frontend.md), amended). On screens 2200 px wide and more both pages are shown a quarter larger
+- Looked at in headless Chrome at 360, 390, 768, 1024, 1440 and 2560 px in both themes, with the API answers stubbed: no sideways scroll and no console errors. Not yet checked in other browsers, with a real CAPTCHA widget, or with a screen reader
+
+## 2026-11-30: Mobile-only links, and new links in a wizard
+
+- [ADR 0021](docs/adr/0021-mobile-only-links.md): a link can be mobile only. Phones and tablets are redirected as before; everything else gets a page with the QR code of the short address, the address and one line, and never the destination or the title
+- The device is read on the server from `Sec-CH-UA-Mobile` and `User-Agent` by `hywarp_links::is_mobile` (table tests, the `devices` fuzz target). No agent and every bot count as not mobile, so link preview fetchers get the QR page; `?0` in the hint settles nothing, because Android tablets send it. An iPad in its default mode calls itself a Mac and sees the QR page
+- A QR page view counts no click. Expired, disabled, taken-down and blocked links answer `410` first. The preview `/{slug}+` follows the same rule, so it cannot be used to read the destination from a desktop. Answers of a mobile-only link carry `Vary: Sec-CH-UA-Mobile, User-Agent` besides `no-store`
+- `mobile_only` is in migration 0012, the history, the API, and the last column of the CSV export and import; files without the column import as before
+- Creating and editing a link moved from a dialog to full pages in three steps: destination and slug, options, review. Each step checks its own fields, a refusal by the server opens the step that asks for the field, the browser's back button moves between steps, and creating ends on a page with the short link, a copy button and its QR code. The dialog is gone
+
 ## 2026-11-30: Mutation testing passes over the whole codebase
 
 - With no earlier release to compare with, CI mutates everything, and that run left 47 mutants missed and 14 timed out, in code written before CI ran. Each now has a test that fails for it: the open redirect check after single sign-on (`//host`, absolute URLs and backslashes land on the dashboard), the sweep and the exact expiry of unfinished sign-ins, the discovery document's issuer and endpoint schemes one by one, the lifetime of reset and confirmation links to the second, the session cookie after a TOTP code, the hourly session refresh, the 64 KiB body limit, page offsets, gzip only for clients that take it, histogram buckets, the folder of a SQLite file, `.env` quoting, the lock wait, log rotation at 10 MiB, the server's process group, the two-second wait for a busy address and the hourly session sweep. None of them showed a fault in the code

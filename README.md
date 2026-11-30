@@ -6,7 +6,7 @@ Website: https://hywarp.com
 
 ## Status
 
-Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles and invitations, API tokens, tags, link expiry and disabling, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
+Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles and invitations, API tokens, tags, link expiry and disabling, mobile-only links, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
 
 ## Download and install
 
@@ -39,7 +39,7 @@ To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on L
 
 ## Planned
 
-- **Short links**: create, edit and delete short links with custom or generated slugs, fast redirects, and click statistics
+- **Short links**: create, edit and delete short links with custom or generated slugs, fast redirects, and click statistics. A link can be mobile only: phones and tablets are redirected, and a desktop sees the QR code of the short link to scan instead ([ADR 0021](docs/adr/0021-mobile-only-links.md))
 - **Personal workspaces and organizations**: every user has a personal workspace and can belong to any number of organizations, joined by invitation only, with Owner, Admin, Member and Viewer roles ([ADR 0011](docs/adr/0011-organizations.md))
 - **API**: create links from scripts and tools with personal API tokens
 
@@ -62,7 +62,7 @@ To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on L
 - **Authors**: records keep who created and last changed them
 - **Soft deletes**: deleted users can be restored by an admin
 - **History**: every create, update and delete keeps a version admins can browse
-- **Landing page** at `/`, with the application at `/dashboard`
+- **Home page** at `/`, the same on every installation: what HyWarp does, and the two ways in (an account on this server, or hosting it yourself), with the application at `/dashboard`
 - **Frontend**: [shadcn-admin](https://github.com/satnaing/shadcn-admin) (stone base color with a bronze accent) with sign-in, user management, profile and security settings
 - **Gates** at HyScribe's level: 100% line, region and function coverage, mutation testing, fuzz targets, cargo-deny, cargo-audit, cargo-vet, gitleaks, a strict clippy deny list and `forbid(unsafe_code)`, run locally before each push
 - **Releases**: reproducible archives with an SBOM and checksums, for:

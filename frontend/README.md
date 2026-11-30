@@ -7,7 +7,9 @@ It is derived from [shadcn-admin](https://github.com/satnaing/shadcn-admin) (MIT
 ## What is in it
 
 - First-run installation wizard at `/installation/step-1` to `/installation/step-5`. While the server reports `setup_required`, every page leads there
+- Home page at `/` (`src/features/landing`), the same on every installation
 - Sign-in with an optional TOTP second step (`/sign-in`, `/otp`)
+- Signed-out pages share `src/features/auth/auth-layout.tsx`: the brand panel beside the form, or a brand bar above it on a narrow screen. The mark is `src/assets/logo.tsx`; the product picture and the background are in `src/components/brand/`
 - Dashboard, user management for admins (`/users`), and settings for profile, security (password, two-factor authentication) and appearance
 - Error pages: `/401`, `/403`, `/404`, `/500`, `/503`
 

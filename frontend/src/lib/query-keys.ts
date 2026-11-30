@@ -42,6 +42,8 @@ export const queryKeys = {
   ) => ['links', workspaceId, { q, tag, page, perPage }] as const,
   deletedLinks: (workspaceId: number, page: number, perPage: number) =>
     ['links', workspaceId, 'deleted', { page, perPage }] as const,
+  /** Under `links`: every write to a link refreshes it. */
+  link: (id: number) => ['links', 'one', id] as const,
   linkHistory: (id: number) => ['links', 'history', id] as const,
   linkStats: (id: number, days: number) =>
     ['links', 'stats', id, days] as const,

@@ -46,6 +46,7 @@ async fn link(db: &Db, workspace: &Workspace, slug: &str, tags: &[&str], change:
         title: "",
         expires_at: None,
         disabled_at: None,
+        mobile_only: false,
         tags: &names(tags),
         change,
     })
@@ -491,6 +492,7 @@ async fn link_writes_report_the_tags_they_create() {
                 title: "",
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: false,
                 tags: &tags,
                 change,
             })
@@ -513,6 +515,7 @@ async fn link_writes_report_the_tags_they_create() {
                 title: "",
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: false,
                 tags: &[],
                 change,
             })
@@ -666,6 +669,7 @@ async fn link_tag_writes_fail_as_a_whole() {
                 title: "",
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: false,
                 tags: &tags,
                 change,
             })
@@ -718,6 +722,7 @@ async fn a_version_needs_the_tag_names() {
             title: "",
             expires_at: None,
             disabled_at: None,
+            mobile_only: false,
             tags: &[],
             change,
         })

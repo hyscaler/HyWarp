@@ -1125,7 +1125,7 @@ async fn the_qr_code_follows_the_link_authorization() {
 
 /// What a link that expired or was disabled answers: `410` with a page
 /// that never names the target.
-fn assert_gone(answer: &Answer, what: &str) {
+pub(super) fn assert_gone(answer: &Answer, what: &str) {
     assert_eq!(answer.status, StatusCode::GONE, "{what}");
     assert!(answer.header(header::LOCATION).is_empty(), "{what}");
     assert_eq!(answer.header(header::CACHE_CONTROL), "no-store", "{what}");
@@ -1145,7 +1145,7 @@ fn assert_gone(answer: &Answer, what: &str) {
 
 /// The preview and `410` pages: sized for phones, with a dark theme, and
 /// styled inline only.
-fn assert_page_style(page: &str, what: &str) {
+pub(super) fn assert_page_style(page: &str, what: &str) {
     if page.is_empty() {
         return;
     }

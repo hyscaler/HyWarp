@@ -210,6 +210,7 @@ export const linkSchema = z.object({
   /** A `datetime-local` value, or empty for never. */
   expires_at: z.string(),
   disabled: z.boolean(),
+  mobile_only: z.boolean(),
   /** Checked as each is added (lib/tags.ts). */
   tags: z.array(z.string()),
 })

@@ -7,7 +7,7 @@
 //! answers across workspaces except [`Db::link_target`], which serves the
 //! public redirect.
 
-use crate::{Change, Db, DbError};
+use crate::{Change, Db, DbError, Flag};
 
 /// What a workspace is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +163,10 @@ pub struct Link {
     pub expires_at: Option<i64>,
     /// Unix seconds it was disabled at; `None` while enabled.
     pub disabled_at: Option<i64>,
+    /// Whether only phones and tablets are redirected
+    /// (docs/adr/0021-mobile-only-links.md).
+    #[sqlx(try_from = "i64")]
+    pub mobile_only: Flag,
     /// Clicks counted so far (docs/adr/0013-click-statistics.md).
     pub clicks: i64,
     /// Unix seconds a site admin took it down at; `None` unless a takedown
@@ -183,6 +187,10 @@ pub struct LinkTarget {
     pub expires_at: Option<i64>,
     /// Unix seconds it was disabled at; `None` while enabled.
     pub disabled_at: Option<i64>,
+    /// Whether only phones and tablets are redirected
+    /// (docs/adr/0021-mobile-only-links.md).
+    #[sqlx(try_from = "i64")]
+    pub mobile_only: Flag,
     /// Unix seconds a site admin took it down at; `None` unless a takedown
     /// is in force (docs/adr/0016-abuse-controls.md).
     pub taken_down_at: Option<i64>,
@@ -208,6 +216,8 @@ pub struct NewLink<'a> {
     pub expires_at: Option<i64>,
     /// When it was disabled, if it starts disabled.
     pub disabled_at: Option<i64>,
+    /// Whether only phones and tablets are redirected.
+    pub mobile_only: bool,
     /// Its tags, checked and without repeats; the ones the workspace does
     /// not have yet are created.
     pub tags: &'a [String],
@@ -245,6 +255,8 @@ pub struct LinkPatch<'a> {
     /// Disable (`true`) or enable (`false`) the link. Disabling a link
     /// that is disabled already keeps the time it was first disabled.
     pub disabled: Option<bool>,
+    /// Redirect only phones and tablets (`true`) or everyone (`false`).
+    pub mobile_only: Option<bool>,
     /// The link's tags from now on, checked and without repeats; the ones
     /// the workspace does not have yet are created.
     pub tags: Option<&'a [String]>,
@@ -271,6 +283,9 @@ pub struct LinkVersion {
     pub expires_at: Option<i64>,
     /// When it was disabled, if it was then.
     pub disabled_at: Option<i64>,
+    /// Whether only phones and tablets were redirected then.
+    #[sqlx(try_from = "i64")]
+    pub mobile_only: Flag,
     /// The names of its tags then, one per line, in name order; empty for
     /// none.
     pub tags: String,
@@ -280,7 +295,7 @@ pub struct LinkVersion {
 macro_rules! link_columns {
     () => {
         "id, workspace_id, slug, target_url, title, created_at, updated_at, created_by, \
-         updated_by, deleted_at, deleted_by, expires_at, disabled_at, \
+         updated_by, deleted_at, deleted_by, expires_at, disabled_at, mobile_only, \
          (SELECT COALESCE(CAST(SUM(clicks) AS BIGINT), 0) FROM link_clicks \
          WHERE link_id = links.id) AS clicks, \
          (SELECT t.created_at FROM link_takedowns t WHERE t.link_id = links.id \
@@ -451,8 +466,8 @@ impl Db {
     ) -> Result<(Link, Vec<i64>), sqlx::Error> {
         sqlx::query(self.sql(
             "INSERT INTO links (workspace_id, slug, target_url, title, created_at, updated_at, \
-                 created_by, updated_by, expires_at, disabled_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 created_by, updated_by, expires_at, disabled_at, mobile_only) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         ))
         .bind(new.workspace_id)
         .bind(new.slug)
@@ -464,6 +479,7 @@ impl Db {
         .bind(new.change.by)
         .bind(new.expires_at)
         .bind(new.disabled_at)
+        .bind(i64::from(new.mobile_only))
         .execute(&mut **tx)
         .await?;
         // Read back by the unique slug, as users are.
@@ -505,7 +521,7 @@ impl Db {
     /// to redirect.
     pub async fn link_target(&self, slug: &str) -> Result<Option<LinkTarget>, DbError> {
         sqlx::query_as(self.sql(
-            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.title, \
+            "SELECT l.id, l.target_url, l.expires_at, l.disabled_at, l.mobile_only, l.title, \
              CASE WHEN w.kind = 'organization' THEN w.name END AS organization_name, (SELECT t.created_at FROM link_takedowns t \
              WHERE t.link_id = l.id AND t.deleted_at IS NULL) AS taken_down_at \
              FROM links l JOIN workspaces w ON w.id = l.workspace_id \
@@ -633,8 +649,9 @@ impl Db {
                  expires_at = CASE WHEN $4 = 1 THEN $5 ELSE expires_at END, \
                  disabled_at = CASE WHEN $6 = 1 THEN COALESCE(disabled_at, $7) \
                  WHEN $8 = 1 THEN NULL ELSE disabled_at END, \
-                 updated_at = $9, updated_by = $10 \
-                 WHERE id = $11 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
+                 mobile_only = COALESCE($9, mobile_only), \
+                 updated_at = $10, updated_by = $11 \
+                 WHERE id = $12 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM link_takedowns t \
                  WHERE t.link_id = links.id AND t.deleted_at IS NULL)",
             ))
             .bind(patch.slug)
@@ -645,6 +662,7 @@ impl Db {
             .bind(i64::from(patch.disabled == Some(true)))
             .bind(change.at)
             .bind(i64::from(patch.disabled == Some(false)))
+            .bind(patch.mobile_only.map(i64::from))
             .bind(change.at)
             .bind(change.by)
             .bind(id)
@@ -743,7 +761,8 @@ impl Db {
     pub async fn link_history(&self, id: i64) -> Result<Vec<LinkVersion>, DbError> {
         sqlx::query_as::<_, LinkVersion>(self.sql(
             "SELECT version, change_type, changed_at, changed_by, slug, target_url, title, \
-             expires_at, disabled_at, tags FROM links_history WHERE link_id = $1 ORDER BY version",
+             expires_at, disabled_at, mobile_only, tags FROM links_history WHERE link_id = $1 \
+             ORDER BY version",
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -764,9 +783,10 @@ impl Db {
         sqlx::query(self.sql(
             "INSERT INTO links_history (link_id, version, change_type, changed_at, changed_by, \
              workspace_id, slug, target_url, title, \
-             expires_at, disabled_at, tags) \
+             expires_at, disabled_at, mobile_only, tags) \
              SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM links_history WHERE link_id = $1), \
-             $2, $3, $4, workspace_id, slug, target_url, title, expires_at, disabled_at, $5 \
+             $2, $3, $4, workspace_id, slug, target_url, title, expires_at, disabled_at, mobile_only, \
+             $5 \
              FROM links \
              WHERE id = $6 AND deleted_at IS NULL",
         ))

@@ -23,6 +23,17 @@ pub(crate) fn svg(text: &str) -> Result<String, ApiError> {
         .build())
 }
 
+/// The QR code of `text` as an `<svg>` element to put inside an HTML page:
+/// [`svg`] without the XML declaration in front, which HTML has no use for.
+pub(crate) fn inline(text: &str) -> Result<String, ApiError> {
+    svg(text).map(|document| {
+        document
+            .split_once("?>")
+            .map_or(document.as_str(), |(_, element)| element)
+            .to_string()
+    })
+}
+
 /// The answer carrying the QR code of `text`, locked down so the image can
 /// run nothing if it is opened on its own. Like every API answer it is
 /// sent with `Cache-Control: no-store`.

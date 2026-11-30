@@ -100,3 +100,13 @@ describe('linksApi', () => {
     })
   })
 })
+
+describe('linksApi.get', () => {
+  it('reads one link', async () => {
+    const fetch = mockFetch(jsonResponse({ id: 7, mobile_only: true }))
+    const link = await linksApi.get(7)
+    expect(link.mobile_only).toBe(true)
+    const call = callOf(fetch)
+    expect([call.init.method, call.url]).toEqual(['GET', '/api/v1/links/7'])
+  })
+})

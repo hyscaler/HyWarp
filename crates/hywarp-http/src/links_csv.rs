@@ -33,9 +33,10 @@ const PROBLEMS_SHOWN: usize = 100;
 
 /// The columns, in the order the export writes them. An import reads them
 /// in any order, without regard to case; `status` and `created_at` are
-/// ignored there. `tags` came last, after the others, so files read by
-/// position keep their columns.
-const COLUMNS: [&str; 8] = [
+/// ignored there. `tags` and then `mobile_only` came last, after the
+/// others, so files read by position keep their columns, and a file
+/// without them still imports.
+const COLUMNS: [&str; 9] = [
     "slug",
     "target_url",
     "title",
@@ -44,6 +45,7 @@ const COLUMNS: [&str; 8] = [
     "status",
     "created_at",
     "tags",
+    "mobile_only",
 ];
 
 /// `GET /api/v1/workspaces/{id}/links.csv`: the workspace's live links,
@@ -68,11 +70,7 @@ pub(crate) async fn export(
             .expires_at
             .map(hywarp_links::utc_label)
             .unwrap_or_default();
-        let disabled = if link.disabled_at.is_some() {
-            "true"
-        } else {
-            "false"
-        };
+        let disabled = yes_or_no(link.disabled_at.is_some());
         let status = hywarp_links::link_status(
             link.taken_down_at,
             blocklist.blocks(&link.target_url),
@@ -93,6 +91,7 @@ pub(crate) async fn export(
                 status.as_str(),
                 &created_at,
                 &tags,
+                yes_or_no(link.mobile_only.0),
             ],
         );
     }
@@ -113,6 +112,11 @@ pub(crate) async fn export(
         out,
     )
         .into_response())
+}
+
+/// A yes or no cell, as [`flag`] reads it back.
+fn yes_or_no(yes: bool) -> &'static str {
+    if yes { "true" } else { "false" }
 }
 
 /// The raw body of an upload; its problems, a body over its route's
@@ -223,8 +227,8 @@ fn read_header(header: &Record, problems: &mut Vec<Problem>) -> HashMap<&'static
     found
 }
 
-/// A `disabled` cell: empty, `false`, `no` or `0` for an enabled link,
-/// `true`, `yes` or `1` for a disabled one, in any case.
+/// A `disabled` or `mobile_only` cell: empty, `false`, `no` or `0` for
+/// no, `true`, `yes` or `1` for yes, in any case.
 fn flag(text: &str) -> Option<bool> {
     match text.trim().to_ascii_lowercase().as_str() {
         "" | "false" | "no" | "0" => Some(false),
@@ -241,6 +245,7 @@ struct Row {
     title: String,
     expires_at: Option<i64>,
     disabled: bool,
+    mobile_only: bool,
     tags: Vec<String>,
 }
 
@@ -307,10 +312,14 @@ fn check_row(
             }
         },
     };
-    let disabled = flag(cell("disabled").unwrap_or_default()).unwrap_or_else(|| {
-        problems.push(Problem::new(row, Some("disabled"), "Use true or false."));
-        false
-    });
+    let mut yes = |column: &'static str| {
+        flag(cell(column).unwrap_or_default()).unwrap_or_else(|| {
+            problems.push(Problem::new(row, Some(column), "Use true or false."));
+            false
+        })
+    };
+    let disabled = yes("disabled");
+    let mobile_only = yes("mobile_only");
     let names = csv::cell_tags(cell("tags").unwrap_or_default());
     let tags = hywarp_links::check_tags(&names).unwrap_or_else(|message| {
         problems.push(Problem::new(row, Some("tags"), message));
@@ -328,6 +337,7 @@ fn check_row(
         title: title.unwrap_or_default(),
         expires_at,
         disabled,
+        mobile_only,
         tags,
     })
 }
@@ -455,6 +465,7 @@ pub(crate) async fn import(
                 title: &row.title,
                 expires_at: row.expires_at,
                 disabled_at: row.disabled.then_some(authed.now),
+                mobile_only: row.mobile_only,
                 tags: &row.tags,
                 change: authed.change(),
             })
