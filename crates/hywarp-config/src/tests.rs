@@ -258,7 +258,6 @@ fn masking() {
         ("postgres://app:pa/ss@db/app", "postgres://app:***@db/app"),
         ("postgres://app:p?w#d@db", "postgres://app:***@db"),
         ("postgres://http:/@/x", "postgres://http:***@/x"),
-        ("sqlite://x.db", "sqlite:///srv/x.db"),
     ];
     for (url, masked) in cases {
         assert_eq!(
@@ -267,6 +266,12 @@ fn masking() {
             "{url}"
         );
     }
+    // A SQLite file holds no credentials: it is shown as the path it is,
+    // with the system's separator (`\` on Windows).
+    assert_eq!(
+        Database::parse("sqlite://x.db", home).unwrap().masked(),
+        format!("sqlite://{}", home.join("x.db").display())
+    );
     let odd = Database {
         kind: DatabaseKind::Sqlite,
         url: Secret::new("no-scheme"),

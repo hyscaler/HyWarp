@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# CI and release builds use this channel; local Homebrew or distro toolchains
-# at or above `rust-version` work too.
+# CI and release builds use this exact release, so the coverage gate and the
+# release bytes do not change under a new compiler: Rust 1.100 counts the
+# arguments of log macros at their call sites, which the tests cannot reach
+# through both of their branches. Raise it on purpose, together with what a
+# new release needs. Local Homebrew or distro toolchains at or above
+# `rust-version` work too.
 [toolchain]
-channel = "stable"
+channel = "1.99.1"
 components = ["rustfmt", "clippy", "llvm-tools-preview"]

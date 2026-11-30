@@ -15,7 +15,8 @@ test -n "$license" || { echo "no license in Cargo.toml" >&2; exit 2; }
 
 # A failing git must fail the check, not pass it with no files.
 tracked="$(git ls-files --cached --others --exclude-standard -- \
-  '*.rs' '*.toml' '*.sh' '*.sql' '.github/workflows/*.yml' 'Dockerfile' '.env.example')"
+  '*.rs' '*.toml' '*.sh' '*.sql' '*.ps1' '*.plist' '*.service' \
+  '.github/workflows/*.yml' 'Dockerfile' '.env.example')"
 
 missing=0
 while IFS= read -r file; do

@@ -2,6 +2,15 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: Archives for Linux, macOS and Windows
+
+- Releases have five archives: Linux x86_64 and ARM64 (static, cross-built with cargo-zigbuild), macOS x86_64 and ARM64 (built on a macOS runner, macOS 11 or later), and a Windows x86_64 zip with `hywarp.exe` (MSVC). Paths are remapped out of every binary and Windows links with `/Brepro`; the zip is written by Python with fixed times and order, so it is reproducible like the tarballs
+- Start at boot on each system ([ADR 0019](docs/adr/0019-start-at-boot.md)): the systemd unit, now named `hywarp.service` as its install script expects (it had kept the template's name, so the install failed), a launchd daemon with `install-launchd.sh`, and a scheduled task with `install-task.ps1`, which also limits the folder's access list. All three run `hywarp start` in the foreground, restart it only after a failure, and take `--uninstall` (`-Uninstall`)
+- CI runs the tests and clippy on macOS and Windows too, and smoke-tests an archive on each system with `--boot`, which installs the start at boot, checks the server it starts, stops it with `hywarp service stop` and removes it. The release waits for all of them and uses written notes (`docs/releases/0.1.0.md`)
+- Windows fixes found by those runs: SQLite files are opened by a `sqlite:<path>` URL, since sqlx's `Any` driver read the `C:` of `sqlite://C:\...` as a host and port; the binary drops the `\\?\` prefix `canonicalize` puts on its own path, which made joined paths such as `data/hywarp.db` unusable; tests capture command output in files, because on Windows the server inherits the handles of the command that starts it
+- CI fixes from the first runs: the toolchain is pinned to Rust 1.99.1 (`rust-toolchain.toml`), since Rust 1.100 counts the log macros' arguments at their call sites and the coverage gate then fails on code no test can reach through both of the macro's branches; coverage and mutation testing get the frontend build, without which the asset code goes untested; mutation testing runs on SQLite in 24 shards, and leaves out `tty.rs` as coverage does; a test finds the built binary whichever folder layout cargo uses
+- The macOS and Windows binaries are unsigned: DEPLOYMENT.md and the archive's README.txt say what Gatekeeper and SmartScreen show and how to get past them
+
 ## 2026-11-29: Contrast colours, status icons, touch targets
 
 - The owner approved the proposed palette changes ([ADR 0007](docs/adr/0007-frontend.md), amendment of 2026-11-29): control borders reach 3:1 (light 3.12:1, dark 3.14:1), the light focus ring 3.44:1 on a highlighted menu item, light muted text 4.66:1 on the muted surface. Control fills keep their old tint through a new `--input-fill` token

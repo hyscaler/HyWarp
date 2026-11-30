@@ -77,12 +77,17 @@ impl Backend {
     }
 
     /// The connection URL: SQLite creates its file when missing; sqlx
-    /// already turns on foreign keys and WAL for it.
+    /// already turns on foreign keys and WAL for it. The `Any` driver parses
+    /// the URL before SQLite reads its path, and would take the `C:` of
+    /// `sqlite://C:\...` for a host and port, so SQLite gets `sqlite:<path>`.
     fn url(self, database: &Database) -> String {
         let url = database.url().expose();
         match self.0 {
             DatabaseKind::Postgres => url.to_string(),
-            DatabaseKind::Sqlite => format!("{url}?mode=rwc"),
+            DatabaseKind::Sqlite => {
+                let path = url.strip_prefix("sqlite://").unwrap_or(url);
+                format!("sqlite:{path}?mode=rwc")
+            }
         }
     }
 

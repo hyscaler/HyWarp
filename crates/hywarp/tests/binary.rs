@@ -12,10 +12,10 @@
 )]
 #![allow(missing_docs)]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PASSWORD: &str = "correct horse battery";
@@ -25,8 +25,11 @@ const PASSWORD: &str = "correct horse battery";
 fn hywarp(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hywarp"));
     command.env_clear().env("HYWARP_HOME", home);
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
+    // Windows networking does not start without SYSTEMROOT.
+    for key in ["LLVM_PROFILE_FILE", "SYSTEMROOT"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
     }
     command
 }
@@ -35,13 +38,23 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// Runs `command` with its output in files rather than pipes: on Windows a
+/// server started by `service start` inherits the handles of the command
+/// that started it, and would keep a pipe open until it stops.
 fn output(command: &mut Command) -> (Option<i32>, String, String) {
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = command.output().unwrap();
-    (status.code(), text(&stdout), text(&stderr))
+    let (mut stdout, mut stderr) = (tempfile::tempfile().unwrap(), tempfile::tempfile().unwrap());
+    let status = command
+        .stdout(stdout.try_clone().unwrap())
+        .stderr(stderr.try_clone().unwrap())
+        .status()
+        .unwrap();
+    let read = |file: &mut std::fs::File| {
+        let mut bytes = Vec::new();
+        file.seek(std::io::SeekFrom::Start(0)).unwrap();
+        file.read_to_end(&mut bytes).unwrap();
+        text(&bytes)
+    };
+    (status.code(), read(&mut stdout), read(&mut stderr))
 }
 
 /// A free port below the ephemeral range, so the operating system does not
@@ -271,8 +284,14 @@ fn the_background_service() {
     // stop is final.
     let followed = follower.wait_with_output().unwrap();
     assert!(followed.status.success());
+    // Unix stops with SIGTERM, Windows with a stop request.
+    let reason = if cfg!(unix) {
+        "signal 15"
+    } else {
+        "stop request"
+    };
     assert!(
-        text(&followed.stdout).contains("stopping reason=\"signal 15\""),
+        text(&followed.stdout).contains(&format!("stopping reason=\"{reason}\"")),
         "{}",
         text(&followed.stdout)
     );

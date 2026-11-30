@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# cargo mutants settings (docs/TESTING.md). Test helpers are left out, as
-# they are from the coverage gate: they are not shipped, and the database
-# helpers mostly run only against PostgreSQL, which mutation runs skip.
-exclude_globs = ["**/testkit.rs"]
+# cargo mutants settings (docs/TESTING.md). Left out, as they are from the
+# coverage gate (coverage-exclusions.md):
+# - test helpers: they are not shipped, and the database helpers mostly run
+#   only against PostgreSQL, which mutation runs skip
+# - tty.rs: reading from a real terminal, which tests do not have
+exclude_globs = ["**/testkit.rs", "crates/hywarp/src/tty.rs"]

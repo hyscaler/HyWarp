@@ -476,7 +476,7 @@ fn engine_specific_settings() {
     assert_eq!(Backend(DatabaseKind::Postgres).max_connections(), 10);
     assert_eq!(
         Backend(DatabaseKind::Sqlite).url(&sqlite),
-        "sqlite:///srv/a.db?mode=rwc"
+        format!("sqlite:{}?mode=rwc", home.join("a.db").display())
     );
     assert_eq!(Backend(DatabaseKind::Sqlite).max_connections(), 1);
     // A file at the root has no folder to create.
