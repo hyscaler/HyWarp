@@ -1059,20 +1059,11 @@ fn free_port() -> u16 {
     }
 }
 
-/// `GET path` on a local port, answered with the status line and body.
-/// Waits up to 30 seconds for the server to listen.
+/// `GET path` on a local port where a server listens, answered with the
+/// status line and body.
 fn get(port: u16, path: &str) -> String {
     use std::io::Read;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    let mut stream = loop {
-        match std::net::TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => break stream,
-            Err(err) => {
-                assert!(std::time::Instant::now() < deadline, "{err}");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-    };
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
@@ -1097,6 +1088,26 @@ fn serve_once(home: &Path, env: &[(&str, &str)], path: &str, expected: &str) -> 
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         hywarp(&dir, &env, "", &["start"])
     });
+    // The server writes its pid once it listens. Asking the port instead
+    // would also reach whatever else holds it for a moment, such as the
+    // listener another test process opens to see whether the port is free,
+    // which closes at once and resets the connection.
+    let pid_file = Paths::new(home).pid_file();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !pid_file.exists() {
+        if server.is_finished() {
+            let ran = server.join().unwrap();
+            panic!(
+                "the server ended before it listened: {}{}",
+                ran.out, ran.err
+            );
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server does not listen"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let answer = get(port.parse().unwrap(), path);
     assert!(
         answer.starts_with("HTTP/1.1 200") && answer.ends_with(expected),
