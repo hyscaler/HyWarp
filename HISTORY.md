@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: Mutation testing passes over the whole codebase
+
+- With no earlier release to compare with, CI mutates everything, and that run left 47 mutants missed and 14 timed out, in code written before CI ran. Each now has a test that fails for it: the open redirect check after single sign-on (`//host`, absolute URLs and backslashes land on the dashboard), the sweep and the exact expiry of unfinished sign-ins, the discovery document's issuer and endpoint schemes one by one, the lifetime of reset and confirmation links to the second, the session cookie after a TOTP code, the hourly session refresh, the 64 KiB body limit, page offsets, gzip only for clients that take it, histogram buckets, the folder of a SQLite file, `.env` quoting, the lock wait, log rotation at 10 MiB, the server's process group, the two-second wait for a busy address and the hourly session sweep. None of them showed a fault in the code
+- Four are left out, each with its reason in `coverage-exclusions.md`: the service's Windows code, now in `windows.rs` (mutation testing runs on Linux; the Windows test run holds it), and three mutants that change nothing: `Argon2::default()` has the very cost `argon2()` sets, `19 / 1024` falls back to it, and the early return in `totp::verify` only saves work
+- No test waits without a limit any more, so a mutant that would hang the tests fails one instead: service tests give a server 20 seconds to come up and 10 to stop, a followed log and an in-process command run on a thread the test stops waiting for, and the floor of the timeout is two minutes
+- `.env` is written by one function on every system (it differed on Windows only by not syncing the file)
+- CI builds the fuzz targets once and runs each for its minute in a job of its own, instead of one after another
+
 ## 2026-11-30: Archives for Linux, macOS and Windows
 
 - Releases have five archives: Linux x86_64 and ARM64 (static, cross-built with cargo-zigbuild), macOS x86_64 and ARM64 (built on a macOS runner, macOS 11 or later), and a Windows x86_64 zip with `hywarp.exe` (MSVC). Paths are remapped out of every binary and Windows links with `/Brepro`; the zip is written by Python with fixed times and order, so it is reproducible like the tarballs
