@@ -1,7 +1,0 @@
-{
-  "url": "git@code.nettantra.com:templates/rust-web-application-template.git",
-  "branch": "development",
-  "commit": "132671bc938de8e40dc7a14ab84e8782faa43f2a",
-  "synced_at": "2026-11-27",
-  "exclude": [".env", "data/**", "repos/**", "AGENTS.local.md", "CLAUDE.local.md", "GEMINI.local.md", "LICENSE", "PROGRESS.md", "HISTORY.md", "README.md", "frontend/src/styles/colors.css", ".github/workflows/**"]
-}

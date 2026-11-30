@@ -27,6 +27,11 @@ Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 - The preview and `410` pages share one inline stylesheet: dark mode from the system, a gutter on phones, a 44px Continue button with a focus outline, and the muted text on white in light mode (4.81:1, was 4.41:1)
 - Proposed, not made, since they change ADR 0007's colours: `--input` to `oklch(0.66 0.01 56)` in light (3.12:1 on white, now 1.26:1) and `oklch(1 0 0 / 35%)` in dark (3.14:1, now 1.48:1), for input, select and switch edges; the light `--ring` to `oklch(0.62 0.11 62)` (3.44:1 on a highlighted menu item, now 2.93:1); the light `--muted-foreground` to `oklch(0.54 0.013 58.071)` (4.66:1 on `--muted`, now 4.41:1)
 
+## 2026-11-30: No repository skills, no template record file
+
+- The `disk-wear` skill left the repository, and with it the shared skills folder and its `.claude`, `.gemini` and `.codex` links; SSD wear is a concern of the machines, not of this project
+- `.nt-template.json` is gone; AGENTS.md keeps the template and the commit the project was created from (`132671b`), which is the base for the next template sync
+
 ## 2026-11-30: Project domain
 
 - The project's domain is hywarp.com: the website in the README and the `homepage` of every crate, and the security contact security@hywarp.com. A short-link domain is each installation's own choice (`SHORT_URL`, [ADR 0014](docs/adr/0014-short-link-domain.md)); the project needs none

@@ -31,12 +31,6 @@ These instructions override the NestJS conventions in the parent folder's CLAUDE
 - Run it: `cd frontend && npm run build`, then `cargo run -p hywarp` (setup mode on first start) and `npm run dev` in `frontend/` for live reload against it
 - Release archive: `scripts/package.sh x86_64-unknown-linux-musl dist`, then `scripts/smoke-test.sh dist/hywarp_*_linux_amd64.tar.gz`
 
-## Skills
-
-Shared by every agent: the files live in `.agents/skills/<name>/SKILL.md` (front matter `name` and `description`, then the instructions), and `.claude/skills`, `.gemini/skills` and `.codex/skills` link to that folder. An agent without skill support reads the `SKILL.md` and follows it. New skills go in `.agents/skills/`; never replace a link with a copy.
-
-- `disk-wear`: SSD wear from SMART data on this machine and the build servers, compared with the last readings and recorded privately; a daily scheduled task
-
 ## Working rules
 
 - **Security is the first priority** (ADR 0005). When security conflicts with anything else, security wins. `unsafe_code` is forbidden, SQL is only ever `&'static str` with bound parameters, secrets never reach logs, every parser of untrusted input gets a fuzz target
@@ -60,6 +54,6 @@ Shared by every agent: the files live in `.agents/skills/<name>/SKILL.md` (front
 
 ## Template
 
-- Created from `git@code.nettantra.com:templates/rust-web-application-template.git` (`development` at `132671b`), recorded in `.nt-template.json`
+- Created from `git@code.nettantra.com:templates/rust-web-application-template.git` (`development` at `132671b`, the base for the next sync)
 - Template updates come in through `nt-project-sync-from-template`; generic fixes belong upstream in the template (`nt-template-update-from-project`)
 - The `template` git remote points at the template repository
