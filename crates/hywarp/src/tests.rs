@@ -197,6 +197,22 @@ fn the_home_folder() {
 }
 
 #[test]
+fn verbatim_drive_paths_are_made_plain() {
+    let plain = |path: &str| plain_path(PathBuf::from(path));
+    assert_eq!(
+        plain(r"\\?\C:\hywarp\hywarp.exe"),
+        Path::new(r"C:\hywarp\hywarp.exe")
+    );
+    for kept in [
+        r"\\?\UNC\server\share\hywarp.exe",
+        "/opt/hywarp/hywarp",
+        r"\\?\",
+    ] {
+        assert_eq!(plain(kept), Path::new(kept));
+    }
+}
+
+#[test]
 fn lines() {
     let mut lines = Lines(Box::new(Cursor::new(b"one\r\ntwo\nthree".to_vec())));
     assert_eq!(lines.line().unwrap(), "one");

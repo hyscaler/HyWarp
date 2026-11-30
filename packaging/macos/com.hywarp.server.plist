@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+
+  Starts HyWarp at boot under launchd. install-launchd.sh writes this file
+  to /Library/LaunchDaemons for the installation folder (@HOME@) and the
+  user that owns it (@USER@); the server runs in the foreground, launchd
+  restarts it when it fails, and its output goes to logs/hywarp.log.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hywarp.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@HOME@/hywarp</string>
+    <string>start</string>
+  </array>
+  <key>UserName</key>
+  <string>@USER@</string>
+  <key>GroupName</key>
+  <string>@GROUP@</string>
+  <key>WorkingDirectory</key>
+  <string>@HOME@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HYWARP_HOME</key>
+    <string>@HOME@</string>
+  </dict>
+  <!-- 077 in decimal: new files are private to the user. -->
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Restart after a failure, not after `hywarp service stop`. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>@HOME@/logs/hywarp.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/logs/hywarp.log</string>
+</dict>
+</plist>
