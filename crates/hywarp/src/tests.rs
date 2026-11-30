@@ -64,15 +64,19 @@ fn hywarp_as(
     hywarp_full(home, env, euid, input, args, &home.join("no-such-program"))
 }
 
-/// The built `hywarp` binary, next to this test binary's `deps/` folder.
-/// Cargo builds it before running any tests because tests/binary.rs needs
-/// it.
+/// The built `hywarp` binary, in the first folder above this test binary
+/// that has it: `target/debug/`, whether cargo keeps this test binary in
+/// `deps/` or deeper in `build/`. Cargo builds it before running any tests
+/// because tests/binary.rs needs it.
 fn real_binary() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().and_then(Path::parent).unwrap();
-    let path = dir.join(format!("hywarp{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.exists(), "{} is not built", path.display());
-    path
+    let name = format!("hywarp{}", std::env::consts::EXE_SUFFIX);
+    let found = exe
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file());
+    found.unwrap_or_else(|| panic!("hywarp is not built above {}", exe.display()))
 }
 
 fn hywarp_full(
@@ -108,6 +112,7 @@ fn hywarp_full(
     }
 }
 
+#[cfg(unix)]
 fn is_root() -> bool {
     hywarp_service::effective_uid() == Some(0)
 }
@@ -143,11 +148,19 @@ async fn with_user(t: &TestDb, email: &str) -> hywarp_db::User {
     .unwrap()
 }
 
-/// A `.env` that `load` refuses because others can read it.
-fn insecure_env(home: &Path) {
-    std::fs::write(home.join(".env"), "DATABASE_URL=sqlite://x.db\n").unwrap();
-    #[cfg(unix)]
-    chmod(&home.join(".env"), 0o644);
+/// A `.env` that `load` refuses, and the reason it gives: on Unix that
+/// others can read it, on Windows (no file modes) a bad database URL.
+fn refused_env(home: &Path) -> &'static str {
+    let env = home.join(".env");
+    if cfg!(unix) {
+        std::fs::write(&env, "DATABASE_URL=sqlite://x.db\n").unwrap();
+        #[cfg(unix)]
+        chmod(&env, 0o644);
+        "only its owner may read it"
+    } else {
+        std::fs::write(&env, "DATABASE_URL=nope\n").unwrap();
+        "must start with"
+    }
 }
 
 #[test]
@@ -348,13 +361,9 @@ fn migrate_failures() {
         "{}",
         ran.err
     );
-    insecure_env(dir.path());
+    let refused = refused_env(dir.path());
     let ran = hywarp(dir.path(), &[], "", &["migrate"]);
-    assert!(
-        ran.err.contains("only its owner may read it"),
-        "{}",
-        ran.err
-    );
+    assert!(ran.err.contains(refused), "{}", ran.err);
 }
 
 /// The database step's answers for a SQLite file; empty takes the default.
@@ -519,13 +528,9 @@ fn terminal_setup_stops() {
         "error: Cannot write to the terminal: gone.\n"
     );
     // A configuration that cannot be read.
-    insecure_env(dir.path());
+    let refused = refused_env(dir.path());
     let ran = hywarp(dir.path(), &[], "", &["setup"]);
-    assert!(
-        ran.err.contains("only its owner may read it"),
-        "{}",
-        ran.err
-    );
+    assert!(ran.err.contains(refused), "{}", ran.err);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -788,14 +793,10 @@ fn service_with_a_bad_setup_address_or_configuration() {
         );
         assert_eq!(hywarp(dir.path(), &[env], "", &["start"]).err, message);
     }
-    insecure_env(dir.path());
+    let refused = refused_env(dir.path());
     for args in [&["service", "start"][..], &["start"]] {
         let ran = hywarp(dir.path(), &[], "", args);
-        assert!(
-            ran.err.contains("only its owner may read it"),
-            "{}",
-            ran.err
-        );
+        assert!(ran.err.contains(refused), "{}", ran.err);
     }
 }
 
