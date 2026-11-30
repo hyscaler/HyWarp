@@ -85,7 +85,9 @@ describe('authApi', () => {
       jsonResponse(session),
       noContent()
     )
-    await expect(authApi.login('a@example.com', 'pw')).resolves.toEqual(session)
+    await expect(
+      authApi.login({ email: 'a@example.com', password: 'pw' })
+    ).resolves.toEqual(session)
     await expect(authApi.loginTotp('123456')).resolves.toEqual(session)
     await expect(authApi.session()).resolves.toEqual(session)
     await expect(authApi.logout()).resolves.toBeUndefined()
