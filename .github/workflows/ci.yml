@@ -183,20 +183,47 @@ jobs:
           name: fuzz-artifacts
           path: fuzz/artifacts/
 
+  # The platform code (service, file modes, paths) runs on each system.
+  platform-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # SQLite only: the database servers run in Linux containers.
+      - run: cargo test --workspace
+
   package:
     needs: [frontend]
-    runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-latest }
+          - { target: x86_64-apple-darwin, runner: macos-latest }
+          - { target: aarch64-apple-darwin, runner: macos-latest }
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: frontend-dist
           path: frontend/dist/
-      - run: pip3 install --quiet "ziglang==$ZIG_VERSION"
-      - run: cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+      - if: runner.os == 'Linux'
+        run: |
+          pip3 install --quiet "ziglang==$ZIG_VERSION"
+          cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+      - if: runner.os == 'macOS'
+        run: command -v gtar || brew install gnu-tar
       - run: rustup target add "${{ matrix.target }}"
       - run: scripts/package.sh "${{ matrix.target }}" dist
       - uses: actions/upload-artifact@v4
@@ -205,20 +232,37 @@ jobs:
           path: dist/
           retention-days: 30
 
+  # Unpack, set up, start, check and stop one archive per system, then the
+  # same through the system's start at boot.
   smoke-test:
     needs: [package]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest, archive: linux_amd64.tar.gz }
+          - { target: aarch64-apple-darwin, runner: macos-latest, archive: macos_arm64.tar.gz }
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest, archive: windows_amd64.zip }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: dist-x86_64-unknown-linux-musl
+          name: dist-${{ matrix.target }}
           path: dist/
-      - run: scripts/smoke-test.sh dist/hywarp_*_linux_amd64.tar.gz
+      # --boot installs and removes the start at boot too; the runners allow
+      # sudo and run as an administrator. Not under /tmp on Linux, which the
+      # systemd unit makes private.
+      - env:
+          SMOKE_DIR: ${{ runner.os == 'Linux' && runner.temp || '' }}
+        run: scripts/smoke-test.sh dist/hywarp_*_${{ matrix.archive }} --boot
 
   release:
     if: startsWith(github.ref_name, 'v')
-    needs: [fmt-and-clippy, spdx, dependencies, secrets, frontend, coverage, mutants, fuzz, package, smoke-test]
+    needs: [fmt-and-clippy, spdx, dependencies, secrets, frontend, coverage, mutants, fuzz, platform-tests, package, smoke-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -236,4 +280,7 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS.txt)
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --verify-tag
+        # The notes are written by hand for each release.
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --verify-tag \
+            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md"

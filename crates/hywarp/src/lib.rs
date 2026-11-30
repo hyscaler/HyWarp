@@ -180,6 +180,17 @@ pub fn home(env: &HashMap<String, String>, exe: &Path) -> PathBuf {
     )
 }
 
+/// `path` without the `\\?\` prefix that `canonicalize` gives Windows drive
+/// paths. In such a verbatim path `/` is not a separator, so a file joined
+/// below it, such as `data/hywarp.db`, would not open. Other paths are
+/// returned as they are.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 /// Runs one command and returns the process exit code.
 pub fn run(ctx: Context<'_>) -> u8 {
     let Context {

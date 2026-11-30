@@ -10,6 +10,7 @@ fn main() -> ExitCode {
     hywarp_service::private_umask();
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
+        .map(hywarp::plain_path)
         .unwrap_or_default();
     // Variables that are not UTF-8 are dropped; none of ours can be.
     let env = std::env::vars_os()
