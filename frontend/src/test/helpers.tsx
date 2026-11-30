@@ -1,6 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render } from '@testing-library/react'
 import { vi } from 'vitest'
 import type { Session, User } from '@/api/types'
+import { ThemeProvider } from '@/context/theme-provider'
 
 export function jsonResponse(
   body: unknown,
@@ -93,4 +101,29 @@ export function wrapperFor(queryClient: QueryClient) {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
   }
+}
+
+/**
+ * Renders a page that uses router links and the theme switch, at `/`. The
+ * router renders after a tick, so look for the page with `findBy`.
+ */
+export function renderPage(component: () => React.ReactNode) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+  )
+  const router = createRouter({
+    routeTree: createRootRoute({ component }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  return render(
+    <ThemeProvider>
+      {/* The app registers its own route tree as the router's type */}
+      <RouterProvider router={router as never} />
+    </ThemeProvider>
+  )
 }
