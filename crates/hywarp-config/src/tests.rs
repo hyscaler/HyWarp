@@ -809,3 +809,98 @@ fn captcha_providers() {
         }
     }
 }
+
+fn analytics_env(dir: &Path, pairs: &[(&str, &str)]) -> Result<Analytics, ConfigError> {
+    let mut all = vec![("DATABASE_URL", "sqlite://a.db")];
+    all.extend_from_slice(pairs);
+    load(dir, &env(&all)).map(|config| config.unwrap().analytics)
+}
+
+#[test]
+fn detailed_analytics_are_off_by_default() {
+    let dir = home();
+    let off = Analytics {
+        detailed: false,
+        retention_days: DEFAULT_ANALYTICS_RETENTION_DAYS,
+        geoip_database: None,
+    };
+    assert_eq!(analytics_env(dir.path(), &[]), Ok(off.clone()));
+    assert_eq!(DEFAULT_ANALYTICS_RETENTION_DAYS, 90);
+    // Empty values count as unset, as everywhere else.
+    assert_eq!(
+        analytics_env(
+            dir.path(),
+            &[
+                ("ANALYTICS_DETAILED", ""),
+                ("ANALYTICS_RETENTION_DAYS", " "),
+                ("GEOIP_DATABASE", ""),
+            ]
+        ),
+        Ok(off)
+    );
+    // The retention also applies to rows kept before it was turned off.
+    let kept = analytics_env(dir.path(), &[("ANALYTICS_RETENTION_DAYS", "7")]).unwrap();
+    assert_eq!((kept.detailed, kept.retention_days), (false, 7));
+}
+
+#[test]
+fn detailed_analytics_settings() {
+    let dir = home();
+    let on = analytics_env(
+        dir.path(),
+        &[
+            ("ANALYTICS_DETAILED", "true"),
+            ("ANALYTICS_RETENTION_DAYS", "3650"),
+            ("GEOIP_DATABASE", "data/city.mmdb"),
+        ],
+    )
+    .unwrap();
+    assert!(on.detailed);
+    assert_eq!(on.retention_days, 3650);
+    // A relative path starts at the installation folder.
+    assert_eq!(on.geoip_database, Some(dir.path().join("data/city.mmdb")));
+    let absolute = analytics_env(
+        dir.path(),
+        &[
+            ("ANALYTICS_DETAILED", "true"),
+            ("ANALYTICS_RETENTION_DAYS", "1"),
+            ("GEOIP_DATABASE", "/srv/geo/city.mmdb"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(absolute.retention_days, 1);
+    assert_eq!(
+        absolute.geoip_database,
+        Some(PathBuf::from("/srv/geo/city.mmdb"))
+    );
+}
+
+#[test]
+fn analytics_settings_that_are_refused() {
+    let dir = home();
+    let days = "ANALYTICS_RETENTION_DAYS must be between 1 and 3650.";
+    for (pairs, message) in [
+        (
+            vec![("ANALYTICS_DETAILED", "maybe")],
+            "ANALYTICS_DETAILED must be true or false.",
+        ),
+        (vec![("ANALYTICS_RETENTION_DAYS", "0")], days),
+        (vec![("ANALYTICS_RETENTION_DAYS", "3651")], days),
+        (vec![("ANALYTICS_RETENTION_DAYS", "-1")], days),
+        (vec![("ANALYTICS_RETENTION_DAYS", "forever")], days),
+        (
+            vec![("GEOIP_DATABASE", "city.mmdb")],
+            "GEOIP_DATABASE needs ANALYTICS_DETAILED=true.",
+        ),
+        (
+            vec![
+                ("GEOIP_DATABASE", "city.mmdb"),
+                ("ANALYTICS_DETAILED", "false"),
+            ],
+            "GEOIP_DATABASE needs ANALYTICS_DETAILED=true.",
+        ),
+    ] {
+        let err = analytics_env(dir.path(), &pairs).unwrap_err();
+        assert_eq!(err.to_string(), message, "{pairs:?}");
+    }
+}

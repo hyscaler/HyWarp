@@ -24,4 +24,7 @@ fuzz_target!(|text: &str| {
     let _ = hywarp_config::Database::sqlite(std::path::Path::new(text), home);
     let _ = hywarp_config::PublicUrl::parse(text);
     let _ = hywarp_config::parse_port(text);
+    if let Ok(days) = hywarp_config::parse_retention_days(text) {
+        assert!((1..=hywarp_config::MAX_ANALYTICS_RETENTION_DAYS).contains(&days));
+    }
 });
