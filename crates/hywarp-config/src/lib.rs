@@ -253,6 +253,9 @@ pub struct Config {
     /// `LINK_CREATE_PER_HOUR`: how many links one user may create in an
     /// hour, by session or API token together. Default 120.
     pub link_create_per_hour: usize,
+    /// `CAPTCHA_*`: a challenge on the public forms (ADR 0020); without
+    /// them it is off and the server calls no CAPTCHA service.
+    pub captcha: Option<Captcha>,
 }
 
 /// Single sign-on with an OpenID Connect provider.
@@ -315,6 +318,177 @@ fn sso<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Option<Sso>, ConfigE
         client_secret: Secret::new(secret),
         name: get("OIDC_NAME").unwrap_or("Single sign-on").to_string(),
         create_users,
+    }))
+}
+
+/// The CAPTCHA services the public forms can use (ADR 0020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptchaProvider {
+    /// Cloudflare Turnstile.
+    Turnstile,
+    /// hCaptcha.
+    Hcaptcha,
+    /// Google reCAPTCHA v2, the checkbox.
+    Recaptcha,
+}
+
+/// What the Content Security Policy must allow for a provider's widget to
+/// load and run, as each provider documents it. Nothing else is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptchaSources {
+    /// `script-src`.
+    pub script: &'static [&'static str],
+    /// `frame-src`.
+    pub frame: &'static [&'static str],
+    /// `style-src`.
+    pub style: &'static [&'static str],
+    /// `connect-src`.
+    pub connect: &'static [&'static str],
+}
+
+const HCAPTCHA_HOSTS: &[&str] = &["https://hcaptcha.com", "https://*.hcaptcha.com"];
+
+impl CaptchaProvider {
+    /// Every provider.
+    pub const ALL: [CaptchaProvider; 3] = [
+        CaptchaProvider::Turnstile,
+        CaptchaProvider::Hcaptcha,
+        CaptchaProvider::Recaptcha,
+    ];
+
+    /// The provider `CAPTCHA_PROVIDER` names.
+    pub fn parse(name: &str) -> Option<CaptchaProvider> {
+        CaptchaProvider::ALL
+            .into_iter()
+            .find(|provider| provider.as_str() == name)
+    }
+
+    /// The name in `CAPTCHA_PROVIDER` and in the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CaptchaProvider::Turnstile => "turnstile",
+            CaptchaProvider::Hcaptcha => "hcaptcha",
+            CaptchaProvider::Recaptcha => "recaptcha",
+        }
+    }
+
+    /// Where the server checks a token: a form `POST` of `secret`,
+    /// `response` and optionally `remoteip`, answered in JSON.
+    pub fn verify_url(self) -> &'static str {
+        match self {
+            CaptchaProvider::Turnstile => {
+                "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+            }
+            CaptchaProvider::Hcaptcha => "https://api.hcaptcha.com/siteverify",
+            CaptchaProvider::Recaptcha => "https://www.google.com/recaptcha/api/siteverify",
+        }
+    }
+
+    /// What the browser must be allowed to load for the widget.
+    pub fn sources(self) -> CaptchaSources {
+        match self {
+            CaptchaProvider::Turnstile => CaptchaSources {
+                script: &["https://challenges.cloudflare.com"],
+                frame: &["https://challenges.cloudflare.com"],
+                style: &[],
+                connect: &[],
+            },
+            CaptchaProvider::Hcaptcha => CaptchaSources {
+                script: HCAPTCHA_HOSTS,
+                frame: HCAPTCHA_HOSTS,
+                style: HCAPTCHA_HOSTS,
+                connect: HCAPTCHA_HOSTS,
+            },
+            CaptchaProvider::Recaptcha => CaptchaSources {
+                script: &[
+                    "https://www.google.com/recaptcha/",
+                    "https://www.gstatic.com/recaptcha/",
+                ],
+                frame: &[
+                    "https://www.google.com/recaptcha/",
+                    "https://recaptcha.google.com/recaptcha/",
+                ],
+                style: &[],
+                connect: &["https://www.google.com/recaptcha/"],
+            },
+        }
+    }
+}
+
+/// A CAPTCHA on the public forms (ADR 0020).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Captcha {
+    /// `CAPTCHA_PROVIDER`: `turnstile`, `hcaptcha` or `recaptcha`.
+    pub provider: CaptchaProvider,
+    /// `CAPTCHA_SITE_KEY`: the public key the browser shows the widget
+    /// with.
+    pub site_key: String,
+    /// `CAPTCHA_SECRET_KEY`: the key the server checks tokens with.
+    pub secret_key: Secret,
+    /// `CAPTCHA_SEND_CLIENT_IP`: whether the provider is also told the
+    /// visitor's address when a token is checked (default `false`).
+    pub send_client_ip: bool,
+}
+
+/// Longest `CAPTCHA_SITE_KEY`.
+const MAX_CAPTCHA_SITE_KEY: usize = 200;
+
+/// Reads the `CAPTCHA_*` settings: provider, site key and secret key all
+/// three, or none.
+fn captcha<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Option<Captcha>, ConfigError> {
+    let invalid = |key: &'static str, reason: &str| ConfigError::Invalid {
+        key,
+        reason: reason.into(),
+    };
+    let send_client_ip = get("CAPTCHA_SEND_CLIENT_IP");
+    let (provider, site_key, secret_key) = match (
+        get("CAPTCHA_PROVIDER"),
+        get("CAPTCHA_SITE_KEY"),
+        get("CAPTCHA_SECRET_KEY"),
+    ) {
+        (None, None, None) if send_client_ip.is_none() => return Ok(None),
+        (None, None, None) => {
+            return Err(invalid(
+                "CAPTCHA_SEND_CLIENT_IP",
+                "needs CAPTCHA_PROVIDER, CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY",
+            ));
+        }
+        (Some(provider), Some(site_key), Some(secret_key)) => (provider, site_key, secret_key),
+        _ => {
+            return Err(invalid(
+                "CAPTCHA_PROVIDER",
+                "goes with CAPTCHA_SITE_KEY and CAPTCHA_SECRET_KEY, all three or none",
+            ));
+        }
+    };
+    let provider = CaptchaProvider::parse(provider).ok_or_else(|| {
+        invalid(
+            "CAPTCHA_PROVIDER",
+            "must be turnstile, hcaptcha or recaptcha",
+        )
+    })?;
+    // The site key goes to every visitor and into the page: only what a
+    // provider's key is made of.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if site_key.len() > MAX_CAPTCHA_SITE_KEY || !site_key.chars().all(plain) {
+        return Err(invalid(
+            "CAPTCHA_SITE_KEY",
+            "must be the provider's site key: letters, digits, '-', '_' and '.', at most 200 characters",
+        ));
+    }
+    if secret_key.chars().any(char::is_whitespace) {
+        return Err(invalid(
+            "CAPTCHA_SECRET_KEY",
+            "must be the provider's secret key, without spaces",
+        ));
+    }
+    let send_client_ip =
+        parse_bool(send_client_ip).map_err(|reason| invalid("CAPTCHA_SEND_CLIENT_IP", &reason))?;
+    Ok(Some(Captcha {
+        provider,
+        site_key: site_key.to_string(),
+        secret_key: Secret::new(secret_key),
+        send_client_ip,
     }))
 }
 
@@ -526,6 +700,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
             })?,
         None => DEFAULT_LINK_CREATE_PER_HOUR,
     };
+    let captcha = captcha(get)?;
     Ok(Config {
         database,
         server: Server {
@@ -543,6 +718,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         mail,
         metrics_token,
         link_create_per_hour,
+        captcha,
     })
 }
 

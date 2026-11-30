@@ -31,6 +31,7 @@ mod abuse;
 mod assets;
 mod audit;
 mod auth;
+pub mod captcha;
 mod click_queue;
 pub mod cookies;
 mod email;
@@ -40,6 +41,7 @@ mod links;
 mod links_csv;
 mod metrics;
 mod organizations;
+mod outbound;
 mod qr;
 mod setup;
 mod sso;
@@ -114,6 +116,10 @@ pub struct Runtime {
     pub random: Random,
     /// Who must use two-factor sign-in.
     pub totp_policy: TotpPolicy,
+    /// Where CAPTCHA tokens are checked, in place of the configured
+    /// provider's own address. Only tests set it, to a provider of their
+    /// own; no setting reaches it.
+    pub captcha_verify_url: Option<String>,
 }
 
 impl Runtime {
@@ -123,6 +129,7 @@ impl Runtime {
             clock: system_clock(),
             random: Arc::new(hywarp_auth::fill_random),
             totp_policy: TOTP_POLICY,
+            captcha_verify_url: None,
         }
     }
 }
@@ -451,6 +458,36 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     }
 }
 
+/// The Content Security Policy without a CAPTCHA: everything from this
+/// origin, no frames from anywhere else, no inline scripts.
+const STRICT_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+     font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; \
+     object-src 'none'";
+
+/// [`STRICT_CSP`] opened for one CAPTCHA provider's widget and nothing
+/// else (ADR 0020): its scripts, its frames and, where it documents them,
+/// its styles and connections.
+fn captcha_csp(provider: hywarp_config::CaptchaProvider) -> HeaderValue {
+    let sources = provider.sources();
+    let also = |hosts: &[&str]| {
+        hosts
+            .iter()
+            .map(|host| format!(" {host}"))
+            .collect::<String>()
+    };
+    let policy = format!(
+        "default-src 'self'; script-src 'self'{script}; style-src 'self' 'unsafe-inline'{style}; \
+         img-src 'self' data:; font-src 'self' data:; connect-src 'self'{connect}; frame-src 'self'{frame}; \
+         frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+        script = also(sources.script),
+        style = also(sources.style),
+        connect = also(sources.connect),
+        frame = also(sources.frame),
+    );
+    // The sources are constants of plain ASCII, so this never falls back.
+    HeaderValue::try_from(policy).unwrap_or(HeaderValue::from_static(STRICT_CSP))
+}
+
 /// Security headers on every answer (docs/SECURITY_MODEL.md), and
 /// `no-store` on the API. Only the Content Security Policy and the
 /// Referrer Policy may be set by a handler, to a stricter one of its own
@@ -458,25 +495,31 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 /// set.
 async fn security_headers(State(app): State<App>, req: Request, next: Next) -> Response {
     let api = req.uri().path().starts_with("/api/");
-    let https = match &*app.inner.mode.read().await {
-        Mode::Ready(ready) => ready.config.server.public_url.is_https(),
-        Mode::Setup(_) => false,
+    let (https, captcha) = match &*app.inner.mode.read().await {
+        Mode::Ready(ready) => (
+            ready.config.server.public_url.is_https(),
+            ready
+                .config
+                .captcha
+                .as_ref()
+                .map(|captcha| captcha.provider),
+        ),
+        Mode::Setup(_) => (false, None),
     };
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     let defaults = [
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-             font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; \
-             object-src 'none'",
+            captcha.map_or(HeaderValue::from_static(STRICT_CSP), captcha_csp),
         ),
-        (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
+        (
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("strict-origin-when-cross-origin"),
+        ),
     ];
     for (name, value) in defaults {
-        headers
-            .entry(name)
-            .or_insert(HeaderValue::from_static(value));
+        headers.entry(name).or_insert(value);
     }
     let forced = [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -559,6 +602,7 @@ pub fn router(app: App) -> Router {
         .route("/auth/session", get(auth::session))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/sign-up", post(auth::sign_up))
+        .route("/auth/captcha", get(captcha::status))
         .route("/auth/sso", get(sso::status))
         .route("/auth/sso/start", get(sso::start))
         .route("/auth/sso/callback", get(sso::callback))

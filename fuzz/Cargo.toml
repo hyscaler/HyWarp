@@ -101,3 +101,10 @@ path = "fuzz_targets/blocklist.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "captcha"
+path = "fuzz_targets/captcha.rs"
+test = false
+doc = false
+bench = false

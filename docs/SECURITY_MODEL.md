@@ -31,6 +31,7 @@ Security is the first priority (ADR 0005). When it conflicts with convenience, s
 | CSV import and export | ADR 0018. The import is parsed by our own RFC 4180 reader (fuzzed), capped at 1 MiB and 5000 rows, checks every row by the create path's rules (blocked hosts included), and creates all or nothing in one transaction; its errors name rows and columns and never echo the file. The export puts `'` before any cell a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab, carriage return) |
 | Abuse controls | Site admins block target hosts (with every subdomain) and take down single links by slug (ADR 0016). A blocked target is refused on create and update; a blocked or taken-down link answers `410` on every host, never showing its target. The blocklist is held in memory and reloaded after each change, so redirects do not query it. A takedown shows the admin only that link's slug, target and workspace name; its owners see the reason and cannot change, delete or restore the link until an admin lifts it |
 | Sign-up | Every attempt counts: 5 per address per 15 minutes. New accounts are members. Without SMTP a taken email answers `409`, which tells the address is registered; with SMTP every sign-up answers `202` alike and the account confirms its email before signing in, unless it carries an invitation for that email (the link proved the address) |
+| CAPTCHA | Off unless `CAPTCHA_PROVIDER`, `CAPTCHA_SITE_KEY` and `CAPTCHA_SECRET_KEY` are set (ADR 0020): Cloudflare Turnstile, hCaptcha or Google reCAPTCHA v2. Sign-up and password reset requests always need a token; a sign-in needs one after 3 failures of its address or account in 15 minutes. The server checks the token with the provider before any lookup by email, password hash or email, and refuses with `422`; when the provider cannot be asked it refuses with `503` (fail closed). API tokens and redirects are never challenged. The secret key is never logged, shown or sent to the browser |
 | Organizations | Every organization route checks live membership and role on the server; non-members, site admins included, get `404` (ADR 0011, ADR 0012). The one site admin action makes an existing member Owner of an organization that has none, refuses while it has one, and shows no links. Only Owners grant Owner or touch an Owner, and the last Owner stays |
 | Invitations | 32 random bytes, stored as their SHA-256, sent by email only and never shown to the inviter; single use, a week long, bound to the invited email, which the accepting account must have confirmed. 20 per inviter per 15 minutes |
 | Email links | Password resets (an hour) and email confirmations (two days) carry 32 random bytes, stored as their SHA-256 and used once. Asking for a reset answers `202` either way and sends in the background, so neither the answer nor its timing tells whether an email has an account. A reset ends every session |
@@ -46,11 +47,22 @@ Security is the first priority (ADR 0005). When it conflicts with convenience, s
 
 ## HTTP
 
-- Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS. A handler may set only a stricter Content Security Policy or Referrer Policy of its own (the QR code, the link preview); the other headers, and `no-store` on the API, are always forced
+- Security headers on every response: a strict Content Security Policy (`script-src 'self'`, no inline scripts; `frame-ancestors 'none'`; with a CAPTCHA on, that one provider's script, frame, style and connect sources and nothing else, ADR 0020), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and HSTS when the public URL is HTTPS. A handler may set only a stricter Content Security Policy or Referrer Policy of its own (the QR code, the link preview); the other headers, and `no-store` on the API, are always forced
 - API responses are `Cache-Control: no-store`
 - Request bodies are limited to 64 KiB, except a CSV link import (1 MiB, that route only)
 - `X-Forwarded-For` is trusted only with `BEHIND_PROXY=true`
 - Errors never include internal detail; a `500` is logged on the server and answered generically
+
+## What leaves the installation
+
+Nothing, unless an operator turns one of these on: email through the configured SMTP server, single sign-on with the configured provider, and a CAPTCHA.
+
+With a CAPTCHA on (ADR 0020):
+
+- **From the visitor's browser to the provider**: the sign-up and forgot-password pages, and the sign-in page after failed attempts, load the provider's script and widget. The provider sees the browser's address and whatever its widget collects to tell people from bots, and may set cookies of its own. No other page loads it
+- **From the server to the provider**: the secret key and the token, over HTTPS, once per checked form. With `CAPTCHA_SEND_CLIENT_IP=true` also the visitor's address as the server saw it; off by default
+- **Never**: the email, name or password on the form, or anything about links
+- An installation with a privacy notice should name its provider there. Each provider publishes what it collects and how long it keeps it
 
 ## Supply chain
 

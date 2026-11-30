@@ -18,6 +18,7 @@ use super::*;
 mod abuse;
 mod api;
 mod audit;
+mod captcha;
 mod clicks;
 mod edges;
 mod email;
@@ -77,6 +78,7 @@ impl TestClock {
                 }
             }),
             totp_policy: TotpPolicy::Optional,
+            captcha_verify_url: None,
         };
         (TestClock(now, broken, zeros, counting), runtime)
     }
@@ -266,6 +268,21 @@ impl World {
     }
 
     async fn build_on(t: TestDb, extra: &[(&str, &str)], policy: TotpPolicy) -> World {
+        World::build_with(t, extra, policy, None).await
+    }
+
+    /// A world on `t` whose CAPTCHA tokens are checked at `verify_url`,
+    /// a provider the test runs.
+    pub(crate) async fn with_captcha(t: TestDb, extra: &[(&str, &str)], verify_url: &str) -> World {
+        World::build_with(t, extra, TotpPolicy::Optional, Some(verify_url.into())).await
+    }
+
+    async fn build_with(
+        t: TestDb,
+        extra: &[(&str, &str)],
+        policy: TotpPolicy,
+        captcha_verify_url: Option<String>,
+    ) -> World {
         let mut env = HashMap::from([(
             "DATABASE_URL".to_string(),
             t.database.url().expose().to_string(),
@@ -276,6 +293,7 @@ impl World {
         let config = hywarp_config::load(t.dir.path(), &env).unwrap().unwrap();
         let (clock, mut source) = TestClock::new();
         source.totp_policy = policy;
+        source.captcha_verify_url = captcha_verify_url;
         let app = App::ready(
             Ready {
                 db: t.db.clone(),

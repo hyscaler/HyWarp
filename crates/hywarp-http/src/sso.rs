@@ -15,14 +15,12 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use http_body_util::Full;
 use hywarp_config::Sso;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::outbound::fail;
 use crate::{ApiError, App, ClientIp, Ready};
 
 /// How long a sign-in may take at the provider.
@@ -44,33 +42,9 @@ pub(crate) struct Pending {
     expires_at: i64,
 }
 
-fn fail(err: impl std::fmt::Display) -> String {
-    err.to_string()
-}
-
-fn client() -> Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>> {
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http()
-        .enable_http1()
-        .build();
-    Client::builder(TokioExecutor::new()).build(https)
-}
-
 /// Sends a request to the provider and reads its JSON answer.
 async fn fetch(request: Request<Full<Bytes>>) -> Result<Value, String> {
-    let response = tokio::time::timeout(TIMEOUT, client().request(request))
-        .await
-        .map_err(fail)
-        .and_then(|answer| answer.map_err(fail))?;
-    if !response.status().is_success() {
-        return Err(format!("the provider answered {}", response.status()));
-    }
-    let bytes = Limited::new(response.into_body(), MAX_BODY)
-        .collect()
-        .await
-        .map_err(fail)?
-        .to_bytes();
+    let bytes = crate::outbound::fetch(request, TIMEOUT, MAX_BODY).await?;
     serde_json::from_slice(&bytes).map_err(fail)
 }
 

@@ -171,17 +171,31 @@ A `422` from setup carries per-field messages: `{"type": "about:blank", "title":
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| POST | `/api/v1/auth/login` | `{"email", "password"}` | `Session`, or `{"mfa_required": true}` when the user has TOTP on (the cookie then holds a pending session that only `login/totp` accepts). Wrong credentials and disabled users: `401` with the same message. Too many failures: `429` |
+| POST | `/api/v1/auth/login` | `{"email", "password", "captcha_token"?}` | `Session`, or `{"mfa_required": true}` when the user has TOTP on (the cookie then holds a pending session that only `login/totp` accepts). Wrong credentials and disabled users: `401` with the same message. Too many failures: `429`. With a CAPTCHA on, once the address or the account has 3 failed sign-ins in 15 minutes: `422` on `captcha_token` without a good token, before the password is looked at |
 | POST | `/api/v1/auth/login/totp` | `{"code": "123456"}` | `Session`. Wrong code: `401` |
 | GET | `/api/v1/auth/session` | | `Session` or `401` |
 | POST | `/api/v1/auth/logout` | | `204` and the cookie cleared |
+| GET | `/api/v1/auth/captcha` | | `{"enabled": true, "provider": "turnstile" \| "hcaptcha" \| "recaptcha", "site_key": "..."}` or `{"enabled": false}`. Never the secret key |
 | GET | `/api/v1/auth/sso` | | `{"enabled": true, "name": "..."}` or `{"enabled": false}` |
 | GET | `/api/v1/auth/sso/start?redirect=/path` | | `303` to the provider (authorization code with PKCE, state and nonce). Off: `404`; the provider does not answer or its discovery document does not match: `502` |
 | GET | `/api/v1/auth/sso/callback?code&state` | | `303` with the session cookie to the target, or to `/otp?redirect=...` for a user with TOTP; any failure `303` to `/sign-in?sso_error=` with `cancelled`, `expired`, `no_account`, `disabled`, `unverified` or `failed` |
-| POST | `/api/v1/auth/password/forgot` | `{"email"}` | `202` whether or not the email has an account; one that has gets a link valid for an hour. 3 per email and 10 per address in 15 minutes: `429`. Without SMTP: `404` |
+| POST | `/api/v1/auth/password/forgot` | `{"email", "captcha_token"?}` | `202` whether or not the email has an account; one that has gets a link valid for an hour. 3 per email and 10 per address in 15 minutes: `429`. Without SMTP: `404`. With a CAPTCHA on, `422` on `captcha_token` without a good token, the same for every email; such a request counts against the address only |
 | POST | `/api/v1/auth/password/reset` | `{"token", "password"}` | `204`: the password is set, the email counts as confirmed, and every session ends. A used, expired or unknown link: `400`; a weak password: `422` |
 | POST | `/api/v1/auth/verify` | `{"token"}` | `204`: the email is confirmed and the user can sign in. A used, expired or unknown link: `400` |
-| POST | `/api/v1/auth/sign-up` | `{"name", "email", "password", "organization_name"?, "organization_slug"?, "invitation"?}` | `201` and `Session` for a new member, signed in; with SMTP configured, `202` and `{"verification_required": true}` instead, for a taken email too (that address gets a note, a new one a confirmation link), and the member signs in after confirming. With `organization_name` an organization is created with the new member as its Owner (the slug is made from the name when not sent); a slug already taken is `422` on `organization_slug` (or `organization_name` when the slug was made from it), never a join. With `invitation` (the token of an invitation sent to this email) the account starts confirmed, joins that organization and is signed in: `201` also with SMTP. An invitation that is used, expired or unknown: `400`; for another email: `422` on `email`. Invalid: `422`; email taken: `409`; more than 5 tries per address in 15 minutes: `429` |
+| POST | `/api/v1/auth/sign-up` | `{"name", "email", "password", "organization_name"?, "organization_slug"?, "invitation"?, "captcha_token"?}` | `201` and `Session` for a new member, signed in; with SMTP configured, `202` and `{"verification_required": true}` instead, for a taken email too (that address gets a note, a new one a confirmation link), and the member signs in after confirming. With `organization_name` an organization is created with the new member as its Owner (the slug is made from the name when not sent); a slug already taken is `422` on `organization_slug` (or `organization_name` when the slug was made from it), never a join. With `invitation` (the token of an invitation sent to this email) the account starts confirmed, joins that organization and is signed in: `201` also with SMTP. An invitation that is used, expired or unknown: `400`; for another email: `422` on `email`. Invalid: `422`; email taken: `409`; more than 5 tries per address in 15 minutes: `429`. With a CAPTCHA on, `422` on `captcha_token` without a good token, with an invitation too |
+
+### CAPTCHA
+
+Off unless the server is configured with a provider (ADR 0020, docs/DEPLOYMENT.md); then `GET /api/v1/auth/captcha` says which, and the three forms above take the token the provider's widget gave the browser in `captcha_token`. Sign-up and the reset request always need it; sign-in only after failed attempts. Other requests never do: API tokens, redirects, `login/totp`, single sign-on, and the links sent by email.
+
+| Answer | When | `errors.captcha_token` or `detail` |
+| --- | --- | --- |
+| `422` | No token, or an empty one | "Complete the challenge to continue." |
+| `422` | The provider refused the token | "The challenge was not passed. Try it again." |
+| `422` | The token was used before or is too old | "The challenge expired or was already used. Complete it again." |
+| `503` | The provider could not be asked or gave no verdict | "The challenge could not be checked. Try again in a moment." |
+
+A `422` has the shape of every other field error. A token passes once, so the page starts a fresh challenge after any refused submit. The check comes before any lookup by email, password hash or email sent.
 
 ## The signed-in user
 

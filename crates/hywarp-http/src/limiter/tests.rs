@@ -46,3 +46,22 @@ fn a_sweep_drops_keys_with_no_event_in_the_window() {
     assert_eq!(stored(&limiter, "recent"), 1);
     assert_eq!(stored(&limiter, "late"), 1);
 }
+
+#[test]
+fn counting_sees_only_the_window() {
+    let mut limiter = Limiter::new(100);
+    assert_eq!(limiter.count("k", 1000), 0);
+    limiter.fail("k", 1000);
+    limiter.fail("k", 1050);
+    assert_eq!(limiter.count("k", 1050), 2);
+    assert_eq!(limiter.count("other", 1050), 0);
+    // One second before the first failure leaves the window, then as it
+    // leaves.
+    assert_eq!(limiter.count("k", 1099), 2);
+    assert_eq!(limiter.count("k", 1100), 1);
+    assert_eq!(limiter.count("k", 1150), 0);
+    // Counting changes nothing.
+    assert_eq!(stored(&limiter, "k"), 2);
+    limiter.clear("k");
+    assert_eq!(limiter.count("k", 1050), 0);
+}

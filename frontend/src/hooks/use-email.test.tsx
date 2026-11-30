@@ -22,7 +22,9 @@ describe('email hooks', () => {
     )
     const wrapper = wrapperFor(makeQueryClient())
     const forgot = renderHook(() => useForgotPassword(), { wrapper })
-    await act(() => forgot.result.current.mutateAsync('a@example.com'))
+    await act(() =>
+      forgot.result.current.mutateAsync({ email: 'a@example.com' })
+    )
     const reset = renderHook(() => useResetPassword(), { wrapper })
     await act(() =>
       reset.result.current.mutateAsync({ token: 't', password: 'p' })

@@ -107,9 +107,46 @@ The server these start is the same one `service start` runs, so `hywarp service 
 - Logs are JSON lines by default (`LOG_FORMAT=text` for people); `LOG_LEVEL` takes a tracing filter such as `info,hywarp_http=debug`
 - Single sign-on: set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (`.env.example`), and register `PUBLIC_URL/api/v1/auth/sso/callback` at the provider
 - Email: set `SMTP_URL` and `SMTP_FROM` in `.env` for password resets and sign-up confirmation (`.env.example` shows the forms); without them those features are off
+- CAPTCHA: see [CAPTCHA](#captcha-optional) below
 - Metrics: set `METRICS_TOKEN` in `.env` and scrape `/metrics` with `Authorization: Bearer <token>` (docs/API.md)
 - Limits: `LINK_CREATE_PER_HOUR` (default 120) caps the links one user may create per hour; more answers `429` with `Retry-After`
 - `./hywarp admin reset-password <email>` resets a password and ends that account's sessions
+
+## CAPTCHA (optional)
+
+A challenge on the sign-up and forgot-password forms, and on sign-in after failed attempts (ADR 0020). Off until `.env` has all three of:
+
+```sh
+CAPTCHA_PROVIDER=turnstile        # or hcaptcha, or recaptcha
+CAPTCHA_SITE_KEY=...              # the public key, shown to browsers
+CAPTCHA_SECRET_KEY=...            # the private key, kept on the server
+```
+
+Then restart the service (`./hywarp service stop`, `./hywarp service start`). `./hywarp config check` shows the provider and site key, and stops with a message when a setting is missing or wrong.
+
+| Provider | Where the keys come from | Notes |
+| --- | --- | --- |
+| `turnstile` | Cloudflare dashboard, Turnstile, add a widget for the host of `PUBLIC_URL` | Managed mode usually asks nothing of the visitor |
+| `hcaptcha` | hCaptcha dashboard: a site key per site, the secret from the account settings | |
+| `recaptcha` | Google reCAPTCHA admin console: type **v2, "I'm not a robot" checkbox**, with the host of `PUBLIC_URL` as a domain | v3 and Enterprise keys do not work |
+
+- The server calls the provider over HTTPS (port 443) for each checked form: allow that through an outbound firewall. If the provider cannot be reached, sign-ups and password reset requests answer `503` until it can
+- `CAPTCHA_SEND_CLIENT_IP=true` also sends the visitor's address with each check. Leave it off unless the provider's fraud checks need it; behind a proxy it needs `BEHIND_PROXY=true` to be the real address
+- The Content Security Policy opens for the chosen provider by itself. A proxy in front that sets its own policy must allow the same sources (the table in ADR 0020)
+- What the provider learns about visitors: docs/SECURITY_MODEL.md, "What leaves the installation"
+
+### Test keys
+
+Each provider publishes keys for trying the flow by hand without an account. They always pass (or always fail), so never run a public installation with them. Check the provider's documentation for the current values.
+
+| Provider | Site key | Secret key | Result |
+| --- | --- | --- | --- |
+| `turnstile` | `1x00000000000000000000AA` | `1x0000000000000000000000000000000AA` | Always passes |
+| `turnstile` | `2x00000000000000000000AB` | `2x0000000000000000000000000000000AA` | Always fails |
+| `hcaptcha` | `10000000-ffff-ffff-ffff-000000000001` | `0x0000000000000000000000000000000000000000` | Always passes |
+| `recaptcha` | `6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI` | `6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe` | Always passes, with a warning in the widget |
+
+To check an installation: open `/sign-up` and see the widget, submit once without solving it ("Complete the challenge to continue."), then solve it and sign up. Fail a sign-in three times and see the widget appear on `/sign-in`.
 
 ## Docker (optional)
 

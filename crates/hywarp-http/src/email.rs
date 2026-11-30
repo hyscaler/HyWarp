@@ -92,6 +92,7 @@ async fn link_token(
 #[derive(Deserialize)]
 pub(crate) struct Forgot {
     email: String,
+    captcha_token: Option<String>,
 }
 
 /// `POST /api/v1/auth/password/forgot`: `202` whether or not the email has
@@ -113,8 +114,11 @@ pub(crate) async fn forgot(
             .and_then(|()| limiter.check(&email_key, FORGOT_PER_EMAIL, now))
             .map_err(ApiError::too_many)?;
         limiter.fail(&ip_key, now);
-        limiter.fail(&email_key, now);
     }
+    // Before the lookup and the email. A refused request counts against
+    // its address only, never against the email it named.
+    crate::captcha::guard(&app, &ready, body.captcha_token.as_deref(), &ip).await?;
+    app.inner.limiter.lock().await.fail(&email_key, now);
     let found = ready.db.credentials_by_email(&email).await?;
     if let Some(credentials) = found.filter(|c| !c.user.disabled) {
         let token = link_token(&app, &ready, credentials.user.id, "reset", RESET_SECONDS).await?;

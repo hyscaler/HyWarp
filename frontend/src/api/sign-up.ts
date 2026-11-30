@@ -10,6 +10,8 @@ export interface SignUpInput {
   organization_slug?: string
   /** The token of an invitation sent to this email. */
   invitation?: string
+  /** The solved challenge, when the server has a CAPTCHA on. */
+  captcha_token?: string
 }
 
 /** A sign-up that must confirm its email first: no session yet. */

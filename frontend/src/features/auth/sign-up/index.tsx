@@ -3,10 +3,13 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { Loader2, UserPlus } from 'lucide-react'
+import { captchaError } from '@/api/captcha'
 import { errorMessage } from '@/api/errors'
 import { applyFieldErrors } from '@/lib/form-errors'
 import { HOME_PATH, SIGN_IN_PATH } from '@/lib/paths'
 import { type SignUpValues, signUpSchema } from '@/lib/validation'
+import { useTheme } from '@/context/theme-provider'
+import { useCaptcha } from '@/hooks/use-captcha'
 import { useSignUp } from '@/hooks/use-sign-up'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -28,6 +31,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Captcha } from '@/components/captcha'
 import { PasswordInput } from '@/components/password-input'
 import { AuthLayout } from '../auth-layout'
 
@@ -37,6 +41,8 @@ export function SignUp() {
     from: '/(auth)/sign-up',
   })
   const signUp = useSignUp()
+  const { resolvedTheme } = useTheme()
+  const captcha = useCaptcha('always', resolvedTheme)
   const [sent, setSent] = useState(false)
   const form = useForm<SignUpValues>({
     resolver: zodResolver(signUpSchema),
@@ -52,11 +58,14 @@ export function SignUp() {
 
   function onSubmit(values: SignUpValues) {
     const { name, email, password } = values
+    const { ok, ...challenge } = captcha.take()
+    if (!ok) return
     signUp.mutate(
       {
         name,
         email,
         password,
+        ...challenge,
         ...(invitation
           ? { invitation }
           : {
@@ -71,19 +80,22 @@ export function SignUp() {
       {
         onSuccess: (result) => {
           if ('verification_required' in result) {
+            captcha.settle()
             setSent(true)
             return
           }
           navigate({ to: HOME_PATH, replace: true })
         },
-        onError: (error) =>
+        onError: (error) => {
+          captcha.settle(error)
           applyFieldErrors(error, form.setError, [
             'name',
             'email',
             'password',
             'organization_name',
             'organization_slug',
-          ]),
+          ])
+        },
       }
     )
   }
@@ -112,7 +124,7 @@ export function SignUp() {
                   </AlertDescription>
                 </Alert>
               )}
-              {signUp.isError && (
+              {signUp.isError && !captchaError(signUp.error) && (
                 <Alert variant='destructive'>
                   <AlertDescription>
                     {errorMessage(signUp.error)}
@@ -219,6 +231,7 @@ export function SignUp() {
                   />
                 </>
               )}
+              <Captcha captcha={captcha} />
             </CardContent>
             <CardFooter className='mt-4 flex-col gap-3'>
               <Button className='w-full' disabled={signUp.isPending}>

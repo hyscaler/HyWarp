@@ -1,11 +1,11 @@
 import { useMutation } from '@tanstack/react-query'
-import { emailApi } from '@/api/email'
+import { type ForgotInput, emailApi } from '@/api/email'
 
 const quiet = { skipAuthRedirect: true }
 
 export function useForgotPassword() {
   return useMutation({
-    mutationFn: (email: string) => emailApi.forgot(email),
+    mutationFn: (input: ForgotInput) => emailApi.forgot(input),
     meta: quiet,
   })
 }

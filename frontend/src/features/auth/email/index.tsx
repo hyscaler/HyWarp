@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { CheckCircle2, Loader2, MailCheck } from 'lucide-react'
+import { captchaError } from '@/api/captcha'
 import { errorMessage } from '@/api/errors'
 import { SIGN_IN_PATH } from '@/lib/paths'
+import { useTheme } from '@/context/theme-provider'
+import { useCaptcha } from '@/hooks/use-captcha'
 import {
   useForgotPassword,
   useResetPassword,
@@ -20,6 +23,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Captcha } from '@/components/captcha'
 import { PasswordInput } from '@/components/password-input'
 import { AuthLayout } from '../auth-layout'
 
@@ -34,6 +38,8 @@ function SignInLink() {
 /** Asks for a reset link; says the same whether or not the email has an account. */
 export function ForgotPassword() {
   const forgot = useForgotPassword()
+  const { resolvedTheme } = useTheme()
+  const captcha = useCaptcha('always', resolvedTheme)
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
@@ -60,10 +66,15 @@ export function ForgotPassword() {
               className='grid gap-3'
               onSubmit={(e) => {
                 e.preventDefault()
-                forgot.mutate(email)
+                const { ok, ...challenge } = captcha.take()
+                if (!ok) return
+                forgot.mutate(
+                  { email, ...challenge },
+                  { onError: (error) => captcha.settle(error) }
+                )
               }}
             >
-              {forgot.isError && (
+              {forgot.isError && !captchaError(forgot.error) && (
                 <Alert variant='destructive'>
                   <AlertDescription>
                     {errorMessage(forgot.error)}
@@ -79,6 +90,7 @@ export function ForgotPassword() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
+              <Captcha captcha={captcha} />
               <Button disabled={forgot.isPending}>
                 {forgot.isPending && <Loader2 className='animate-spin' />}
                 Send the link
