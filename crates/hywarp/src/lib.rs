@@ -320,13 +320,24 @@ fn describe(config: &Config) -> String {
     } else {
         ""
     };
+    let captcha = config.captcha.as_ref().map_or_else(
+        || "off".to_string(),
+        |captcha| {
+            format!(
+                "{}, site key {}, secret key ***",
+                captcha.provider.as_str(),
+                captcha.site_key
+            )
+        },
+    );
     format!(
         "Configuration OK\n\
          Database: {database}\n\
          Listen: {address}{proxy}\n\
          Public URL: {url}\n\
          Logs: {format}, level {level}\n\
-         Sessions last {hours} hours without use\n",
+         Sessions last {hours} hours without use\n\
+         CAPTCHA: {captcha}\n",
         database = config.database.masked(),
         address = SocketAddr::new(server.bind_host, server.port),
         url = server.public_url.as_str(),
