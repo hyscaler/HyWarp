@@ -175,21 +175,58 @@ jobs:
           name: mutants-out-${{ matrix.shard }}
           path: mutants.out/
 
-  fuzz:
+  # Every fuzz target, built once. The list of targets it finds makes the
+  # matrix of the fuzz job, so a new target needs no change here.
+  fuzz-build:
     runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.list }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
       - working-directory: fuzz
+        run: cargo +nightly fuzz build
+      - id: targets
+        working-directory: fuzz
         run: |
-          for target in $(cargo +nightly fuzz list); do
-            cargo +nightly fuzz run "$target" -- -max_total_time=60
+          host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
+          mkdir bin
+          cargo +nightly fuzz list | while read -r target; do
+            cp "target/$host/release/$target" bin/
           done
+          echo "list=$(cargo +nightly fuzz list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-targets
+          path: fuzz/bin/
+          retention-days: 1
+
+  # One job per target, each for a minute, as `cargo fuzz run` runs it.
+  fuzz:
+    needs: [fuzz-build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
+    env:
+      ASAN_OPTIONS: detect_odr_violation=0
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fuzz-targets
+          path: fuzz/bin/
+      - working-directory: fuzz
+        run: |
+          chmod +x "bin/${{ matrix.target }}"
+          mkdir -p "corpus/${{ matrix.target }}" "artifacts/${{ matrix.target }}"
+          "bin/${{ matrix.target }}" -artifact_prefix="artifacts/${{ matrix.target }}/" \
+            -max_total_time=60 "corpus/${{ matrix.target }}"
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/
 
   # The platform code (service, file modes, paths) runs on each system.
