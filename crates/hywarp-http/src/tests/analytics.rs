@@ -134,6 +134,7 @@ async fn off_by_default_nothing_changes() {
     let json = answer.json();
     assert_eq!(json["detail"], Value::Null);
     assert_eq!(json["slug"], "Launch");
+    assert_eq!(json["workspace_id"], personal(&mut ada).await);
     assert_eq!(json["target_url"], "https://example.com/x");
     assert_eq!(json["deleted"], false);
     assert_eq!(
@@ -567,6 +568,49 @@ async fn the_short_host_takes_the_report_and_nothing_else_new() {
             .await;
         problem(&answer, StatusCode::NOT_FOUND);
     }
+}
+
+/// A mobile-only link (docs/adr/0021-mobile-only-links.md) shows a desktop
+/// its QR page, which is no click and keeps no row; a phone that follows
+/// it gets the brief page like any browser.
+#[tokio::test]
+async fn a_mobile_only_link_keeps_rows_of_phones_only() {
+    let world = World::with_env(&ON).await;
+    let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+    let mine = personal(&mut ada).await;
+    let made = create(
+        &mut ada,
+        mine,
+        json!({"slug": "Launch", "target_url": "https://example.com/x", "mobile_only": true}),
+    )
+    .await;
+    let id = made.json()["id"].as_i64().unwrap();
+    let vary = "Sec-CH-UA-Mobile, User-Agent";
+    // A desktop browser and a program: the QR page, no token, no row.
+    for headers in [&browser(FIREFOX)[..], &[("user-agent", "curl/8.5.0")]] {
+        let answer = visit(&world, "203.0.113.5", headers).await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(answer.header(header::VARY), vary);
+        let page = text(&answer);
+        assert!(!page.contains("data-t="), "{page}");
+        assert!(!page.contains("<script"), "{page}");
+        assert!(!page.contains("example.com/x"), "{page}");
+    }
+    // A phone: the brief page, which varies by device like the redirect.
+    let answer = visit(&world, "198.51.100.7", &browser(IPHONE)).await;
+    assert_eq!(answer.header(header::CONTENT_SECURITY_POLICY), BRIEF_CSP);
+    assert_eq!(answer.header(header::VARY), vary);
+    let token = token_of(&answer);
+    report(&world, "198.51.100.7", &size(&token, 390, 844)).await;
+    // A phone that asks for no page keeps the redirect.
+    let answer = visit(&world, "198.51.100.7", &[("user-agent", IPHONE)]).await;
+    assert_eq!(answer.status, StatusCode::FOUND);
+    assert_eq!(answer.header(header::VARY), vary);
+    let rows = kept(&world, id, 2).await;
+    assert_eq!(rows[1].device, "phone");
+    assert_eq!(rows[1].screen_width, Some(390));
+    assert_eq!(rows[0].ip, "198.51.100.7");
+    assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, 2);
 }
 
 /// Six clicks on `Launch` from the addresses of the test GeoIP database.

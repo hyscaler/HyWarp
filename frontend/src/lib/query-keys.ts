@@ -37,8 +37,10 @@ export const queryKeys = {
   /** Under `links`: every write to a link refreshes it. */
   link: (id: number) => ['links', 'one', id] as const,
   linkHistory: (id: number) => ['links', 'history', id] as const,
-  linkStats: (id: number, days: number) =>
-    ['links', 'stats', id, days] as const,
+  linkAnalytics: (id: number, range: { from: string; to: string } | null) =>
+    ['links', 'analytics', id, range] as const,
+  linkClicks: (id: number, range: { from: string; to: string }) =>
+    ['links', 'clicks', id, range] as const,
   tags: ['tags'] as const,
   workspaceTags: (workspaceId: number) => ['tags', workspaceId] as const,
   deletedTags: (workspaceId: number) =>

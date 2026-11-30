@@ -170,8 +170,9 @@ async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiErr
 }
 
 /// `GET /api/v1/links/{id}/analytics?from=&to=`: what
-/// `GET /api/v1/links/{id}/stats` answers for the range, the link's `slug`
-/// and `target_url`, and `detail`: `null` while detailed analytics are
+/// `GET /api/v1/links/{id}/stats` answers for the range, the link's
+/// `workspace_id`, `slug`, `target_url` and whether it is `deleted`, and
+/// `detail`: `null` while detailed analytics are
 /// off, else the visitors and breakdowns of people's clicks in the range.
 /// For every member of the link's workspace, viewers too; others `404`.
 pub(crate) async fn summary(
@@ -192,6 +193,7 @@ pub(crate) async fn summary(
     } else {
         Value::Null
     };
+    stats.insert("workspace_id".into(), json!(link.workspace_id));
     stats.insert("slug".into(), json!(link.slug));
     stats.insert("target_url".into(), json!(link.target_url));
     stats.insert("deleted".into(), json!(link.deleted_at.is_some()));

@@ -23,7 +23,6 @@ import { LinkDeleteDialog } from './components/link-delete-dialog'
 import { LinkHistoryDialog } from './components/link-history-dialog'
 import { LinkImportDialog } from './components/link-import-dialog'
 import { LinkQrDialog } from './components/link-qr-dialog'
-import { LinkStatsDialog } from './components/link-stats-dialog'
 import { LinksTable } from './components/links-table'
 import { TagsDialog } from './components/tags-dialog'
 import { WorkspaceSelect } from './components/workspace-select'
@@ -40,7 +39,6 @@ type DialogState =
   | { kind: 'tags' }
   | { kind: 'delete'; link: ShortLink }
   | { kind: 'history'; link: ShortLink }
-  | { kind: 'stats'; link: ShortLink }
   | { kind: 'qr'; link: ShortLink }
   | null
 
@@ -202,7 +200,6 @@ export function Links() {
               }
               onDelete={(link) => setDialog({ kind: 'delete', link })}
               onHistory={(link) => setDialog({ kind: 'history', link })}
-              onStats={(link) => setDialog({ kind: 'stats', link })}
               onQr={(link) => setDialog({ kind: 'qr', link })}
               onTag={(name) =>
                 navigate({
@@ -236,9 +233,6 @@ export function Links() {
       )}
       {dialog?.kind === 'qr' && (
         <LinkQrDialog link={dialog.link} onClose={close} />
-      )}
-      {dialog?.kind === 'stats' && (
-        <LinkStatsDialog link={dialog.link} onClose={close} />
       )}
     </>
   )

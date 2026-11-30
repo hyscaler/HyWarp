@@ -66,9 +66,10 @@ describe('linksApi', () => {
     await linksApi.deleted(4, 1, 10)
     await linksApi.restore(1)
     await linksApi.history(1)
-    await linksApi.stats(1, 30)
-    await linksApi.stats(1, 0.4)
-    await linksApi.stats(1, 99999)
+    const range = { from: '2023-10-16', to: '2023-11-14' }
+    await linksApi.analytics(1, range)
+    await linksApi.clicks(1, range, null)
+    await linksApi.clicks(1, range, 41.9)
 
     const calls = fetch.mock.calls.map((_, i) => callOf(fetch, i))
     expect(calls.map((c) => [c.init.method, c.url])).toEqual([
@@ -84,10 +85,13 @@ describe('linksApi', () => {
       ['GET', '/api/v1/workspaces/4/links/deleted?page=1&per_page=10'],
       ['POST', '/api/v1/links/1/restore'],
       ['GET', '/api/v1/links/1/history'],
-      ['GET', '/api/v1/links/1/stats?days=30'],
-      ['GET', '/api/v1/links/1/stats?days=1'],
-      ['GET', '/api/v1/links/1/stats?days=366'],
+      ['GET', '/api/v1/links/1/analytics?from=2023-10-16&to=2023-11-14'],
+      ['GET', '/api/v1/links/1/clicks?from=2023-10-16&to=2023-11-14'],
+      ['GET', '/api/v1/links/1/clicks?from=2023-10-16&to=2023-11-14&before=41'],
     ])
+    expect(linksApi.clicksExportUrl(7, range)).toBe(
+      '/api/v1/links/7/clicks.csv?from=2023-10-16&to=2023-11-14'
+    )
     expect(linksApi.qrUrl(7, 1700000000.9)).toBe(
       '/api/v1/links/7/qr.svg?v=1700000000'
     )

@@ -1,8 +1,10 @@
 import { API_BASE, api, request } from './client'
 import type {
   CreateLinkInput,
+  DayRange,
   ImportResult,
-  LinkStats,
+  LinkAnalytics,
+  LinkClicksPage,
   LinkVersion,
   Page,
   ShortLink,
@@ -19,8 +21,10 @@ function pageParams(page: number, perPage: number): URLSearchParams {
   })
 }
 
-/** Most days of statistics the server answers. */
-export const MAX_STATS_DAYS = 366
+/** The `from` and `to` query parameters of a range of days. */
+function rangeParams(range: DayRange): URLSearchParams {
+  return new URLSearchParams({ from: range.from, to: range.to })
+}
 
 /** Largest CSV file the server imports, in bytes. */
 export const MAX_IMPORT_BYTES = 1024 * 1024
@@ -70,10 +74,28 @@ export const linksApi = {
   restore: (id: number) => api.post<ShortLink>(`/links/${id}/restore`),
   history: (id: number, signal?: AbortSignal) =>
     api.get<{ items: LinkVersion[] }>(`/links/${id}/history`, signal),
-  stats: (id: number, days: number, signal?: AbortSignal) => {
-    const range = Math.min(MAX_STATS_DAYS, Math.max(1, Math.trunc(days)))
-    return api.get<LinkStats>(`/links/${id}/stats?days=${range}`, signal)
+  analytics: (id: number, range: DayRange, signal?: AbortSignal) =>
+    api.get<LinkAnalytics>(
+      `/links/${id}/analytics?${rangeParams(range).toString()}`,
+      signal
+    ),
+  /** A page of the clicks kept in a range, those with an ID below `before`. */
+  clicks: (
+    id: number,
+    range: DayRange,
+    before: number | null,
+    signal?: AbortSignal
+  ) => {
+    const params = rangeParams(range)
+    if (before !== null) params.set('before', String(Math.trunc(before)))
+    return api.get<LinkClicksPage>(
+      `/links/${id}/clicks?${params.toString()}`,
+      signal
+    )
   },
+  /** Where the clicks kept in a range are served as a CSV download. */
+  clicksExportUrl: (id: number, range: DayRange) =>
+    `${API_BASE}/links/${id}/clicks.csv?${rangeParams(range).toString()}`,
   /**
    * Where a link's QR code (an SVG image) is served. The version, the link's
    * last change, keeps a cached image from outliving an edited slug.
