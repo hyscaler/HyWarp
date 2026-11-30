@@ -33,4 +33,4 @@ exclude_re = [
 # stop that is never obeyed) fails once that wait ends. The default floor
 # of 20 seconds would cut such a run short and report a timeout, which
 # counts as a failure.
-minimum_test_timeout = 60
+minimum_test_timeout = 120

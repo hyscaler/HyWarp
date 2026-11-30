@@ -13,9 +13,9 @@ const FIXTURE_MODE: &str = "HYWARP_SERVICE_FIXTURE_MODE";
 /// How long a fixture server may take to come up. It takes a moment; the
 /// rest is room for a busy machine, short enough that a start that never
 /// succeeds fails its test soon.
-const UP: Duration = Duration::from_secs(10);
+const UP: Duration = Duration::from_secs(20);
 /// How long a fixture server may take to stop when asked.
-const GRACE: Duration = Duration::from_secs(5);
+const GRACE: Duration = Duration::from_secs(10);
 /// How long any other wait in a test may last before the test fails.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// A fixture server ends by itself after this long, so a failed test

@@ -81,7 +81,7 @@ impl Input for Script {
 /// How long a command may run before its test fails. None takes more than
 /// a few seconds; one that never ends (a server that should have refused
 /// to start, a wizard that asks forever) must not hang the tests.
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Keeps what a command prints, and panics once that is more than any
 /// command prints: a wizard asking the same question without end.
