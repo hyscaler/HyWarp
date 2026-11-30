@@ -10,6 +10,17 @@ const FIXTURE: &str = "HYWARP_SERVICE_FIXTURE";
 /// once up, `break-on-stop` does so when asked to stop, `break-log` makes
 /// the log unreadable and exits.
 const FIXTURE_MODE: &str = "HYWARP_SERVICE_FIXTURE_MODE";
+/// How long a fixture server may take to come up. It takes a moment; the
+/// rest is room for a busy machine, short enough that a start that never
+/// succeeds fails its test soon.
+const UP: Duration = Duration::from_secs(10);
+/// How long a fixture server may take to stop when asked.
+const GRACE: Duration = Duration::from_secs(5);
+/// How long any other wait in a test may last before the test fails.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// A fixture server ends by itself after this long, so a failed test
+/// leaves nothing running.
+const FIXTURE_LIFE: Duration = Duration::from_secs(60);
 
 fn home() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
@@ -58,10 +69,10 @@ fn fixture_server() {
         .enable_all()
         .build()
         .unwrap();
-    runtime.block_on(async {
+    let serve = async {
         let mut signals = listen().unwrap();
         if mode == "idle" {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(FIXTURE_LIFE).await;
         }
         if mode == "break-log" {
             #[cfg(unix)]
@@ -76,7 +87,7 @@ fn fixture_server() {
             chmod(&paths.run_dir(), 0o000);
         }
         if mode == "stubborn" || mode == "break" {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(FIXTURE_LIFE).await;
         }
         let reason = signals.wait(&paths).await;
         if mode == "break-on-stop" {
@@ -86,7 +97,23 @@ fn fixture_server() {
         }
         println!("stopped on {reason}");
         drop(lock);
+    };
+    let _ = runtime.block_on(async { tokio::time::timeout(FIXTURE_LIFE, serve).await });
+}
+
+/// [`follow`] on another thread, so a follow that never ends fails the
+/// test instead of hanging it.
+fn followed(paths: &Paths, lines: usize) -> Result<String, Error> {
+    let (done, result) = std::sync::mpsc::channel();
+    let paths = paths.clone();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let outcome = follow(&paths, lines, &mut out, POLL);
+        let _ = done.send(outcome.map(|()| String::from_utf8(out).unwrap()));
     });
+    result
+        .recv_timeout(PATIENCE)
+        .expect("follow ends once the server has stopped")
 }
 
 #[test]
@@ -193,14 +220,36 @@ fn hold_and_release() {
     // While starting there is no pid yet: nothing to signal.
     assert_eq!(status(&paths).unwrap(), Status::Running(None));
     assert!(matches!(stop(&paths, POLL), Err(Error::Starting)));
+    // A second server waits a moment for the lock before it gives up.
+    let asked = Instant::now();
     assert!(matches!(hold(&paths), Err(Error::AlreadyRunning(None))));
+    assert!(asked.elapsed() >= LOCK_WAIT, "{:?}", asked.elapsed());
     lock.announce().unwrap();
     let me = std::process::id();
     assert_eq!(status(&paths).unwrap(), Status::Running(Some(me)));
     assert!(matches!(hold(&paths), Err(Error::AlreadyRunning(Some(pid))) if pid == me));
+    // The lock takes its pid file with it; `status` has not cleaned up yet.
     drop(lock);
-    assert_eq!(status(&paths).unwrap(), Status::Stopped);
     assert!(!paths.pid_file().exists());
+    assert_eq!(status(&paths).unwrap(), Status::Stopped);
+}
+
+#[test]
+fn a_lock_held_for_a_moment_is_waited_out() {
+    let dir = home();
+    let paths = Paths::new(dir.path());
+    create_private_dir(&paths.run_dir()).unwrap();
+    std::fs::write(paths.lock_file(), "").unwrap();
+    // What `status` does while it looks.
+    let looking = File::open(paths.lock_file()).unwrap();
+    looking.try_lock_shared().unwrap();
+    let release = std::thread::spawn(move || {
+        sleep(Duration::from_millis(20));
+        drop(looking);
+    });
+    let lock = hold(&paths);
+    release.join().unwrap();
+    assert!(lock.is_ok(), "{lock:?}");
 }
 
 #[test]
@@ -321,9 +370,9 @@ fn shutdown_triggers_end_the_wait() {
             tokio::time::sleep(POLL * 6).await;
             std::fs::write(file, "").unwrap();
         });
-        signals.wait(&paths).await
+        tokio::time::timeout(PATIENCE, signals.wait(&paths)).await
     });
-    assert_eq!(reason, Shutdown::Requested);
+    assert_eq!(reason.ok(), Some(Shutdown::Requested));
     #[cfg(unix)]
     {
         let me = rustix::process::getpid();
@@ -337,28 +386,78 @@ fn shutdown_triggers_end_the_wait() {
                     tokio::time::sleep(POLL).await;
                     rustix::process::kill_process(me, sig).unwrap();
                 });
-                signals.wait(&paths).await
+                tokio::time::timeout(PATIENCE, signals.wait(&paths)).await
             });
-            assert_eq!(reason, Shutdown::Signal(number));
+            assert_eq!(reason.ok(), Some(Shutdown::Signal(number)));
         }
     }
+}
+
+/// On a clock the test moves: the request is looked for at once, then
+/// every four polls, not in a busy loop.
+#[test]
+fn a_stop_request_is_looked_for_five_times_a_second() {
+    let dir = home();
+    let paths = Paths::new(dir.path());
+    create_private_dir(&paths.run_dir()).unwrap();
+    let file = paths.stop_file();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let waiting = tokio::spawn(stop_requested(file.clone()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        std::fs::write(&file, "").unwrap();
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert!(file.exists(), "looked again before 200 ms had passed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!file.exists(), "not looked again after 200 ms");
+        waiting.await.unwrap();
+    });
+}
+
+#[test]
+fn the_log_is_rotated_at_ten_mebibytes() {
+    let dir = home();
+    let paths = Paths::new(dir.path());
+    create_private_dir(&paths.logs_dir()).unwrap();
+    let rotated = dir.path().join("logs/hywarp.log.1");
+    let mut spawn = fixture(&paths, "");
+    spawn.program = dir.path().join("missing");
+    // A sparse file: only its length matters.
+    for (bytes, rotates) in [(10_485_759, false), (10_485_760, true)] {
+        File::create(paths.log_file())
+            .unwrap()
+            .set_len(bytes)
+            .unwrap();
+        start(&paths, &spawn, POLL).unwrap_err();
+        assert_eq!(rotated.exists(), rotates, "{bytes}");
+    }
+    assert_eq!(std::fs::metadata(&rotated).unwrap().len(), 10_485_760);
 }
 
 #[test]
 fn start_status_stop() {
     let dir = home();
     let paths = Paths::new(dir.path());
-    let started = start(&paths, &fixture(&paths, ""), Duration::from_secs(30)).unwrap();
+    let started = start(&paths, &fixture(&paths, ""), UP).unwrap();
     let Started::Now(pid) = started else {
         panic!("{started:?}");
     };
     assert_eq!(status(&paths).unwrap(), Status::Running(Some(pid)));
-    let again = start(&paths, &fixture(&paths, ""), Duration::from_secs(30)).unwrap();
+    // It leads its own process group, out of reach of this terminal's Ctrl-C.
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, getpgid, getpgrp};
+        let server = Pid::from_raw(i32::try_from(pid).unwrap());
+        assert_eq!(getpgid(server).ok(), server);
+        assert_ne!(server, Some(getpgrp()));
+    }
+    let again = start(&paths, &fixture(&paths, ""), UP).unwrap();
     assert_eq!(again, Started::Already(Some(pid)));
-    assert_eq!(
-        stop(&paths, Duration::from_secs(15)).unwrap(),
-        Stopped::Stopped(pid)
-    );
+    assert_eq!(stop(&paths, GRACE).unwrap(), Stopped::Stopped(pid));
     assert_eq!(status(&paths).unwrap(), Status::Stopped);
     assert_eq!(stop(&paths, POLL).unwrap(), Stopped::NotRunning);
     let log = tail(&paths.log_file(), 100).unwrap().join("\n");
@@ -371,12 +470,7 @@ fn start_status_stop() {
 fn a_stubborn_server_is_killed() {
     let dir = home();
     let paths = Paths::new(dir.path());
-    let Started::Now(pid) = start(
-        &paths,
-        &fixture(&paths, "stubborn"),
-        Duration::from_secs(30),
-    )
-    .unwrap() else {
+    let Started::Now(pid) = start(&paths, &fixture(&paths, "stubborn"), UP).unwrap() else {
         panic!("not started");
     };
     assert_eq!(
@@ -392,7 +486,7 @@ fn a_server_that_exits_early_shows_its_log() {
     let paths = Paths::new(dir.path());
     let mut spawn = fixture(&paths, "");
     spawn.args = vec!["--no-such-flag".into()];
-    let err = start(&paths, &spawn, Duration::from_secs(30)).unwrap_err();
+    let err = start(&paths, &spawn, UP).unwrap_err();
     let Error::ExitedEarly { code, tail } = err else {
         panic!("{err:?}");
     };
@@ -451,7 +545,7 @@ fn status_failing_while_starting_is_reported() {
     }
     let dir = home();
     let paths = Paths::new(dir.path());
-    let err = start(&paths, &fixture(&paths, "break"), Duration::from_secs(30));
+    let err = start(&paths, &fixture(&paths, "break"), UP);
     chmod(&paths.run_dir(), 0o700);
     assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
@@ -464,13 +558,8 @@ fn status_failing_while_stopping_is_reported() {
     }
     let dir = home();
     let paths = Paths::new(dir.path());
-    start(
-        &paths,
-        &fixture(&paths, "break-on-stop"),
-        Duration::from_secs(30),
-    )
-    .unwrap();
-    let err = stop(&paths, Duration::from_secs(15));
+    start(&paths, &fixture(&paths, "break-on-stop"), UP).unwrap();
+    let err = stop(&paths, GRACE);
     chmod(&paths.run_dir(), 0o700);
     assert!(err.unwrap_err().to_string().starts_with("Cannot open "));
 }
@@ -483,12 +572,7 @@ fn unreadable_log_after_an_early_exit_is_reported() {
     }
     let dir = home();
     let paths = Paths::new(dir.path());
-    let err = start(
-        &paths,
-        &fixture(&paths, "break-log"),
-        Duration::from_secs(30),
-    )
-    .unwrap_err();
+    let err = start(&paths, &fixture(&paths, "break-log"), UP).unwrap_err();
     chmod(&paths.log_file(), 0o600);
     assert!(err.to_string().starts_with("Cannot read "), "{err}");
 }
@@ -577,9 +661,7 @@ fn follow_a_stopped_server() {
     let paths = Paths::new(dir.path());
     create_private_dir(&paths.logs_dir()).unwrap();
     std::fs::write(paths.log_file(), "a\nb\nc\n").unwrap();
-    let mut out = Vec::new();
-    follow(&paths, 2, &mut out, POLL).unwrap();
-    assert_eq!(String::from_utf8(out).unwrap(), "b\nc\n");
+    assert_eq!(followed(&paths, 2).unwrap(), "b\nc\n");
 }
 
 #[test]
@@ -596,10 +678,9 @@ fn follow_until_the_server_stops() {
         writeln!(file, "new").unwrap();
         drop(lock);
     });
-    let mut out = Vec::new();
-    follow(&paths, 5, &mut out, POLL).unwrap();
+    let out = followed(&paths, 5).unwrap();
     writer.join().unwrap();
-    assert_eq!(String::from_utf8(out).unwrap(), "old\nnew\n");
+    assert_eq!(out, "old\nnew\n");
 }
 
 /// Accepts `ok` writes, then fails.
@@ -693,8 +774,13 @@ fn rotation_of_an_unreadable_log() {
 
 #[test]
 fn uid() {
+    // A folder made here belongs to the user this process runs as.
     #[cfg(unix)]
-    assert!(effective_uid().is_some());
+    {
+        let dir = home();
+        let owner = std::os::unix::fs::MetadataExt::uid(&dir.path().metadata().unwrap());
+        assert_eq!(effective_uid(), Some(owner));
+    }
     #[cfg(not(unix))]
     assert!(effective_uid().is_none());
 }
