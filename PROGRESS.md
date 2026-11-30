@@ -14,6 +14,8 @@ Last updated: 2026-11-30
 - Check the accessibility pass in a real browser at 360 px and 768 px, in both themes: the sticky actions column of every table, tall dialogs scrolling, keyboard focus in menus and the command menu, and the preview and `410` pages on a phone
 - Try the CAPTCHA in a browser with each provider's test keys, then with real keys (docs/DEPLOYMENT.md, "Test keys"): the widget on `/sign-up`, `/forgot-password` and, after three failed sign-ins, `/sign-in`, in both themes and at 360 px, by keyboard and with a screen reader, and with no Content Security Policy errors in the console. Tests ran against a provider of their own, never a real one
 
+- Approve or replace the new mark (`frontend/src/assets/logo.tsx` and `frontend/public/images/favicon*`), and look at the new home page and signed-out pages in Firefox and Safari, on a real phone, with a screen reader, and with a CAPTCHA widget in the form: they were checked in headless Chrome only, with the API stubbed
+
 ## Next actions
 
 1. Upstream to the template: `TMPDIR` in `scripts/ram-target.sh`, test database data in tmpfs with a size cap and 1 GB shared memory in `scripts/test-db.sh`, the stale test database sweep in `testkit.rs`, the `restore_user` versioning fix, and the database URL masking fix with the exact `config_values` fuzz check
