@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { invitationsApi, organizationsApi } from '@/api/organizations'
 import type {
   CreateOrganizationInput,
@@ -15,18 +20,54 @@ export function useOrganization(id: number) {
   })
 }
 
-export function useMembers(id: number) {
+/** A page of the members whose name or email matches `q`. */
+export function useMembers(
+  id: number,
+  q: string,
+  page: number,
+  perPage: number
+) {
   return useQuery({
-    queryKey: queryKeys.organizationMembers(id),
-    queryFn: ({ signal }) => organizationsApi.members(id, signal),
+    queryKey: queryKeys.organizationMembersPage(id, q, page, perPage),
+    queryFn: ({ signal }) =>
+      organizationsApi.members(id, { q, page, perPage }, signal),
+    placeholderData: keepPreviousData,
   })
 }
 
-/** The open invitations, for admins and owners; nothing is fetched otherwise. */
-export function useInvitations(id: number, enabled: boolean) {
+/** A page of the open invitations, for admins and owners; nothing is fetched otherwise. */
+export function useInvitations(
+  id: number,
+  page: number,
+  perPage: number,
+  enabled: boolean
+) {
   return useQuery({
-    queryKey: queryKeys.organizationInvitations(id),
-    queryFn: ({ signal }) => organizationsApi.invitations(id, signal),
+    queryKey: queryKeys.organizationInvitations(id, page, perPage),
+    queryFn: ({ signal }) =>
+      organizationsApi.invitations(id, page, perPage, signal),
+    placeholderData: keepPreviousData,
+    enabled,
+    // An email on its way settles within seconds: look again until it has.
+    refetchInterval: (query) =>
+      query.state.data?.items.some((i) => i.send_status === 'pending')
+        ? 2000
+        : false,
+  })
+}
+
+/** A page of what happened in the organization, for admins and owners; nothing is fetched otherwise. */
+export function useActivity(
+  id: number,
+  page: number,
+  perPage: number,
+  enabled: boolean
+) {
+  return useQuery({
+    queryKey: queryKeys.organizationActivity(id, page, perPage),
+    queryFn: ({ signal }) =>
+      organizationsApi.activity(id, page, perPage, signal),
+    placeholderData: keepPreviousData,
     enabled,
   })
 }
@@ -101,6 +142,28 @@ export function useRemoveMember(id: number) {
 export function useInvite(id: number) {
   return useOrganizationMutation((input: InviteInput) =>
     organizationsApi.invite(id, input)
+  )
+}
+
+export function useResendInvitation(id: number) {
+  return useOrganizationMutation((invitationId: number) =>
+    organizationsApi.resendInvitation(id, invitationId)
+  )
+}
+
+export function useSetLogo(id: number) {
+  return useOrganizationMutation((file: Blob) =>
+    organizationsApi.setLogo(id, file)
+  )
+}
+
+export function useRemoveLogo(id: number) {
+  return useOrganizationMutation(() => organizationsApi.removeLogo(id))
+}
+
+export function useTransferOwnership(id: number) {
+  return useOrganizationMutation((userId: number) =>
+    organizationsApi.transfer(id, userId)
   )
 }
 

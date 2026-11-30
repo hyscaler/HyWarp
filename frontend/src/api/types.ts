@@ -106,6 +106,10 @@ export interface Workspace {
   /** The signed-in user's role in it. */
   role: WorkspaceRole
   created_at: number
+  /** What an organization says about itself; empty when it says nothing. */
+  description: string
+  /** Where its logo is served to members; null without one. */
+  logo: string | null
 }
 
 /** An organization the signed-in user owned and deleted. */
@@ -147,6 +151,29 @@ export interface Invitation {
   created_at: number
   created_by: number | null
   expires_at: number
+  /** When its link last went out; null when that was not recorded. */
+  sent_at: number | null
+  /** What became of that: by email, or `link` when handed to the inviter. */
+  send_status: InvitationSendStatus | null
+  /**
+   * The invitation's link, only in the answer to creating it or sending it
+   * again, and only when the server sends no email.
+   */
+  link: string | null
+}
+
+export type InvitationSendStatus = 'pending' | 'sent' | 'failed' | 'link'
+
+/** Something that happened in an organization, for its admins and owners. */
+export interface Activity {
+  id: number
+  created_at: number
+  created_by: number | null
+  created_by_email: string | null
+  action: string
+  target: string | null
+  /** A few words on the target as it was then, such as an email or a slug. */
+  detail: string | null
 }
 
 /** What a public invite page shows for an invitation token. */
@@ -167,6 +194,8 @@ export interface OrganizationVersion {
   changed_by: number | null
   name: string
   slug: string
+  description: string
+  logo_hash: string | null
 }
 
 /** A membership's state after one change. */
@@ -185,7 +214,10 @@ export interface CreateOrganizationInput {
   slug?: string
 }
 
-export type UpdateOrganizationInput = Partial<CreateOrganizationInput>
+/** Owners change the name and address; admins and owners the description. */
+export type UpdateOrganizationInput = Partial<
+  CreateOrganizationInput & { description: string }
+>
 
 export interface InviteInput {
   email: string
