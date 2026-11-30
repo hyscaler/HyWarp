@@ -83,11 +83,21 @@ fn slow_requests_fall_in_the_higher_buckets() {
     let mut metrics = crate::metrics::Metrics::default();
     metrics.record("GET".into(), "/x".into(), 200, 20.0);
     metrics.record("GET".into(), "/x".into(), 200, 0.001);
+    // On a bound: inside it.
+    metrics.record("GET".into(), "/x".into(), 200, 0.5);
     let text = metrics.render(0);
-    assert!(text.contains("route=\"/x\",le=\"0.005\"} 1"), "{text}");
-    assert!(text.contains("route=\"/x\",le=\"+Inf\"} 2"), "{text}");
+    for (bound, count) in [
+        ("0.005", 1),
+        ("0.25", 1),
+        ("0.5", 2),
+        ("10", 2),
+        ("+Inf", 3),
+    ] {
+        let line = format!("route=\"/x\",le=\"{bound}\"}} {count}\n");
+        assert!(text.contains(&line), "{line} in\n{text}");
+    }
     assert!(
-        text.contains("_sum{method=\"GET\",route=\"/x\"} 20.001"),
+        text.contains("_sum{method=\"GET\",route=\"/x\"} 20.501"),
         "{text}"
     );
 }

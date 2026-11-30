@@ -61,6 +61,18 @@ async fn tokens_act_as_their_owner() {
     let listed = ada.call(Method::GET, "/api/v1/me/tokens", None).await;
     assert_eq!(listed.json()["items"][0]["last_used_at"], START);
     assert!(listed.json()["items"][0].get("token").is_none());
+    // A full minute after the recorded use, the next one is written.
+    world.clock.advance(30);
+    script
+        .call_with(
+            Method::GET,
+            "/api/v1/me/tokens",
+            None,
+            &[("authorization", &bearer)],
+        )
+        .await;
+    let listed = ada.call(Method::GET, "/api/v1/me/tokens", None).await;
+    assert_eq!(listed.json()["items"][0]["last_used_at"], START + 60);
 
     // A token cannot make more tokens.
     let refused = script

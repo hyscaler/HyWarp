@@ -19,6 +19,7 @@ mod abuse;
 mod api;
 mod audit;
 mod clicks;
+mod edges;
 mod email;
 mod faults;
 mod history;
@@ -322,6 +323,71 @@ impl World {
         assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
         (client, user)
     }
+}
+
+thread_local! {
+    /// The log lines of this thread's test, once it asked for them.
+    static LOGGED: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps the log lines of the tests that ask for them, each on its own
+/// thread; every other test logs to nobody, as before.
+struct Logs;
+
+impl tracing::Subscriber for Logs {
+    /// Asked again for every line, since the answer differs by thread.
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        LOGGED.with_borrow(Option::is_some)
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut line = LogLine(String::new());
+        event.record(&mut line);
+        LOGGED.with_borrow_mut(|lines| lines.iter_mut().for_each(|l| l.push(line.0.clone())));
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A log line as `field=value` pairs.
+struct LogLine(String);
+
+impl tracing::field::Visit for LogLine {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        use std::fmt::Write as _;
+        let _ = write!(self.0, "{}={value:?};", field.name());
+    }
+}
+
+/// From now on, what this test logs is kept for [`logged`]. The test must
+/// run on one thread, as `#[tokio::test]` does.
+pub(crate) fn capture_logs() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| tracing::subscriber::set_global_default(Logs).unwrap());
+    LOGGED.set(Some(Vec::new()));
+}
+
+/// The lines logged since [`capture_logs`].
+pub(crate) fn logged() -> Vec<String> {
+    LOGGED.take().unwrap_or_default()
 }
 
 pub(crate) fn problem(answer: &Answer, status: StatusCode) -> Value {

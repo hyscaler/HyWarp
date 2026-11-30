@@ -118,9 +118,13 @@ async fn sso_world(base: &str, create: &str) -> World {
 /// Starts a sign-in; answers the state, and tells the provider the nonce
 /// and challenge it must expect.
 async fn start(client: &mut Client, knobs: &Shared) -> String {
-    let answer = client
-        .call(Method::GET, "/api/v1/auth/sso/start?redirect=/users", None)
-        .await;
+    start_to(client, knobs, "/users").await
+}
+
+/// [`start`], to land on `redirect` afterwards.
+async fn start_to(client: &mut Client, knobs: &Shared, redirect: &str) -> String {
+    let path = format!("/api/v1/auth/sso/start?redirect={redirect}");
+    let answer = client.call(Method::GET, &path, None).await;
     assert_eq!(answer.status, StatusCode::SEE_OTHER, "{:?}", answer.json());
     let location = answer.header(header::LOCATION).to_string();
     let (_, query) = location.split_once('?').unwrap();
@@ -323,15 +327,77 @@ async fn coming_back_wrong() {
         back(&mut client, &format!("code=c&state={state}")).await,
         "/sign-in?sso_error=expired"
     );
-    // A target off the site is replaced by home.
-    let answer = client
-        .call(
-            Method::GET,
-            "/api/v1/auth/sso/start?redirect=//evil.example",
-            None,
-        )
-        .await;
-    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_target_off_the_site_is_replaced_by_home() {
+    let (base, knobs) = provider().await;
+    let world = sso_world(&base, "true").await;
+    for (redirect, lands_on) in [
+        ("//evil.example", "/dashboard"),
+        ("https://evil.example/", "/dashboard"),
+        ("%2F%5Cevil.example", "/dashboard"),
+        ("evil.example", "/dashboard"),
+        ("", "/dashboard"),
+        ("/links%3Fpage%3D2", "/links?page=2"),
+    ] {
+        let mut client = world.client();
+        let state = start_to(&mut client, &knobs, redirect).await;
+        let location = back(&mut client, &format!("code=c&state={state}")).await;
+        assert_eq!(location, lands_on, "{redirect}");
+    }
+}
+
+#[tokio::test]
+async fn unfinished_sign_ins_are_swept_when_their_time_is_up() {
+    let (base, knobs) = provider().await;
+    let world = sso_world(&base, "true").await;
+    let mut client = world.client();
+    let first = start(&mut client, &knobs).await;
+    world.clock.advance(1);
+    let second = start(&mut client, &knobs).await;
+    let waiting = async || {
+        let pending = world.app.inner.sso_pending.lock().await;
+        let mut states: Vec<String> = pending.keys().cloned().collect();
+        states.sort();
+        states
+    };
+    let sorted = |mut states: Vec<String>| {
+        states.sort();
+        states
+    };
+    assert_eq!(waiting().await, sorted(vec![first.clone(), second.clone()]));
+    // Ten minutes after the first began, it is swept; the second has a
+    // second left.
+    world.clock.advance(599);
+    let third = start(&mut client, &knobs).await;
+    assert_eq!(waiting().await, sorted(vec![second, third.clone()]));
+    // In its last second a sign-in still goes through; at ten minutes it
+    // is refused, swept or not.
+    world.clock.advance(599);
+    knobs.lock().unwrap().claims = json!({"exp": START + 3600});
+    assert_eq!(
+        back(&mut client, &format!("code=c&state={third}")).await,
+        "/users"
+    );
+    let fourth = start(&mut client, &knobs).await;
+    world.clock.advance(600);
+    assert_eq!(
+        back(&mut client, &format!("code=c&state={fourth}")).await,
+        "/sign-in?sso_error=expired"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_is_logged_with_its_reason() {
+    let (base, knobs) = provider().await;
+    let world = sso_world(&base, "true").await;
+    capture_logs();
+    let (_, location) = sign_in(&world, &knobs, |k| k.mode = Mode::BadJson).await;
+    assert_eq!(location, "/sign-in?sso_error=failed");
+    let lines = logged();
+    let reason = "message=single sign-on failed;err=expected ";
+    assert!(lines.iter().any(|l| l.starts_with(reason)), "{lines:?}");
 }
 
 #[tokio::test]
@@ -347,6 +413,23 @@ async fn providers_that_misbehave() {
         Some(
             json!({"issuer": base, "authorization_endpoint": "https://a", "token_endpoint": "https://t"}),
         ),
+        // Each part alone is enough to refuse the document: the issuer,
+        // and the scheme of either endpoint.
+        Some(json!({
+            "issuer": "https://elsewhere",
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+        })),
+        Some(json!({
+            "issuer": base,
+            "authorization_endpoint": "https://a",
+            "token_endpoint": format!("{base}/token"),
+        })),
+        Some(json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": "https://t",
+        })),
     ] {
         knobs.lock().unwrap().discovery = document;
         let answer = client

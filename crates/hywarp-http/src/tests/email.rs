@@ -289,20 +289,23 @@ async fn sending_failures_are_logged_not_shown() {
         url: hywarp_config::Secret::new(url.as_str()),
         from: "@".into(),
     };
+    // Each failure says what went wrong, for the log.
     let err = crate::email::send(&mail, "a@example.com", "s", "b".into()).await;
-    assert!(err.is_err());
+    assert_eq!(err, Err("Invalid input".into()));
     let mail = hywarp_config::Mail {
         url: hywarp_config::Secret::new("smtp://"),
         from: "a@example.com".into(),
     };
     let err = crate::email::send(&mail, "a@example.com", "s", "b".into()).await;
-    assert!(err.is_err());
+    assert!(err.is_err_and(|err| err.contains("smtp host")));
     let mail = hywarp_config::Mail {
         url: hywarp_config::Secret::new(url.as_str()),
         from: "a@example.com".into(),
     };
+    let err = crate::email::send(&mail, "nobody", "s", "b".into()).await;
+    assert_eq!(err, Err("Invalid input".into()));
     let err = crate::email::send(&mail, "a@example.com", "s", "b".into()).await;
-    assert!(err.is_err());
+    assert!(err.is_err_and(|err| err.starts_with("Connection error: ")));
     // Give the background send its moment to fail and log.
     tokio::time::sleep(Duration::from_millis(200)).await;
 }
@@ -330,6 +333,42 @@ async fn email_links_failing() {
         )
         .await;
     problem(&signed_up, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn links_stop_working_when_their_time_is_up() {
+    // A reset link works for an hour.
+    for (after, status) in [
+        (3599, StatusCode::NO_CONTENT),
+        (3600, StatusCode::BAD_REQUEST),
+    ] {
+        let (world, token, _) = with_reset_link().await;
+        world.clock.advance(after);
+        let answer = reset_with(&world, &token).await;
+        assert_eq!(answer.status, status, "after {after} s");
+    }
+    // A confirmation link for two days.
+    for (after, status) in [
+        (2 * 86_400 - 1, StatusCode::NO_CONTENT),
+        (2 * 86_400, StatusCode::BAD_REQUEST),
+    ] {
+        let (world, mut received) = world_with_mail().await;
+        let mut client = world.client();
+        let body = json!({"name": "Bob", "email": "bob@example.com", "password": PASSWORD});
+        client
+            .call(Method::POST, "/api/v1/auth/sign-up", Some(body))
+            .await;
+        let token = token_in(&next_mail(&mut received).await, "/verify-email");
+        world.clock.advance(after);
+        let answer = client
+            .call(
+                Method::POST,
+                "/api/v1/auth/verify",
+                Some(json!({"token": token})),
+            )
+            .await;
+        assert_eq!(answer.status, status, "after {after} s");
+    }
 }
 
 fn trigger(event: &str) -> &'static str {
