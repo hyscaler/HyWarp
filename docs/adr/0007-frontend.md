@@ -30,3 +30,12 @@ The owner approved three colour changes after an accessibility pass. Ratios are 
 - A control border on the sidebar surface measures 2.99:1 in light mode, just under 3:1; no control sits there today
 
 Buttons are also at least 44 px tall (icon buttons 44 px wide) when the pointer is coarse, set once in the shared button component with the `pointer-coarse:` variant.
+
+## Amendment, 2026-11-30: brand panels and the mark
+
+- The home page's first screen, its "Host it yourself" panel and the brand panel of the signed-out pages are dark stone in both themes. They carry the `dark` class, so everything inside takes the dark palette of `colors.css`: no token was added, and the contrast pairs are the ones already checked for the dark theme
+- The bronze light and the bent lanes behind those panels (`frontend/src/components/brand/warp.tsx`) are drawn from `--primary` with `color-mix`, as decoration behind the content, hidden from screen readers. Text never sits on the strongest part of the light: at its peak the mix is 22% bronze over the dark background, and the foreground and muted foreground keep more than 4.5:1 there
+- The theme switch stays outside those panels: inside one its icon would always show the dark state
+- The mark (`frontend/src/assets/logo.tsx`) is a tile in `--primary` with the letter in `--primary-foreground`, the pair the primary button uses. The favicons are separate files, so they carry the same colours as sRGB values: `#8d5321` and `#fafaf9` for light browser chrome, `#dfa360` and `#1c1917` for dark
+- The sample QR code in the product picture is black on white in both themes, as a printed code is
+- No web font, image or script comes from another host; the pictures are SVG and CSS in the code

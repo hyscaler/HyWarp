@@ -62,7 +62,7 @@ To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on L
 - **Authors**: records keep who created and last changed them
 - **Soft deletes**: deleted users can be restored by an admin
 - **History**: every create, update and delete keeps a version admins can browse
-- **Landing page** at `/`, with the application at `/dashboard`
+- **Home page** at `/`, the same on every installation: what HyWarp does, and the two ways in (an account on this server, or hosting it yourself), with the application at `/dashboard`
 - **Frontend**: [shadcn-admin](https://github.com/satnaing/shadcn-admin) (stone base color with a bronze accent) with sign-in, user management, profile and security settings
 - **Gates** at HyScribe's level: 100% line, region and function coverage, mutation testing, fuzz targets, cargo-deny, cargo-audit, cargo-vet, gitleaks, a strict clippy deny list and `forbid(unsafe_code)`, run locally before each push
 - **Releases**: reproducible archives with an SBOM and checksums, for:
