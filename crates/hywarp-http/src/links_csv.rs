@@ -115,9 +115,9 @@ pub(crate) async fn export(
         .into_response())
 }
 
-/// The raw body of an import; its problems, a body over [`BODY_MAX`]
-/// above all, answer as problem+json.
-pub(crate) struct Upload(Bytes);
+/// The raw body of an upload; its problems, a body over its route's
+/// limit above all, answer as problem+json.
+pub(crate) struct Upload(pub(crate) Bytes);
 
 impl<S: Send + Sync> FromRequest<S> for Upload {
     type Rejection = ApiError;
@@ -500,15 +500,12 @@ pub(crate) async fn import(
 /// audit event.
 async fn imported_answer(authed: &Authed, workspace_id: i64, count: usize) -> Response {
     let target = format!("workspace:{workspace_id}:links:{count}");
-    crate::audit::record(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
-        "link.imported",
-        Some(&target),
-        &authed.ip.0,
-    )
-    .await;
+    let detail = format!("{count} links");
+    let scope = crate::audit::Scope {
+        workspace_id,
+        detail: Some(&detail),
+    };
+    crate::audit::record_in(authed, scope, "link.imported", &target).await;
     tracing::info!(by = authed.user.id, workspace_id, count, "links imported");
     (StatusCode::CREATED, Json(json!({ "created": count }))).into_response()
 }

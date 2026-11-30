@@ -50,10 +50,16 @@ fuzz_target!(|data: &[u8]| {
         if let Ok(tags) = hywarp_links::check_tags(&names) {
             let cell = csv::tags_cell(&tags);
             assert_eq!(csv::cell_tags(&cell), tags);
-            assert_eq!(written_and_read(&[vec![cell.as_str()]]), [vec![cell.clone()]]);
+            assert_eq!(
+                written_and_read(&[vec![cell.as_str()]]),
+                [vec![cell.clone()]]
+            );
         }
     }
     if let Some(at) = hywarp_links::parse_utc(text) {
-        assert_eq!(hywarp_links::parse_utc(&hywarp_links::utc_label(at)), Some(at));
+        assert_eq!(
+            hywarp_links::parse_utc(&hywarp_links::utc_label(at)),
+            Some(at)
+        );
     }
 });

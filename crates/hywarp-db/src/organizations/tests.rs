@@ -55,6 +55,7 @@ async fn invite(
         role,
         token_hash: &format!("hash-{}", HASHES.fetch_add(1, Ordering::SeqCst)),
         expires_at: NOW + WEEK,
+        send_status: SEND_PENDING,
         change: by(inviter, NOW),
     })
     .await
@@ -92,6 +93,8 @@ async fn organizations() {
                 slug: Some("acme".into()),
                 role: WorkspaceRole::Owner,
                 created_at: NOW,
+                description: String::new(),
+                logo_hash: None,
             },
             "{which}"
         );
@@ -123,6 +126,7 @@ async fn organizations() {
         let rename = OrganizationPatch {
             name: Some("Acme Inc"),
             slug: None,
+            description: None,
         };
         assert!(
             db.update_organization(acme.id, &rename, &by(&ada, NOW + 1))
@@ -132,6 +136,7 @@ async fn organizations() {
         let moved = OrganizationPatch {
             name: None,
             slug: Some("acme-inc"),
+            description: None,
         };
         assert!(
             db.update_organization(acme.id, &moved, &by(&ada, NOW + 2))
@@ -146,6 +151,7 @@ async fn organizations() {
         let clash = OrganizationPatch {
             name: None,
             slug: Some("beta"),
+            description: None,
         };
         assert_eq!(
             db.update_organization(acme.id, &clash, &by(&ada, NOW + 3))
@@ -441,7 +447,11 @@ async fn invitations() {
             .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
             .await
             .unwrap();
-        assert!(!db.invited(acme.id, "bob@example.com", NOW).await.unwrap());
+        assert!(
+            !db.invited(acme.id, "bob@example.com", NOW, 0)
+                .await
+                .unwrap()
+        );
         let sent = db
             .create_invitation(&NewInvitation {
                 workspace_id: acme.id,
@@ -449,6 +459,7 @@ async fn invitations() {
                 role: WorkspaceRole::Admin,
                 token_hash: "h1",
                 expires_at: NOW + WEEK,
+                send_status: SEND_PENDING,
                 change: by(&ada, NOW),
             })
             .await
@@ -466,20 +477,33 @@ async fn invitations() {
                 created_by: Some(ada.id),
                 expires_at: NOW + WEEK,
                 accepted_at: None,
+                sent_at: Some(NOW),
+                send_status: Some(SEND_PENDING.into()),
             },
             "{which}"
         );
         assert!(sent.is_pending(NOW + WEEK - 1));
         assert!(!sent.is_pending(NOW + WEEK));
-        assert!(db.invited(acme.id, "BOB@example.com", NOW).await.unwrap());
         assert!(
-            !db.invited(acme.id, "bob@example.com", NOW + WEEK)
+            db.invited(acme.id, "BOB@example.com", NOW, 0)
+                .await
+                .unwrap()
+        );
+        // Not counting itself, it is the only one.
+        assert!(
+            !db.invited(acme.id, "bob@example.com", NOW, sent.id)
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        assert!(
+            !db.invited(acme.id, "bob@example.com", NOW + WEEK, 0)
                 .await
                 .unwrap()
         );
         assert_eq!(
-            db.invitations(acme.id).await.unwrap(),
-            std::slice::from_ref(&sent)
+            db.invitations_page(acme.id, 10, 0).await.unwrap(),
+            (vec![sent.clone()], 1)
         );
         assert_eq!(db.invitation(sent.id).await.unwrap(), Some(sent.clone()));
         assert_eq!(
@@ -494,6 +518,7 @@ async fn invitations() {
                 role: WorkspaceRole::Viewer,
                 token_hash: "h1",
                 expires_at: NOW,
+                send_status: SEND_LINK,
                 change: by(&ada, NOW),
             })
             .await;
@@ -530,7 +555,10 @@ async fn invitations() {
         let accepted = db.invitation(sent.id).await.unwrap().unwrap();
         assert_eq!(accepted.accepted_at, Some(NOW + 1), "{which}");
         assert!(!accepted.is_pending(NOW + 2));
-        assert!(db.invitations(acme.id).await.unwrap().is_empty());
+        assert_eq!(
+            db.invitations_page(acme.id, 10, 0).await.unwrap(),
+            (vec![], 0)
+        );
         assert!(
             !db.revoke_invitation(sent.id, &by(&ada, NOW + 2))
                 .await
@@ -565,7 +593,11 @@ async fn invitations() {
                 .unwrap()
         );
         assert_eq!(db.invitation(again.id).await.unwrap(), None, "{which}");
-        assert!(!db.invited(acme.id, "bob@example.com", NOW).await.unwrap());
+        assert!(
+            !db.invited(acme.id, "bob@example.com", NOW, 0)
+                .await
+                .unwrap()
+        );
         // So do those of a deleted organization.
         let cy = user(db, "cy@example.com").await;
         let pending = invite(db, acme.id, "cy@example.com", WorkspaceRole::Member, &ada).await;
@@ -744,11 +776,35 @@ async fn every_method_reports_failure() {
         role: WorkspaceRole::Viewer,
         token_hash: "h",
         expires_at: NOW,
+        send_status: SEND_PENDING,
         change,
     };
+    let change = by(&ada, NOW);
     failed(db.create_invitation(&new).await.map(drop));
-    failed(db.invited(acme.id, "c@example.com", NOW).await.map(drop));
-    failed(db.invitations(acme.id).await.map(drop));
+    failed(db.invited(acme.id, "c@example.com", NOW, 0).await.map(drop));
+    failed(db.invitations_page(acme.id, 1, 0).await.map(drop));
+    let resend = Resend {
+        token_hash: "h2",
+        expires_at: NOW,
+        send_status: SEND_PENDING,
+    };
+    failed(
+        db.resend_invitation(invitation.id, &resend, &change)
+            .await
+            .map(drop),
+    );
+    failed(
+        db.set_invitation_send_status(invitation.id, "h", SEND_SENT)
+            .await,
+    );
+    failed(db.set_logo(acme.id, None, &change).await.map(drop));
+    failed(db.logo(acme.id).await.map(drop));
+    failed(db.members_page(acme.id, None, 1, 0).await.map(drop));
+    failed(
+        db.transfer_ownership(acme.id, ada.id, ada.id, &change)
+            .await
+            .map(drop),
+    );
     failed(db.invitation(invitation.id).await.map(drop));
     failed(db.invitation_by_token("h").await.map(drop));
     failed(db.revoke_invitation(invitation.id, &change).await.map(drop));
@@ -961,6 +1017,7 @@ async fn organization_writes_fail_as_a_whole() {
         let patch = OrganizationPatch {
             name: Some("Renamed"),
             slug: None,
+            description: None,
         };
         let new = NewInvitation {
             workspace_id: acme.id,
@@ -968,6 +1025,7 @@ async fn organization_writes_fail_as_a_whole() {
             role: WorkspaceRole::Viewer,
             token_hash: "dave",
             expires_at: NOW + WEEK,
+            send_status: SEND_PENDING,
             change,
         };
         let results = [
@@ -1023,3 +1081,605 @@ async fn organization_writes_fail_as_a_whole() {
 }
 
 mod succession;
+
+fn logo(bytes: &[u8], hash: &str) -> Logo {
+    Logo {
+        bytes: bytes.to_vec(),
+        content_type: "image/png".into(),
+        hash: hash.into(),
+    }
+}
+
+#[tokio::test]
+async fn descriptions_and_logos() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let acme = db
+            .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        let other = db
+            .create_organization(&org("Other", "other"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        let describe = OrganizationPatch {
+            description: Some("Rockets and anvils"),
+            ..OrganizationPatch::default()
+        };
+        assert!(
+            db.update_organization(acme.id, &describe, &by(&ada, NOW + 1))
+                .await
+                .unwrap()
+        );
+        // Every byte value survives the round trip, zeros included.
+        let bytes: Vec<u8> = (0..=255).collect();
+        let first = logo(&bytes, "aa11");
+        assert_eq!(db.logo(acme.id).await.unwrap(), None, "{which}");
+        assert!(
+            db.set_logo(acme.id, Some(&first), &by(&ada, NOW + 2))
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        assert_eq!(db.logo(acme.id).await.unwrap(), Some(first), "{which}");
+        assert_eq!(db.logo(other.id).await.unwrap(), None, "{which}");
+        let found = db.workspace(acme.id, ada.id).await.unwrap().unwrap();
+        assert_eq!(
+            (found.description.as_str(), found.logo_hash.as_deref()),
+            ("Rockets and anvils", Some("aa11")),
+            "{which}"
+        );
+        let listed = db.workspaces(ada.id).await.unwrap();
+        let hashes: Vec<Option<&str>> = listed.iter().map(|w| w.logo_hash.as_deref()).collect();
+        assert_eq!(hashes, [None, Some("aa11"), None], "{which}");
+        // Renaming keeps the description; an empty one clears it.
+        let rename = OrganizationPatch {
+            name: Some("Acme Inc"),
+            ..OrganizationPatch::default()
+        };
+        db.update_organization(acme.id, &rename, &by(&ada, NOW + 3))
+            .await
+            .unwrap();
+        let second = logo(b"second", "bb22");
+        db.set_logo(acme.id, Some(&second), &by(&ada, NOW + 4))
+            .await
+            .unwrap();
+        assert_eq!(db.logo(acme.id).await.unwrap(), Some(second), "{which}");
+        assert!(
+            db.set_logo(acme.id, None, &by(&ada, NOW + 5))
+                .await
+                .unwrap()
+        );
+        assert_eq!(db.logo(acme.id).await.unwrap(), None, "{which}");
+        let clear = OrganizationPatch {
+            description: Some(""),
+            ..OrganizationPatch::default()
+        };
+        db.update_organization(acme.id, &clear, &by(&ada, NOW + 6))
+            .await
+            .unwrap();
+
+        let history = db.workspace_history(acme.id).await.unwrap();
+        let versions: Vec<(&str, &str, &str, Option<&str>, i64)> = history
+            .iter()
+            .map(|v| {
+                (
+                    v.change_type.as_str(),
+                    v.name.as_str(),
+                    v.description.as_str(),
+                    v.logo_hash.as_deref(),
+                    v.changed_at,
+                )
+            })
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                ("created", "Acme", "", None, NOW),
+                ("updated", "Acme", "Rockets and anvils", None, NOW + 1),
+                (
+                    "updated",
+                    "Acme",
+                    "Rockets and anvils",
+                    Some("aa11"),
+                    NOW + 2
+                ),
+                (
+                    "updated",
+                    "Acme Inc",
+                    "Rockets and anvils",
+                    Some("aa11"),
+                    NOW + 3
+                ),
+                (
+                    "updated",
+                    "Acme Inc",
+                    "Rockets and anvils",
+                    Some("bb22"),
+                    NOW + 4
+                ),
+                ("updated", "Acme Inc", "Rockets and anvils", None, NOW + 5),
+                ("updated", "Acme Inc", "", None, NOW + 6),
+            ],
+            "{which}"
+        );
+
+        // Not for a personal workspace, nor a deleted organization, whose
+        // logo is not served either.
+        let personal = db.workspaces(ada.id).await.unwrap().remove(0);
+        let third = logo(b"third", "cc33");
+        assert!(
+            !db.set_logo(personal.id, Some(&third), &by(&ada, NOW + 7))
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        assert_eq!(db.workspace_history(personal.id).await.unwrap().len(), 1);
+        db.set_logo(other.id, Some(&third), &by(&ada, NOW + 7))
+            .await
+            .unwrap();
+        db.delete_organization(other.id, &by(&ada, NOW + 8))
+            .await
+            .unwrap();
+        assert_eq!(db.logo(other.id).await.unwrap(), None, "{which}");
+        assert!(
+            !db.set_logo(other.id, None, &by(&ada, NOW + 9))
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        let deleted = db.deleted_organizations(ada.id).await.unwrap();
+        assert_eq!(deleted[0].workspace.logo_hash.as_deref(), Some("cc33"));
+    }
+}
+
+#[tokio::test]
+async fn members_are_paged_and_searched() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let acme = db
+            .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        let other = db
+            .create_organization(&org("Other", "other"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        let mut people = Vec::new();
+        for (email, name, role) in [
+            ("bob@example.com", "Bob Stone", WorkspaceRole::Viewer),
+            ("cy@example.com", "Cy 100% Young", WorkspaceRole::Admin),
+            ("dee@other.test", "Dee", WorkspaceRole::Member),
+            ("eve@example.com", "Eve", WorkspaceRole::Member),
+        ] {
+            let new = NewUser {
+                name,
+                ..new_user(email)
+            };
+            let person = db.create_user(&new).await.unwrap();
+            join(db, acme.id, &person, role, &ada).await;
+            people.push(person);
+        }
+        let emails = |page: &(Vec<Member>, i64)| -> (Vec<String>, i64) {
+            (page.0.iter().map(|m| m.email.clone()).collect(), page.1)
+        };
+        let page = |search: Option<&'static str>, limit: i64, offset: i64| async move {
+            emails(
+                &db.members_page(acme.id, search, limit, offset)
+                    .await
+                    .unwrap(),
+            )
+        };
+        // By role from Owner down, then by name, as the whole list is.
+        let all = [
+            "ada@example.com",
+            "cy@example.com",
+            "dee@other.test",
+            "eve@example.com",
+            "bob@example.com",
+        ];
+        assert_eq!(
+            page(None, 10, 0).await,
+            (all.map(String::from).to_vec(), 5),
+            "{which}"
+        );
+        let whole: Vec<String> = db
+            .members(acme.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.email)
+            .collect();
+        assert_eq!(whole, all, "{which}");
+        assert_eq!(
+            page(None, 2, 0).await.0,
+            ["ada@example.com", "cy@example.com"]
+        );
+        assert_eq!(
+            page(None, 2, 2).await,
+            (
+                vec!["dee@other.test".to_string(), "eve@example.com".into()],
+                5
+            ),
+            "{which}"
+        );
+        assert_eq!(page(None, 2, 4).await.0, ["bob@example.com"], "{which}");
+        assert_eq!(page(None, 2, 6).await, (vec![], 5), "{which}");
+        // By name or by email, without regard to case; the total is of
+        // the matches.
+        assert_eq!(
+            page(Some(" STONE "), 10, 0).await,
+            (vec!["bob@example.com".to_string()], 1),
+            "{which}"
+        );
+        assert_eq!(
+            page(Some("Other.Test"), 10, 0).await,
+            (vec!["dee@other.test".to_string()], 1),
+            "{which}"
+        );
+        assert_eq!(page(Some("example.com"), 2, 0).await.1, 4, "{which}");
+        // A percent sign is itself, not a wildcard.
+        assert_eq!(
+            page(Some("100%"), 10, 0).await,
+            (vec!["cy@example.com".to_string()], 1),
+            "{which}"
+        );
+        assert_eq!(page(Some("%"), 10, 0).await.1, 1, "{which}");
+        assert_eq!(page(Some("nobody"), 10, 0).await, (vec![], 0), "{which}");
+        // Other organizations' members, removed members and deleted
+        // accounts are not among them.
+        assert_eq!(
+            emails(&db.members_page(other.id, None, 10, 0).await.unwrap()),
+            (vec!["ada@example.com".to_string()], 1),
+            "{which}"
+        );
+        db.remove_member(acme.id, people[0].id, &by(&ada, NOW + 5))
+            .await
+            .unwrap();
+        db.delete_user(people[3].id, &by(&ada, NOW + 5))
+            .await
+            .unwrap();
+        assert_eq!(
+            page(None, 10, 0).await,
+            (
+                vec![
+                    "ada@example.com".to_string(),
+                    "cy@example.com".into(),
+                    "dee@other.test".into()
+                ],
+                3
+            ),
+            "{which}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ownership_is_transferred() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let cy = user(db, "cy@example.com").await;
+        let acme = db
+            .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        join(db, acme.id, &bob, WorkspaceRole::Viewer, &ada).await;
+        join(db, acme.id, &cy, WorkspaceRole::Member, &ada).await;
+        let role = |who: &User| {
+            let id = who.id;
+            async move { db.workspace_role(acme.id, id).await.unwrap() }
+        };
+        assert!(
+            db.transfer_ownership(acme.id, ada.id, bob.id, &by(&ada, NOW + 5))
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        assert_eq!(role(&bob).await, Some(WorkspaceRole::Owner), "{which}");
+        assert_eq!(role(&ada).await, Some(WorkspaceRole::Admin), "{which}");
+        assert_eq!(role(&cy).await, Some(WorkspaceRole::Member), "{which}");
+        let versions: Vec<(i64, String, String, Option<i64>, i64)> = db
+            .member_history(acme.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|v| v.change_type == "updated")
+            .map(|v| (v.user_id, v.change_type, v.role, v.changed_by, v.changed_at))
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                (
+                    bob.id,
+                    "updated".into(),
+                    "owner".into(),
+                    Some(ada.id),
+                    NOW + 5
+                ),
+                (
+                    ada.id,
+                    "updated".into(),
+                    "admin".into(),
+                    Some(ada.id),
+                    NOW + 5
+                ),
+            ],
+            "{which}"
+        );
+
+        // To someone whose account is deleted, or who is no member: the
+        // organization would have no Owner, so nothing changes at all.
+        db.delete_user(cy.id, &by(&ada, NOW + 6)).await.unwrap();
+        let before = db.member_history(acme.id).await.unwrap();
+        for to in [cy.id, 9999] {
+            assert!(
+                !db.transfer_ownership(acme.id, bob.id, to, &by(&bob, NOW + 7))
+                    .await
+                    .unwrap(),
+                "{which}: {to}"
+            );
+        }
+        assert_eq!(role(&bob).await, Some(WorkspaceRole::Owner), "{which}");
+        assert_eq!(db.member_history(acme.id).await.unwrap(), before, "{which}");
+        let stored: String = sqlx::query_scalar(
+            "SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2",
+        )
+        .bind(acme.id)
+        .bind(cy.id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, "member", "{which}: taken back");
+
+        // To another Owner: the first steps down.
+        db.set_member_role(acme.id, ada.id, WorkspaceRole::Owner, &by(&bob, NOW + 8))
+            .await
+            .unwrap();
+        assert!(
+            db.transfer_ownership(acme.id, bob.id, ada.id, &by(&bob, NOW + 9))
+                .await
+                .unwrap()
+        );
+        assert_eq!(role(&ada).await, Some(WorkspaceRole::Owner), "{which}");
+        assert_eq!(role(&bob).await, Some(WorkspaceRole::Admin), "{which}");
+    }
+}
+
+#[tokio::test]
+async fn invitations_are_sent_again() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let acme = db
+            .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        let first = invite(db, acme.id, "bob@example.com", WorkspaceRole::Member, &ada).await;
+        let old_hash: String =
+            sqlx::query_scalar("SELECT token_hash FROM invitations WHERE id = $1")
+                .bind(first.id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+
+        // The outcome of a send is kept for the token it carried only.
+        db.set_invitation_send_status(first.id, "another-hash", SEND_FAILED)
+            .await
+            .unwrap();
+        db.set_invitation_send_status(first.id + 1, &old_hash, SEND_FAILED)
+            .await
+            .unwrap();
+        let unchanged = db.invitation(first.id).await.unwrap().unwrap();
+        assert_eq!(unchanged.send_status.as_deref(), Some(SEND_PENDING));
+        db.set_invitation_send_status(first.id, &old_hash, SEND_SENT)
+            .await
+            .unwrap();
+        let sent = db.invitation(first.id).await.unwrap().unwrap();
+        assert_eq!(sent.send_status.as_deref(), Some(SEND_SENT), "{which}");
+
+        let resend = Resend {
+            token_hash: "new-hash",
+            expires_at: NOW + 2 * WEEK,
+            send_status: SEND_LINK,
+        };
+        assert!(
+            db.resend_invitation(first.id, &resend, &by(&ada, NOW + 100))
+                .await
+                .unwrap(),
+            "{which}"
+        );
+        assert_eq!(db.invitation_by_token(&old_hash).await.unwrap(), None);
+        let again = db.invitation_by_token("new-hash").await.unwrap().unwrap();
+        assert_eq!(
+            again,
+            Invitation {
+                expires_at: NOW + 2 * WEEK,
+                sent_at: Some(NOW + 100),
+                send_status: Some(SEND_LINK.into()),
+                ..first.clone()
+            },
+            "{which}"
+        );
+        let stamped: (i64, Option<i64>) =
+            sqlx::query_as("SELECT updated_at, updated_by FROM invitations WHERE id = $1")
+                .bind(first.id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(stamped, (NOW + 100, Some(ada.id)), "{which}");
+        let history: Vec<(i64, String, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT version, change_type, changed_at, changed_by FROM invitations_history \
+             WHERE invitation_id = $1 ORDER BY version",
+        )
+        .bind(first.id)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            history,
+            [
+                (1, "created".into(), NOW, Some(ada.id)),
+                (2, "resent".into(), NOW + 100, Some(ada.id)),
+            ],
+            "{which}"
+        );
+
+        // Pages, newest first.
+        let second = invite(db, acme.id, "cy@example.com", WorkspaceRole::Viewer, &ada).await;
+        let third = invite(db, acme.id, "dee@example.com", WorkspaceRole::Viewer, &ada).await;
+        let ids = |page: (Vec<Invitation>, i64)| -> (Vec<i64>, i64) {
+            (page.0.iter().map(|i| i.id).collect(), page.1)
+        };
+        assert_eq!(
+            ids(db.invitations_page(acme.id, 2, 0).await.unwrap()),
+            (vec![third.id, second.id], 3),
+            "{which}"
+        );
+        assert_eq!(
+            ids(db.invitations_page(acme.id, 2, 2).await.unwrap()),
+            (vec![first.id], 3),
+            "{which}"
+        );
+        assert_eq!(
+            ids(db.invitations_page(acme.id + 1, 2, 0).await.unwrap()),
+            (vec![], 0)
+        );
+
+        // Not once revoked or accepted.
+        db.revoke_invitation(second.id, &by(&ada, NOW + 101))
+            .await
+            .unwrap();
+        assert!(
+            db.accept_invitation(&again, bob.id, &by(&bob, NOW + 102))
+                .await
+                .unwrap()
+        );
+        for id in [first.id, second.id, 9999] {
+            let late = Resend {
+                token_hash: "late-hash",
+                expires_at: NOW + 3 * WEEK,
+                send_status: SEND_PENDING,
+            };
+            assert!(
+                !db.resend_invitation(id, &late, &by(&ada, NOW + 103))
+                    .await
+                    .unwrap(),
+                "{which}: {id}"
+            );
+        }
+        assert_eq!(db.invitation_by_token("late-hash").await.unwrap(), None);
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invitations_history")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        // Three created, one resent, one revoked, one accepted.
+        assert_eq!(count, 6, "{which}");
+        assert_eq!(
+            ids(db.invitations_page(acme.id, 10, 0).await.unwrap()),
+            (vec![third.id], 1),
+            "{which}"
+        );
+    }
+}
+
+/// The same for the writes of the settings page: a logo, an invitation
+/// sent again and a transfer of ownership.
+#[tokio::test]
+async fn settings_writes_fail_as_a_whole() {
+    let steps: [(&str, &'static str, usize); 8] = [
+        ("logo", fault("BEFORE UPDATE OF logo ON workspaces"), 0),
+        ("version", fault("BEFORE INSERT ON workspaces_history"), 0),
+        (
+            "resend",
+            fault("BEFORE UPDATE OF token_hash ON invitations"),
+            1,
+        ),
+        (
+            "invitation version",
+            fault("BEFORE INSERT ON invitations_history"),
+            1,
+        ),
+        (
+            "lock",
+            fault("BEFORE UPDATE OF updated_at ON workspaces WHEN NEW.updated_at = OLD.updated_at"),
+            2,
+        ),
+        (
+            "new owner",
+            fault("BEFORE UPDATE OF role ON workspace_members WHEN NEW.role = 'owner'"),
+            2,
+        ),
+        (
+            "new owner's version",
+            fault("BEFORE INSERT ON workspace_members_history WHEN NEW.role = 'owner'"),
+            2,
+        ),
+        (
+            "old owner",
+            fault("BEFORE UPDATE OF role ON workspace_members WHEN NEW.role = 'admin'"),
+            2,
+        ),
+    ];
+    for (step, trigger, failing) in steps {
+        let t = testkit::sqlite().await;
+        let db = &t.db;
+        let ada = user(db, "ada@example.com").await;
+        let bob = user(db, "bob@example.com").await;
+        let acme = db
+            .create_organization(&org("Acme", "acme"), ada.id, &by(&ada, NOW))
+            .await
+            .unwrap();
+        join(db, acme.id, &bob, WorkspaceRole::Member, &ada).await;
+        let carol = invite(
+            db,
+            acme.id,
+            "carol@example.com",
+            WorkspaceRole::Viewer,
+            &ada,
+        )
+        .await;
+        db.execute_raw_for_tests(trigger).await;
+        let change = by(&ada, NOW + 1);
+        let resend = Resend {
+            token_hash: "again",
+            expires_at: NOW + 2 * WEEK,
+            send_status: SEND_PENDING,
+        };
+        let results = [
+            db.set_logo(acme.id, Some(&logo(b"png", "aa")), &change)
+                .await,
+            db.resend_invitation(carol.id, &resend, &change).await,
+            db.transfer_ownership(acme.id, ada.id, bob.id, &change)
+                .await,
+        ];
+        let outcome: Vec<bool> = results.iter().map(Result::is_ok).collect();
+        let mut expected = vec![true; 3];
+        expected[failing] = false;
+        assert_eq!(outcome, expected, "{step}: {results:?}");
+        // The write that failed left nothing behind.
+        let logo_kept = db.logo(acme.id).await.unwrap().is_some();
+        let resent = db.invitation_by_token("again").await.unwrap().is_some();
+        let owner = db.workspace_role(acme.id, bob.id).await.unwrap();
+        let bob_owns = owner == Some(WorkspaceRole::Owner);
+        assert_eq!(vec![logo_kept, resent, bob_owns], expected, "{step}");
+        let versions = db.workspace_history(acme.id).await.unwrap().len();
+        assert_eq!(versions, if logo_kept { 2 } else { 1 }, "{step}");
+        let role_versions = db
+            .member_history(acme.id)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|v| v.change_type == "updated")
+            .count();
+        assert_eq!(role_versions, if bob_owns { 2 } else { 0 }, "{step}");
+    }
+}

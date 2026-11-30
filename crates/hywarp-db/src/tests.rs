@@ -374,9 +374,82 @@ async fn every_method_reports_failure() {
         action: "a",
         target: None,
         ip: None,
+        workspace_id: None,
+        detail: None,
     };
     failed(db.record_event(&event).await);
     failed(db.list_events(1, 0).await.map(drop));
+    failed(db.list_activity(1, 1, 0).await.map(drop));
+}
+
+#[tokio::test]
+async fn activity_is_kept_per_workspace() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = admin(db, "ada@example.com").await;
+        let events: [(Option<i64>, &str, Option<&str>); 5] = [
+            (Some(7), "link.created", Some("promo")),
+            (Some(8), "link.created", Some("theirs")),
+            (None, "login", None),
+            (Some(7), "member.joined", Some("bob@example.com")),
+            (Some(7), "organization.deleted", None),
+        ];
+        for (n, (workspace_id, action, detail)) in (1..).zip(events) {
+            db.record_event(&NewEvent {
+                at: NOW + n,
+                actor: Some(&ada),
+                action,
+                target: Some("link:1"),
+                ip: Some("10.0.0.1"),
+                workspace_id,
+                detail,
+            })
+            .await
+            .unwrap();
+        }
+        let (page, total) = db.list_activity(7, 2, 0).await.unwrap();
+        assert_eq!(total, 3, "{which}");
+        assert_eq!(
+            page,
+            vec![
+                Activity {
+                    id: page[0].id,
+                    created_at: NOW + 5,
+                    created_by: Some(ada.id),
+                    created_by_email: Some("ada@example.com".into()),
+                    action: "organization.deleted".into(),
+                    target: Some("link:1".into()),
+                    detail: None,
+                },
+                Activity {
+                    id: page[1].id,
+                    created_at: NOW + 4,
+                    created_by: Some(ada.id),
+                    created_by_email: Some("ada@example.com".into()),
+                    action: "member.joined".into(),
+                    target: Some("link:1".into()),
+                    detail: Some("bob@example.com".into()),
+                },
+            ],
+            "{which}"
+        );
+        assert!(page[0].id > page[1].id, "{which}");
+        let (rest, _) = db.list_activity(7, 2, 2).await.unwrap();
+        let details: Vec<Option<&str>> = rest.iter().map(|e| e.detail.as_deref()).collect();
+        assert_eq!(details, [Some("promo")], "{which}");
+        // Another workspace sees its own, and events of no workspace
+        // belong to nobody's.
+        let (theirs, total) = db.list_activity(8, 10, 0).await.unwrap();
+        assert_eq!(
+            (theirs[0].detail.as_deref(), theirs.len(), total),
+            (Some("theirs"), 1, 1),
+            "{which}"
+        );
+        assert_eq!(db.list_activity(9, 10, 0).await.unwrap(), (vec![], 0));
+        // The site-wide log still holds them all.
+        assert_eq!(db.list_events(10, 0).await.unwrap().1, 5, "{which}");
+    }
 }
 
 #[tokio::test]
@@ -392,6 +465,8 @@ async fn audit_events() {
                 action: "user.created",
                 target: Some("user:7"),
                 ip: Some("10.0.0.1"),
+                workspace_id: None,
+                detail: None,
             })
             .await
             .unwrap();

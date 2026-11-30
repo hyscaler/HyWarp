@@ -358,6 +358,30 @@ pub struct NewEvent<'a> {
     pub target: Option<&'a str>,
     /// The client address.
     pub ip: Option<&'a str>,
+    /// The workspace it happened in, when it happened in one.
+    pub workspace_id: Option<i64>,
+    /// A few words on the target as it was then, such as a member's email
+    /// or a link's slug, for the workspace's own log.
+    pub detail: Option<&'a str>,
+}
+
+/// An event of one workspace, as its admins see it: no client address.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Activity {
+    /// Its id, in recording order.
+    pub id: i64,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Who did it.
+    pub created_by: Option<i64>,
+    /// Their email then.
+    pub created_by_email: Option<String>,
+    /// What happened.
+    pub action: String,
+    /// What it happened to.
+    pub target: Option<String>,
+    /// A few words on the target as it was then.
+    pub detail: Option<String>,
 }
 
 /// A recorded event.
@@ -1232,8 +1256,8 @@ impl Db {
     /// Records an event.
     pub async fn record_event(&self, event: &NewEvent<'_>) -> Result<(), DbError> {
         sqlx::query(self.sql(
-            "INSERT INTO audit_events (created_at, created_by, created_by_email, action, target, ip) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO audit_events (created_at, created_by, created_by_email, action, target, ip, \
+             workspace_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         ))
         .bind(event.at)
         .bind(event.actor.map(|user| user.id))
@@ -1241,6 +1265,8 @@ impl Db {
         .bind(event.action)
         .bind(event.target)
         .bind(event.ip)
+        .bind(event.workspace_id)
+        .bind(event.detail)
         .execute(&self.pool)
         .await
         .map(drop)
@@ -1264,6 +1290,35 @@ impl Db {
         rows.map_err(DbError::from)
             .and_then(|rows| total.map(|total| (rows, total)))
     }
+
+    /// A page of the events of one workspace, newest first, and how many
+    /// there are. Events of other workspaces, and those of none, are never
+    /// among them.
+    pub async fn list_activity(
+        &self,
+        workspace_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Activity>, i64), DbError> {
+        let rows = sqlx::query_as::<_, Activity>(self.sql(
+            "SELECT id, created_at, created_by, created_by_email, action, target, detail \
+             FROM audit_events WHERE workspace_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3",
+        ))
+        .bind(workspace_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await;
+        let total = sqlx::query_scalar(
+            self.sql("SELECT COUNT(*) FROM audit_events WHERE workspace_id = $1"),
+        )
+        .bind(workspace_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::from);
+        rows.map_err(DbError::from)
+            .and_then(|rows| total.map(|total| (rows, total)))
+    }
 }
 
 mod abuse;
@@ -1281,8 +1336,9 @@ pub use tags::{Tag, TagVersion};
 
 mod organizations;
 pub use organizations::{
-    Appointment, DeletedWorkspace, Invitation, Member, MemberVersion, NewInvitation,
-    NewOrganization, Organization, OrganizationPatch, Succession, WorkspaceVersion,
+    Appointment, DeletedWorkspace, Invitation, Logo, Member, MemberVersion, NewInvitation,
+    NewOrganization, Organization, OrganizationPatch, Resend, SEND_FAILED, SEND_LINK, SEND_PENDING,
+    SEND_SENT, Succession, WorkspaceVersion,
 };
 
 #[cfg(any(test, feature = "testkit"))]

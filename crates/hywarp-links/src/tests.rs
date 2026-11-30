@@ -599,6 +599,29 @@ fn tag_names() {
 }
 
 #[test]
+fn descriptions() {
+    assert_eq!(check_description("").unwrap(), "");
+    assert_eq!(check_description("   ").unwrap(), "");
+    assert_eq!(
+        check_description("  Rockets, anvils & more ☃ ").unwrap(),
+        "Rockets, anvils & more ☃"
+    );
+    assert_eq!(
+        check_description(&"é".repeat(DESCRIPTION_MAX))
+            .unwrap()
+            .chars()
+            .count(),
+        DESCRIPTION_MAX
+    );
+    // Spaces around it do not count towards the length.
+    assert!(check_description(&format!(" {} ", "a".repeat(DESCRIPTION_MAX))).is_ok());
+    for bad in ["a\nb", "a\u{7}", "a\tb", &"a".repeat(DESCRIPTION_MAX + 1)] {
+        let err = check_description(bad).unwrap_err();
+        assert_eq!(err, "Use at most 280 characters on one line.", "{bad:?}");
+    }
+}
+
+#[test]
 fn tag_sets() {
     let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     assert_eq!(check_tags(&[]).unwrap(), Vec::<String>::new());

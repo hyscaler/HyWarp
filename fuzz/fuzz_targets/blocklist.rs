@@ -13,8 +13,14 @@ fuzz_target!(|data: &[u8]| {
     let (pattern, target) = text.split_once('\n').unwrap_or((text, text));
     if let Ok(host) = hywarp_links::check_host_pattern(pattern) {
         assert!(host.len() <= hywarp_links::HOST_MAX);
-        assert!(host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-'));
-        assert_eq!(hywarp_links::check_host_pattern(&host).as_deref(), Ok(host.as_str()));
+        assert!(
+            host.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        );
+        assert_eq!(
+            hywarp_links::check_host_pattern(&host).as_deref(),
+            Ok(host.as_str())
+        );
         let list = hywarp_links::Blocklist::new([&host]);
         assert!(list.blocks_host(&host));
         assert!(list.blocks_host(&format!("a.{host}")));

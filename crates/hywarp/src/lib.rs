@@ -857,6 +857,8 @@ async fn reset(
         action: "password.reset",
         target: Some(&email),
         ip: None,
+        workspace_id: None,
+        detail: None,
     };
     if let Err(err) = db.record_event(&event).await {
         tracing::warn!(%err, "audit event not recorded");

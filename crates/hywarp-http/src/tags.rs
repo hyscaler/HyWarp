@@ -48,15 +48,23 @@ fn list_json(tags: &[Tag]) -> Response {
     Json(json!({ "items": items })).into_response()
 }
 
+/// Records what happened to a tag, in its workspace's log with its name
+/// when the tag can be read.
 pub(crate) async fn record(authed: &Authed, action: &str, id: i64) {
     let target = format!("tag:{id}");
-    crate::audit::record(
+    let tag = authed.ready.db.tag(id).await.ok().flatten();
+    let scope = tag.as_ref().map(|tag| crate::audit::Scope {
+        workspace_id: tag.workspace_id,
+        detail: Some(&tag.name),
+    });
+    crate::audit::write(
         &authed.ready,
         authed.now,
         Some(&authed.user),
         action,
         Some(&target),
         &authed.ip.0,
+        scope,
     )
     .await;
 }

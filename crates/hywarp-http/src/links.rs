@@ -48,6 +48,11 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
         "slug": workspace.slug,
         "role": workspace.role.as_str(),
         "created_at": workspace.created_at,
+        "description": workspace.description,
+        "logo": workspace
+            .logo_hash
+            .as_deref()
+            .map(|hash| crate::organizations::logo_path(workspace.id, hash)),
     })
 }
 
@@ -205,17 +210,13 @@ async fn unwritten(authed: &Authed, id: i64) -> ApiError {
     }
 }
 
-async fn record(authed: &Authed, action: &str, id: i64) {
-    let target = format!("link:{id}");
-    crate::audit::record(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
-        action,
-        Some(&target),
-        &authed.ip.0,
-    )
-    .await;
+async fn record(authed: &Authed, action: &str, link: &Link) {
+    let target = format!("link:{}", link.id);
+    let scope = crate::audit::Scope {
+        workspace_id: link.workspace_id,
+        detail: Some(&link.slug),
+    };
+    crate::audit::record_in(authed, scope, action, &target).await;
 }
 
 /// A link's fields as sent, checked; `None` for a field not sent.
@@ -449,7 +450,7 @@ pub(crate) async fn create(
         tags: &tags,
     };
     let (link, created) = insert(&app, &authed, workspace_id, slug, &fresh).await?;
-    record(&authed, "link.created", link.id).await;
+    record(&authed, "link.created", &link).await;
     record_new_tags(&authed, &created).await;
     tracing::info!(
         by = authed.user.id,
@@ -579,7 +580,7 @@ pub(crate) async fn update(
         .await
     {
         Ok(Some((link, created))) => {
-            record(&authed, "link.updated", id).await;
+            record(&authed, "link.updated", &link).await;
             record_new_tags(&authed, &created).await;
             tracing::info!(by = authed.user.id, link_id = id, "link updated");
             Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
@@ -598,7 +599,7 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
     if !authed.ready.db.delete_link(id, &authed.change()).await? {
         return Err(unwritten(&authed, id).await);
     }
-    record(&authed, "link.deleted", id).await;
+    record(&authed, "link.deleted", &link).await;
     tracing::info!(by = authed.user.id, link_id = id, "link deleted");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -614,7 +615,7 @@ pub(crate) async fn restore(
     may_change(&authed, &link, role)?;
     match authed.ready.db.restore_link(id, &authed.change()).await {
         Ok(Some(link)) => {
-            record(&authed, "link.restored", id).await;
+            record(&authed, "link.restored", &link).await;
             tracing::info!(by = authed.user.id, link_id = id, "link restored");
             Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
