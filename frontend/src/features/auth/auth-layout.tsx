@@ -71,8 +71,8 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             ))}
           </ul>
           <p className='mt-8 text-sm text-muted-foreground'>
-            A click is counted by day and by the site it came from. No address
-            or browser is stored.
+            Your links and their statistics are kept in this server's own
+            database.
           </p>
         </div>
       </header>

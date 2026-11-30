@@ -33,7 +33,7 @@ const FEATURES = [
   },
   {
     title: 'Clicks per day, and where from',
-    text: 'Each link shows its clicks by day and the sites that sent them. No address, browser or full referrer is stored.',
+    text: 'Each link shows its clicks by day and the sites that sent them.',
   },
   {
     title: 'A QR code for every link',
