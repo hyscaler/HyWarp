@@ -48,6 +48,7 @@ async fn link(db: &Db, user: &User, slug: &'static str) -> Link {
         title: "",
         expires_at: None,
         disabled_at: None,
+        mobile_only: false,
         tags: &[],
         change: by(user, NOW),
     })
@@ -442,6 +443,7 @@ async fn no_takedown_in_a_deleted_workspace() {
             title: "",
             expires_at: None,
             disabled_at: None,
+            mobile_only: false,
             tags: &[],
             change: by(&ada, NOW),
         })

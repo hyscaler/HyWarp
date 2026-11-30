@@ -49,6 +49,7 @@ fn new_link<'a>(
         title: "",
         expires_at: None,
         disabled_at: None,
+        mobile_only: false,
         tags: &[],
         change,
     }
@@ -204,6 +205,7 @@ async fn links() {
                 deleted_by: None,
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: Flag(false),
                 clicks: 0,
                 taken_down_at: None,
                 takedown_reason: None,
@@ -240,6 +242,7 @@ async fn links() {
                 target_url: "https://example.com/launch".into(),
                 expires_at: None,
                 disabled_at: None,
+                mobile_only: Flag(false),
                 taken_down_at: None,
                 title: "Launch post".into(),
                 organization_name: None,
@@ -538,6 +541,7 @@ async fn imports_are_all_or_nothing() {
             },
             NewLink {
                 disabled_at: Some(NOW),
+                mobile_only: false,
                 ..new_link(&mine, "gone", "https://e.com/g", change)
             },
         ];
@@ -915,4 +919,109 @@ async fn links_expire_and_are_disabled() {
             "{which}"
         );
     }
+}
+
+#[tokio::test]
+async fn links_are_mobile_only_or_not() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        let ada = user(db, "ada@example.com").await;
+        let mine = personal(db, &ada).await;
+
+        // Off unless asked for, in the link and the redirect lookup.
+        let plain = db
+            .create_link(&new_link(
+                &mine,
+                "plain",
+                "https://example.com",
+                by(&ada, NOW),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(plain.mobile_only, Flag(false), "{which}");
+        let found = db.link_target("plain").await.unwrap().unwrap();
+        assert_eq!(found.mobile_only, Flag(false), "{which}");
+
+        let made = db
+            .create_link(&NewLink {
+                mobile_only: true,
+                ..new_link(&mine, "app", "https://example.com", by(&ada, NOW))
+            })
+            .await
+            .unwrap();
+        assert_eq!(made.mobile_only, Flag(true), "{which}");
+        let found = db.link_target("app").await.unwrap().unwrap();
+        assert_eq!(found.mobile_only, Flag(true), "{which}");
+        assert_eq!(
+            db.link(made.id).await.unwrap().unwrap().mobile_only,
+            Flag(true),
+            "{which}"
+        );
+        let (listed, _) = db.list_links(mine.id, None, None, 10, 0).await.unwrap();
+        let flags: Vec<bool> = listed.iter().map(|link| link.mobile_only.0).collect();
+        assert_eq!(flags, [true, false], "{which}");
+        let exported = db.workspace_links(mine.id).await.unwrap();
+        let flags: Vec<bool> = exported.iter().map(|link| link.mobile_only.0).collect();
+        assert_eq!(flags, [false, true], "{which}");
+
+        // Left out it stays; sent, it is set.
+        for (at, patch, expected) in [
+            (1, None, true),
+            (2, Some(false), false),
+            (3, None, false),
+            (4, Some(true), true),
+        ] {
+            let changed = db
+                .update_link(
+                    made.id,
+                    &LinkPatch {
+                        mobile_only: patch,
+                        ..LinkPatch::default()
+                    },
+                    &by(&ada, NOW + at),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(changed.mobile_only, Flag(expected), "{which} {at}");
+            assert_eq!(changed.updated_at, NOW + at, "{which} {at}");
+            assert_eq!(changed.updated_by, Some(ada.id), "{which} {at}");
+        }
+        // The other link was not touched.
+        assert_eq!(
+            db.link(plain.id).await.unwrap().unwrap().mobile_only,
+            Flag(false),
+            "{which}"
+        );
+
+        // A deleted and restored link keeps it, and so does every version.
+        assert!(db.delete_link(made.id, &by(&ada, NOW + 5)).await.unwrap());
+        let back = db
+            .restore_link(made.id, &by(&ada, NOW + 6))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.mobile_only, Flag(true), "{which}");
+        let versions: Vec<bool> = db
+            .link_history(made.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|version| version.mobile_only.0)
+            .collect();
+        assert_eq!(
+            versions,
+            [true, true, false, false, true, true, true],
+            "{which}"
+        );
+    }
+}
+
+#[test]
+fn flags_are_stored_as_numbers() {
+    assert_eq!(Flag::from(0), Flag(false));
+    assert_eq!(Flag::from(1), Flag(true));
+    assert_eq!(Flag::from(2), Flag(true));
+    assert_eq!(Flag::default(), Flag(false));
 }

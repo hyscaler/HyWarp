@@ -105,9 +105,9 @@ async fn links_go_out_and_back_in() {
         let text = String::from_utf8(answer.bytes.clone()).unwrap();
         assert_eq!(
             text,
-            "\u{feff}slug,target_url,title,expires_at,disabled,status,created_at,tags\r\n\
-             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,active,2023-11-14T22:13:20Z,\r\n\
-             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,disabled,2023-11-14T22:13:21Z,\r\n",
+            "\u{feff}slug,target_url,title,expires_at,disabled,status,created_at,tags,mobile_only\r\n\
+             launch,\"https://e.com/?a=1,2\",'=cmd|' /C calc'!A0,2023-11-14T22:30:00Z,false,active,2023-11-14T22:13:20Z,,false\r\n\
+             '-off,https://e.com/off,\"Say \"\"hi\"\"\",,true,disabled,2023-11-14T22:13:21Z,,false\r\n",
             "{which}"
         );
 
@@ -209,8 +209,8 @@ async fn tags_go_out_and_back_in() {
         let text = String::from_utf8(export(&mut ada, mine).await.bytes).unwrap();
         assert!(
             text.ends_with(
-                ",active,2023-11-14T22:13:20Z,\"'=sum(A1)\nGröße\nlaunch, 2030; \"\"q4\"\"\nPromo\"\r\n\
-                 b,https://example.com/x,,,false,active,2023-11-14T22:13:20Z,\r\n"
+                ",active,2023-11-14T22:13:20Z,\"'=sum(A1)\nGröße\nlaunch, 2030; \"\"q4\"\"\nPromo\",false\r\n\
+                 b,https://example.com/x,,,false,active,2023-11-14T22:13:20Z,,false\r\n"
             ),
             "{which}: {text:?}"
         );
@@ -362,6 +362,7 @@ async fn statuses_and_blocked_hosts() {
             title: "",
             expires_at: None,
             disabled_at: None,
+            mobile_only: false,
             tags: &[],
             change,
         })
@@ -562,7 +563,7 @@ async fn every_row_is_checked() {
             row(
                 1,
                 None,
-                "Column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at, tags. Rename or remove it."
+                "Column 2 is not one of slug, target_url, title, expires_at, disabled, status, created_at, tags, mobile_only. Rename or remove it."
             ),
             row(1, Some("slug"), "This column appears twice. Keep one."),
             row(1, Some("target_url"), "This column is required."),
@@ -853,4 +854,88 @@ async fn faults() {
         &export(&mut ada, mine).await,
         StatusCode::INTERNAL_SERVER_ERROR,
     );
+}
+
+/// `mobile_only` goes out as its own column and comes back from it; a file
+/// without the column, as older exports are, imports as before.
+#[tokio::test]
+async fn mobile_only_goes_out_and_back_in() {
+    for world in World::every_engine(&[]).await {
+        let which = world.engine();
+        let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;
+        let mine = personal(&mut ada).await;
+        let made = create(
+            &mut ada,
+            mine,
+            json!({"slug": "app", "target_url": "https://e.com/app", "mobile_only": true}),
+        )
+        .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{which}");
+        link(&mut ada, mine, "all").await;
+        let text = String::from_utf8(export(&mut ada, mine).await.bytes).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].ends_with(",created_at,tags,mobile_only"), "{text}");
+        assert!(lines[1].starts_with("app,"), "{text}");
+        assert!(lines[1].ends_with(",,true"), "{text}");
+        assert!(lines[2].starts_with("all,"), "{text}");
+        assert!(lines[2].ends_with(",,false"), "{text}");
+
+        let answer = import(
+            &mut ada,
+            mine,
+            "slug,target_url,mobile_only\n\
+             m1,https://e.com/1,true\n\
+             m2,https://e.com/2,YES\n\
+             m3,https://e.com/3,1\n\
+             m4,https://e.com/4,\n\
+             m5,https://e.com/5,false\n\
+             m6,https://e.com/6,no\n\
+             m7,https://e.com/7,0\n",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{:?}", answer.json());
+        let answer = import(&mut ada, mine, "slug,target_url\nold,https://e.com/old\n").await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{:?}", answer.json());
+        let flags: Vec<(String, bool)> = world
+            .t
+            .db
+            .workspace_links(mine)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|link| (link.slug, link.mobile_only.0))
+            .collect();
+        let expected = [
+            ("app", true),
+            ("all", false),
+            ("m1", true),
+            ("m2", true),
+            ("m3", true),
+            ("m4", false),
+            ("m5", false),
+            ("m6", false),
+            ("m7", false),
+            ("old", false),
+        ]
+        .map(|(slug, flag)| (slug.to_string(), flag));
+        assert_eq!(flags, expected, "{which}");
+
+        // Anything else is refused, on its row and column, with nothing made.
+        let answer = import(
+            &mut ada,
+            mine,
+            "slug,target_url,disabled,mobile_only\nx1,https://e.com/x,,phones\nx2,https://e.com/x,off,sure\n",
+        )
+        .await;
+        assert_eq!(
+            rows(&answer),
+            [
+                row(2, Some("mobile_only"), "Use true or false."),
+                row(3, Some("disabled"), "Use true or false."),
+                row(3, Some("mobile_only"), "Use true or false."),
+            ],
+            "{which}"
+        );
+        assert_eq!(slugs(&world, mine).await.len(), 10, "{which}");
+    }
 }
