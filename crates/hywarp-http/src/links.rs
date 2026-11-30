@@ -29,7 +29,7 @@ const DESTINATION_BLOCKED: &str = "This destination is blocked. Choose another."
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
-use crate::click_queue::Pending;
+use crate::click_queue::{Detail, Pending};
 use crate::users::Page;
 use crate::{ApiError, App, Authed, Body, Ready};
 
@@ -205,7 +205,7 @@ async fn unwritten(authed: &Authed, id: i64) -> ApiError {
     }
 }
 
-async fn record(authed: &Authed, action: &str, id: i64) {
+pub(crate) async fn record(authed: &Authed, action: &str, id: i64) {
     let target = format!("link:{id}");
     crate::audit::record(
         &authed.ready,
@@ -673,6 +673,20 @@ pub(crate) async fn stats(
     let days = query.days.unwrap_or(STATS_DAYS).clamp(1, STATS_DAYS_MAX);
     let to = hywarp_links::day_of(authed.now);
     let from = to - (days - 1);
+    range_stats(&authed, &link, from, to)
+        .await
+        .map(|stats| Json(stats).into_response())
+}
+
+/// A link's counted clicks from day `from` to day `to`, both included:
+/// what [`stats`] answers, and what the analytics page starts from.
+pub(crate) async fn range_stats(
+    authed: &Authed,
+    link: &Link,
+    from: i64,
+    to: i64,
+) -> Result<serde_json::Map<String, Value>, ApiError> {
+    let id = link.id;
     let counted: HashMap<i64, DayClicks> = authed
         .ready
         .db
@@ -696,17 +710,26 @@ pub(crate) async fn stats(
         .iter()
         .map(|r| json!({ "host": r.host, "clicks": r.clicks }))
         .collect();
-    Ok(Json(json!({
-        "link_id": id,
-        "total": link.clicks,
-        "from": hywarp_links::day_label(from),
-        "to": hywarp_links::day_label(to),
-        "range_clicks": counted.values().map(|c| c.clicks).sum::<i64>(),
-        "range_bots": counted.values().map(|c| c.bots).sum::<i64>(),
-        "series": series,
-        "referrers": referrers,
-    }))
-    .into_response())
+    let stats = [
+        ("link_id", json!(id)),
+        ("total", json!(link.clicks)),
+        ("from", json!(hywarp_links::day_label(from))),
+        ("to", json!(hywarp_links::day_label(to))),
+        (
+            "range_clicks",
+            json!(counted.values().map(|c| c.clicks).sum::<i64>()),
+        ),
+        (
+            "range_bots",
+            json!(counted.values().map(|c| c.bots).sum::<i64>()),
+        ),
+        ("series", json!(series)),
+        ("referrers", json!(referrers)),
+    ];
+    Ok(stats
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect())
 }
 
 /// `GET /api/v1/links/{id}/qr.svg`: the QR code of a live link's short URL
@@ -777,8 +800,10 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
             }
             app.inner.metrics.lock().await.redirected();
             // A `HEAD` asks what a `GET` would answer; nobody was sent.
+            // A `GET` is counted, and with detailed analytics on a browser
+            // gets a brief page in place of the `302` (ADR 0022).
             if req.method() == Method::GET {
-                count_click(&app, ready, found.id, req.headers()).await;
+                return crate::brief::count_and_answer(&app, ready, &found, &req).await;
             }
             redirect(&found.target_url)
         }
@@ -818,7 +843,10 @@ pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next)
     let read = matches!(*req.method(), Method::GET | Method::HEAD);
     let health = path == "/healthz";
     let slug = link_path(path).is_some();
-    if !read || !(health || slug) {
+    // The brief page of a short link reports its screen size to the host
+    // it was served from (ADR 0022).
+    let screen = req.method() == Method::POST && path == crate::brief::SCREEN_PATH;
+    if !(screen || read && (health || slug)) {
         return ApiError::not_found().into_response();
     }
     next.run(req).await
@@ -826,8 +854,15 @@ pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next)
 
 /// Queues a click for the background worker, so the redirect never waits
 /// for it. Only the referrer's host and whether the visitor looks like a
-/// program are kept (docs/adr/0013-click-statistics.md).
-async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap) {
+/// program are kept (docs/adr/0013-click-statistics.md), and with detailed
+/// analytics on also `detail` (docs/adr/0022-detailed-analytics.md).
+pub(crate) async fn count_click(
+    app: &App,
+    ready: Ready,
+    link_id: i64,
+    headers: &HeaderMap,
+    detail: Option<Detail>,
+) {
     let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     let own = hywarp_links::public_host(ready.config.server.public_url.as_str());
     let host = text(header::REFERER)
@@ -840,6 +875,7 @@ async fn count_click(app: &App, ready: Ready, link_id: i64, headers: &HeaderMap)
         at: app.now(),
         host,
         bot,
+        detail,
     };
     app.inner.clicks.count(pending).await;
 }
@@ -875,6 +911,7 @@ macro_rules! page_style {
         .go:focus-visible{outline:2px solid var(--primary);outline-offset:2px}"
     };
 }
+pub(crate) use page_style;
 
 /// `410 Gone` with a small page and no target: the one answer for a link
 /// that has expired or been disabled (docs/adr/0015-link-expiry.md), or
@@ -944,7 +981,7 @@ fn no_link() -> Response {
 
 /// `302` to `target`, never cached, so a changed target takes effect at
 /// once.
-fn redirect(target: &str) -> Response {
+pub(crate) fn redirect(target: &str) -> Response {
     match HeaderValue::from_str(target) {
         Ok(location) => (
             StatusCode::FOUND,
@@ -960,7 +997,7 @@ fn redirect(target: &str) -> Response {
 }
 
 /// Text escaped for HTML text and double quoted attributes.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

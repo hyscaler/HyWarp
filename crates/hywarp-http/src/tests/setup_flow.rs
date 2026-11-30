@@ -52,7 +52,13 @@ async fn the_whole_wizard() {
         &client.call(Method::GET, "/readyz", None).await,
         StatusCode::SERVICE_UNAVAILABLE,
     );
+    let report = json!({"t": "AAAAAAAAAAAAAAAAAAAAAA", "w": 800, "h": 600});
+    let answer = client
+        .call(Method::POST, "/api/v1/visits/screen", Some(report))
+        .await;
+    problem(&answer, StatusCode::SERVICE_UNAVAILABLE);
     assert!(app.sweep().await.is_err());
+    assert!(app.sweep_visits().await.is_err());
     // Steps need the secret first.
     for (path, body) in [
         ("/api/v1/setup/server", server_step()),

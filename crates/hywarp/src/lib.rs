@@ -308,19 +308,37 @@ fn version() -> String {
 
 fn config_check(dir: &Path, env: &HashMap<String, String>) -> Result<String, String> {
     let config = hywarp_config::load(dir, env).map_err(config_error)?;
-    Ok(config.map_or_else(
+    config.map_or_else(
         || {
-            format!(
+            Ok(format!(
                 "No configuration in {}: the server will start the setup wizard.\n",
                 dir.display()
-            )
+            ))
         },
-        |config| describe(&config),
-    ))
+        // The GeoIP database is opened as the server would open it, so a
+        // file it cannot read is found here.
+        |config| hywarp_http::Geo::configured(&config).map(|geo| describe(&config, geo.as_deref())),
+    )
+}
+
+/// What is kept of each click, in a line.
+fn describe_analytics(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
+    let analytics = &config.analytics;
+    if !analytics.detailed {
+        return "daily counters only".into();
+    }
+    let location = geo.map_or_else(
+        || "no location".to_string(),
+        |geo| format!("location from a {} database", geo.kind()),
+    );
+    format!(
+        "a row per click with address and user agent, kept {} days, {location}",
+        analytics.retention_days
+    )
 }
 
 /// A summary that is safe to show: no passwords.
-fn describe(config: &Config) -> String {
+fn describe(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
     let server = &config.server;
     let format = match config.log_format {
         LogFormat::Json => "json",
@@ -348,7 +366,9 @@ fn describe(config: &Config) -> String {
          Public URL: {url}\n\
          Logs: {format}, level {level}\n\
          Sessions last {hours} hours without use\n\
-         CAPTCHA: {captcha}\n",
+         CAPTCHA: {captcha}\n\
+         Analytics: {analytics}\n",
+        analytics = describe_analytics(config, geo),
         database = config.database.masked(),
         address = SocketAddr::new(server.bind_host, server.port),
         url = server.public_url.as_str(),
@@ -480,11 +500,15 @@ async fn run_server(
 ) -> Result<(), String> {
     let (app, address) = match config {
         Some(config) => {
+            // A GeoIP database that cannot be read stops the start: the
+            // administrator named it and expects locations (ADR 0022).
+            let geo = hywarp_http::Geo::configured(&config)?;
             let db = open(&config).await?;
             let address = SocketAddr::new(config.server.bind_host, config.server.port);
             let ready = Ready {
                 db,
                 config: Arc::new(config),
+                geo,
             };
             (App::ready(ready, Runtime::system()), address)
         }
@@ -528,7 +552,8 @@ async fn run_server(
     served
 }
 
-/// Removes expired sessions now and every [`SWEEP_EVERY`].
+/// Removes expired sessions, and the click rows of detailed analytics
+/// past their retention (ADR 0022), now and every [`SWEEP_EVERY`].
 async fn sweep(app: App) {
     let mut every = tokio::time::interval(SWEEP_EVERY);
     loop {
@@ -536,6 +561,8 @@ async fn sweep(app: App) {
         // Setup mode has nothing to sweep.
         let removed = app.sweep().await.unwrap_or(0);
         tracing::debug!(removed, "expired sessions removed");
+        let removed = app.sweep_visits().await.unwrap_or(0);
+        tracing::debug!(removed, "old click rows removed");
     }
 }
 

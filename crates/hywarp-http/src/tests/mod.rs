@@ -16,6 +16,7 @@ use tower::ServiceExt;
 use super::*;
 
 mod abuse;
+mod analytics;
 mod api;
 mod audit;
 mod captcha;
@@ -290,7 +291,13 @@ impl World {
         for (k, v) in extra {
             env.insert(k.to_string(), v.to_string());
         }
+        // A test that names a GeoIP database gets the test one, as
+        // `city.mmdb` in its folder.
+        if env.contains_key("GEOIP_DATABASE") {
+            crate::testkit::write_city_database(t.dir.path());
+        }
         let config = hywarp_config::load(t.dir.path(), &env).unwrap().unwrap();
+        let geo = Geo::configured(&config).unwrap();
         let (clock, mut source) = TestClock::new();
         source.totp_policy = policy;
         source.captcha_verify_url = captcha_verify_url;
@@ -298,6 +305,7 @@ impl World {
             Ready {
                 db: t.db.clone(),
                 config: Arc::new(config),
+                geo,
             },
             source,
         );
