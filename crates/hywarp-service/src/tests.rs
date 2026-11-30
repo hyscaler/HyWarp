@@ -21,6 +21,7 @@ fn chmod(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
+#[cfg(unix)]
 fn is_root() -> bool {
     effective_uid() == Some(0)
 }

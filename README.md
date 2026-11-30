@@ -8,6 +8,35 @@ Website: https://hywarp.com
 
 Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles and invitations, API tokens, tags, link expiry and disabling, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
 
+## Download and install
+
+Each release on the [releases page](https://github.com/hyscaler/HyWarp/releases) has an archive per system, with `SHA256SUMS.txt` and an SBOM. Unpack it where the installation should live, as an ordinary user; the folder is the whole installation. Running `service start` with no configuration starts the setup wizard and prints its address and a one-time secret.
+
+Linux (x86_64 or ARM64, static binaries):
+
+```sh
+tar -xzf hywarp_0.1.0_linux_amd64.tar.gz     # or linux_arm64
+cd hywarp && ./hywarp service start
+```
+
+macOS 11 or later (Apple silicon or Intel). The binary is not signed, so remove the quarantine flag a browser download carries:
+
+```sh
+tar -xzf hywarp_0.1.0_macos_arm64.tar.gz     # or macos_amd64
+xattr -dr com.apple.quarantine hywarp
+cd hywarp && ./hywarp service start
+```
+
+Windows (x86_64), in PowerShell. The binary is not signed, so SmartScreen may ask once ("More info", then "Run anyway"):
+
+```powershell
+Unblock-File hywarp_0.1.0_windows_amd64.zip
+Expand-Archive hywarp_0.1.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
+cd $env:LOCALAPPDATA\hywarp; .\hywarp.exe service start
+```
+
+To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on Linux, `sudo ./install-launchd.sh` on macOS, and `install-task.ps1` from an elevated PowerShell on Windows. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers each system, upgrades and running behind a reverse proxy.
+
 ## Planned
 
 - **Short links**: create, edit and delete short links with custom or generated slugs, fast redirects, and click statistics
@@ -37,7 +66,9 @@ Early development, not yet released. Short links with redirects and click statis
 - **Gates** at HyScribe's level: 100% line, region and function coverage, mutation testing, fuzz targets, cargo-deny, cargo-audit, cargo-vet, gitleaks, a strict clippy deny list and `forbid(unsafe_code)`, run locally before each push
 - **Releases**: reproducible archives with an SBOM and checksums, for:
   - Linux (x86_64 and arm64, static musl)
-- **Start at boot**: a hardened systemd unit, a launchd agent and a Windows scheduled task, with install scripts, in the archives
+  - macOS (x86_64 and arm64)
+  - Windows (x86_64)
+- **Start at boot**: a hardened systemd unit, a launchd daemon and a Windows scheduled task, with install scripts, in the archives ([ADR 0019](docs/adr/0019-start-at-boot.md))
 - **Docker**: an optional image of the same binary (`Dockerfile`)
 - **CI**: GitHub Actions run every gate on `test-*` tags, and also publish a GitHub release on `vX.Y.Z` tags (docs/TESTING.md)
 
