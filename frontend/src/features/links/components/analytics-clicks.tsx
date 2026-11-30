@@ -1,5 +1,5 @@
 import type { DayRange } from '@/api/types'
-import { deviceName, placeName } from '@/lib/analytics'
+import { agentName, placeName } from '@/lib/analytics'
 import { formatTimestamp } from '@/lib/format'
 import { useLinkClicks } from '@/hooks/use-links'
 import { Badge } from '@/components/ui/badge'
@@ -77,9 +77,7 @@ export function AnalyticsClicks({ id, range, location }: Props) {
                   {click.ip || 'Unknown'}
                 </TableCell>
                 <TableCell className='text-nowrap'>
-                  <span title={click.user_agent}>
-                    {deviceName(click.device)}, {click.system}, {click.browser}
-                  </span>{' '}
+                  <span title={click.user_agent}>{agentName(click)}</span>{' '}
                   {click.bot && <Badge variant='secondary'>Bot</Badge>}
                 </TableCell>
                 <TableCell className='max-w-56 truncate'>

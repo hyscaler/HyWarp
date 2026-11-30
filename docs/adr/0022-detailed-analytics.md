@@ -108,7 +108,7 @@ ADR 0013 argued that counters are events, not records ([ADR 0009](0009-record-ke
 ## Consequences
 
 - An installation that turns this on processes personal data and needs a privacy notice that says so and a retention it can defend. docs/DEPLOYMENT.md says this in plain words. The default installation still keeps nothing about visitors
-- Every redirect to a browser costs one more round trip, and a visitor without scripts waits for a refresh. Measured on one machine the page added a few milliseconds of server time; over a network it adds one request
+- Every redirect to a browser costs one more round trip, and a visitor without scripts waits for a refresh. On one machine over loopback the server answered the page as fast as the `302` (a median of about 2 ms each over 300 requests), and headless Chrome reached the destination through the page in the same time as through the `302`, within the noise of the measurement. Over a real network the cost is the extra request: one round trip to the short link host
 - Destinations no longer see the site a visitor came from, only the short link host
 - A link preview fetcher that sends a full browser agent and asks for `text/html` gets the brief page and shows its title, "Opening the link", in place of the destination's preview. The known ones name themselves and keep the `302`
 - A wrong `BEHIND_PROXY` setting stores the proxy's address for every click, and makes the report limit one bucket for everybody. The deployment guide says to check it first
