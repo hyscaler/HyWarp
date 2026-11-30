@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-28
+- Amended by: [ADR 0022](0022-detailed-analytics.md), 2026-11-30. An installation can turn on detailed analytics, which keep a row per click with the visitor's address and user agent for a limited time. This decision is the default and holds unchanged while that setting is off; the counters below are written either way
 
 ## Context
 
@@ -37,5 +38,5 @@ ADR 0009 requires soft deletes, authors and history of tables of records. A clic
 
 - The dashboard shows a click column and a per-link chart without any visitor data
 - All-time totals in the list cost a sum over a link's rows (a few per day), read in the same query. If a link lives for years with many hosts, a roll-up table is the next step
-- Rows are never pruned yet. A retention setting would be a new decision
-- No unique visitors, countries or devices: they would need what this decision keeps out
+- Counter rows are never pruned. The click rows of ADR 0022 have a retention; the counters do not
+- No unique visitors, countries or devices here: they need what this decision keeps out, and ADR 0022 makes that an opt-in

@@ -89,6 +89,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "screen_reports"
+path = "fuzz_targets/screen_reports.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "csv"
 path = "fuzz_targets/csv.rs"
 test = false
