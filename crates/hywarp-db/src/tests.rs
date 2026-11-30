@@ -484,6 +484,35 @@ fn engine_specific_settings() {
     assert_eq!(Backend(DatabaseKind::Sqlite).prepare(&root), Ok(()));
 }
 
+#[test]
+fn the_folder_of_a_sqlite_file_is_made_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::sqlite(Path::new("a/b/x.db"), dir.path()).unwrap();
+    let folder = dir.path().join("a/b");
+    // Only SQLite keeps its data in a folder here.
+    assert_eq!(Backend(DatabaseKind::Postgres).prepare(&database), Ok(()));
+    assert!(!folder.exists());
+    assert_eq!(Backend(DatabaseKind::Sqlite).prepare(&database), Ok(()));
+    assert!(folder.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for made in [dir.path().join("a"), folder] {
+            let mode = std::fs::metadata(&made).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", made.display());
+        }
+    }
+    // A folder that cannot be made is named in the error.
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    let inside = Database::sqlite(Path::new("file/c/x.db"), dir.path()).unwrap();
+    let err = Backend(DatabaseKind::Sqlite).prepare(&inside).unwrap_err();
+    let expected = format!("cannot create {}: ", dir.path().join("file/c").display());
+    assert!(
+        matches!(&err, DbError::Failed(text) if text.starts_with(&expected)),
+        "{err}"
+    );
+}
+
 #[tokio::test]
 async fn soft_deletes() {
     for t in testkit::all().await {

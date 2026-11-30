@@ -129,6 +129,11 @@ fn default_public_urls() {
         default_public_url(IpAddr::from([10, 0, 0, 5]), 8080),
         "http://10.0.0.5:8080"
     );
+    // Any other IPv6 address is kept, in brackets.
+    assert_eq!(
+        default_public_url("2001:db8::5".parse().unwrap(), 8080),
+        "http://[2001:db8::5]:8080"
+    );
 }
 
 #[test]
@@ -335,6 +340,30 @@ fn written_values_read_back_exactly() {
 }
 
 #[test]
+fn only_values_that_need_quotes_get_them() {
+    let dir = home();
+    let path = write_env(
+        dir.path(),
+        &[
+            ("PUBLIC_URL", "http://[::1]:8080".into()),
+            ("OIDC_NAME", "Company login".into()),
+            ("SMTP_URL", "smtp://u:it's@mail".into()),
+        ],
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    let written: Vec<&str> = text.lines().skip(1).collect();
+    assert_eq!(
+        written,
+        [
+            "PUBLIC_URL=http://[::1]:8080",
+            "OIDC_NAME='Company login'",
+            "SMTP_URL='smtp://u:it'\"'\"'s@mail'",
+        ]
+    );
+}
+
+#[test]
 fn control_characters_are_refused() {
     let dir = home();
     let err = write_env(dir.path(), &[("PUBLIC_URL", "a\nb".into())]).unwrap_err();
@@ -404,12 +433,27 @@ fn unreadable_folder_is_reported() {
     let inner = dir.path().join("inner");
     std::fs::create_dir(&inner).unwrap();
     chmod(&inner, 0o000);
-    let err = load(&inner, &HashMap::new());
-    chmod(&inner, 0o700);
     // Root ignores mode bits; everyone else gets the error.
-    if let Err(err) = err {
-        assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+    let root = std::fs::metadata(inner.join(".env"))
+        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+    let result = load(&inner, &HashMap::new());
+    chmod(&inner, 0o700);
+    if root {
+        return;
     }
+    assert!(matches!(result, Err(ConfigError::Io { .. })), "{result:?}");
+}
+
+/// Only a missing `.env` means "not set up": any other failure to look
+/// at it is an error, never a reason to start the setup wizard.
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_a_file_is_reported() {
+    let dir = home();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let result = load(&file, &HashMap::new());
+    assert!(matches!(result, Err(ConfigError::Io { .. })), "{result:?}");
 }
 
 #[cfg(unix)]
