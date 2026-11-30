@@ -973,13 +973,16 @@ fn the_background_service() {
     let binary = real_binary();
     let port = free_port().to_string();
     let home_env = home.display().to_string();
-    // The server gets only this environment: its home, its port, and where
-    // coverage runs collect profiles.
+    // The server gets only this environment: its home, its port, where
+    // coverage runs collect profiles, and on Windows SYSTEMROOT, without
+    // which its networking does not start.
     let profile = std::env::var("LLVM_PROFILE_FILE").unwrap_or_default();
+    let system_root = std::env::var("SYSTEMROOT").unwrap_or_default();
     let env = [
         ("PORT", port.as_str()),
         (HOME_ENV, home_env.as_str()),
         ("LLVM_PROFILE_FILE", profile.as_str()),
+        ("SYSTEMROOT", system_root.as_str()),
     ];
     let service = |args: &[&str]| hywarp_full(home, &env, None, "", args, &binary);
     let ran = service(&["service", "start"]);
@@ -1022,8 +1025,16 @@ fn the_background_service() {
     assert!(ran.out.starts_with("stopped (pid "), "{}", ran.out);
     let followed = follower.join().unwrap();
     assert_eq!(followed.code, 0);
+    // Unix stops with SIGTERM, Windows with a stop request.
+    let reason = if cfg!(unix) {
+        "signal 15"
+    } else {
+        "stop request"
+    };
     assert!(
-        followed.out.contains("stopping reason=\"signal 15\""),
+        followed
+            .out
+            .contains(&format!("stopping reason=\"{reason}\"")),
         "{}",
         followed.out
     );
