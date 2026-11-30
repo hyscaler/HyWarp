@@ -2,9 +2,11 @@
 
 An open source, self-hosted URL shortener written in Rust. HyWarp is one binary: download an archive, run `./hywarp service start` and finish the setup wizard in the browser. The only runtime dependency is the database.
 
+Website: https://hywarp.com
+
 ## Status
 
-Early development. Short links, their redirects, personal workspaces and the dashboard's Links page work; organizations are being built next (see [PROGRESS.md](PROGRESS.md)).
+Early development, not yet released. Short links with redirects and click statistics, personal workspaces, organizations with roles and invitations, API tokens, tags, link expiry and disabling, QR codes, CSV import and export, and abuse controls work; see [PROGRESS.md](PROGRESS.md).
 
 ## Planned
 

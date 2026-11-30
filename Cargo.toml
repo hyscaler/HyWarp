@@ -11,6 +11,7 @@ rust-version = "1.99"
 # SPDX header against this value.
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/hyscaler/HyWarp"
+homepage = "https://hywarp.com"
 publish = false
 
 [workspace.dependencies]
