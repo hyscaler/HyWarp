@@ -15,14 +15,14 @@ Each release on the [releases page](https://github.com/hyscaler/HyWarp/releases)
 Linux (x86_64 or ARM64, static binaries):
 
 ```sh
-tar -xzf hywarp_0.2.1_linux_amd64.tar.gz     # or linux_arm64
+tar -xzf hywarp_0.2.2_linux_amd64.tar.gz     # or linux_arm64
 cd hywarp && ./hywarp service start
 ```
 
 macOS 11 or later (Apple silicon or Intel). The binary is not signed, so remove the quarantine flag a browser download carries:
 
 ```sh
-tar -xzf hywarp_0.2.1_macos_arm64.tar.gz     # or macos_amd64
+tar -xzf hywarp_0.2.2_macos_arm64.tar.gz     # or macos_amd64
 xattr -dr com.apple.quarantine hywarp
 cd hywarp && ./hywarp service start
 ```
@@ -30,8 +30,8 @@ cd hywarp && ./hywarp service start
 Windows (x86_64), in PowerShell. The binary is not signed, so SmartScreen may ask once ("More info", then "Run anyway"):
 
 ```powershell
-Unblock-File hywarp_0.2.1_windows_amd64.zip
-Expand-Archive hywarp_0.2.1_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
+Unblock-File hywarp_0.2.2_windows_amd64.zip
+Expand-Archive hywarp_0.2.2_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
 cd $env:LOCALAPPDATA\hywarp; .\hywarp.exe service start
 ```
 
