@@ -809,7 +809,7 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
                 // short address, for the redirect and the preview alike:
                 // no destination, no click
                 // (docs/adr/0021-mobile-only-links.md).
-                phone_page(&format!("{}/{slug}", ready.config.server.link_base()))
+                crate::phone::phone_page(&format!("{}/{slug}", ready.config.server.link_base()))
             } else if preview {
                 // The preview shows where the link goes and counts nothing;
                 // a taken-down or blocked link has none (answered above).
@@ -1056,56 +1056,6 @@ pub(crate) fn escape(text: &str) -> String {
         }
     }
     out
-}
-
-/// What a mobile-only link answers anything but a phone or tablet
-/// (docs/adr/0021-mobile-only-links.md): the QR code of the short address
-/// `url`, the address as text, and a line saying to open it on a phone.
-/// Never the destination or the link's title, and no way on from here. The
-/// code is drawn in the page, black on white in light and dark alike so a
-/// camera reads it; the page has no script, loads nothing, is never cached
-/// and sends no referrer, and counts no click.
-pub(crate) fn phone_page(url: &str) -> Response {
-    let code = match crate::qr::inline(url) {
-        Ok(code) => code,
-        Err(err) => return err.into_response(),
-    };
-    let address = escape(url);
-    let page = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
-         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"robots\" content=\"noindex\">\n<title>Open this link on a phone or tablet</title>\n\
-         <style>{style}</style>\n</head>\n<body>\n<main>\n\
-         <h1>Open this link on a phone or tablet</h1>\n\
-         <div class=\"qr\" role=\"img\" aria-label=\"QR code of {address}\">{code}</div>\n\
-         <p class=\"note\">Scan the code with its camera, or type this address into its browser:</p>\n\
-         <p class=\"target\">{address}</p>\n\
-         </main>\n</body>\n</html>\n",
-        style = page_style!(),
-    );
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(
-                    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
-                     form-action 'none'; frame-ancestors 'none'",
-                ),
-            ),
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-        ],
-        page,
-    )
-        .into_response()
 }
 
 /// The preview page (`/{slug}+`, docs/adr/0014-short-link-domain.md): the

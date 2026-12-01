@@ -593,7 +593,7 @@ async fn a_mobile_only_link_keeps_rows_of_phones_only() {
         assert_eq!(answer.header(header::VARY), vary);
         let page = text(&answer);
         assert!(!page.contains("data-t="), "{page}");
-        assert!(!page.contains("<script"), "{page}");
+        assert!(!page.contains(SCRIPT), "{page}");
         assert!(!page.contains("example.com/x"), "{page}");
     }
     // A phone: the brief page, which varies by device like the redirect.

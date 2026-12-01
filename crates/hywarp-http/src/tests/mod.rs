@@ -21,6 +21,7 @@ mod api;
 mod audit;
 mod captcha;
 mod clicks;
+mod dashboard;
 mod edges;
 mod email;
 mod faults;

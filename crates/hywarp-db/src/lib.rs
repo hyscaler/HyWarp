@@ -1342,6 +1342,8 @@ pub use links::{
     WorkspaceRole,
 };
 
+mod summary;
+pub use summary::TopLink;
 mod tags;
 pub use tags::{Tag, TagVersion};
 mod visits;
