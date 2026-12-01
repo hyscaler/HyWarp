@@ -885,20 +885,21 @@ fn detailed_analytics_settings() {
     assert_eq!(on.retention_days, 3650);
     // A relative path starts at the installation folder.
     assert_eq!(on.geoip_database, Some(dir.path().join("data/city.mmdb")));
+    // An absolute path is used as it is. Built from another folder, since
+    // "/srv/..." is not absolute on Windows, which wants a drive.
+    let elsewhere = home();
+    let file = elsewhere.path().join("city.mmdb");
     let absolute = analytics_env(
         dir.path(),
         &[
             ("ANALYTICS_DETAILED", "true"),
             ("ANALYTICS_RETENTION_DAYS", "1"),
-            ("GEOIP_DATABASE", "/srv/geo/city.mmdb"),
+            ("GEOIP_DATABASE", file.to_str().unwrap()),
         ],
     )
     .unwrap();
     assert_eq!(absolute.retention_days, 1);
-    assert_eq!(
-        absolute.geoip_database,
-        Some(PathBuf::from("/srv/geo/city.mmdb"))
-    );
+    assert_eq!(absolute.geoip_database, Some(file));
 }
 
 #[test]
