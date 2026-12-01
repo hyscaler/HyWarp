@@ -37,6 +37,11 @@ const PHRASES: Record<string, Phrase> = {
   'link.deleted': (detail) => `deleted the link ${detail ?? ''}`.trim(),
   'link.restored': (detail) => `restored the link ${detail ?? ''}`.trim(),
   'link.imported': (detail) => `imported ${detail ?? 'links'}`,
+  'organization.link_defaults_changed': () => 'changed the link defaults',
+  'org_token.created': (detail) =>
+    `created the API token ${detail ?? ''}`.trim(),
+  'org_token.revoked': (detail) =>
+    `revoked the API token ${detail ?? ''}`.trim(),
   'tag.created': (detail) => `created the tag ${detail ?? ''}`.trim(),
   'tag.updated': (detail) =>
     detail ? `renamed a tag to ${detail}` : 'renamed a tag',
@@ -53,11 +58,13 @@ export function describeActivity(
     : event.action
 }
 
-/** Who did it: their email then, or the server itself. */
+/** Who did it: an API token by its name, a person by email, or else `fallback`. */
 export function activityActor(
-  event: Pick<Activity, 'created_by_email'>
+  event: { created_by_email: string | null; token_name?: string | null },
+  fallback = 'The server'
 ): string {
-  return event.created_by_email ?? 'The server'
+  if (event.token_name) return `${event.token_name} (API token)`
+  return event.created_by_email ?? fallback
 }
 
 /** How an invitation's last send went, in a word or two. */

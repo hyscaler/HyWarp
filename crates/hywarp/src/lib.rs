@@ -901,6 +901,7 @@ async fn reset(
     let event = hywarp_db::NewEvent {
         at: change.at,
         actor: None,
+        token: None,
         action: "password.reset",
         target: Some(&email),
         ip: None,
@@ -961,6 +962,7 @@ async fn erase(db: &Db, address: IpAddr) -> Result<String, String> {
         ip: None,
         workspace_id: None,
         detail: None,
+        token: None,
     };
     if let Err(err) = db.record_event(&event).await {
         tracing::warn!(%err, "audit event not recorded");

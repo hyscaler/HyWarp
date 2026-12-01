@@ -21,6 +21,37 @@ export function fromLocalInput(value: string): number | null {
   return Number.isNaN(millis) ? null : Math.floor(millis / 1000)
 }
 
+/** The steps a relative time is told in, each with its length in seconds. */
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 86_400],
+  ['month', 30 * 86_400],
+  ['week', 7 * 86_400],
+  ['day', 86_400],
+  ['hour', 3_600],
+  ['minute', 60],
+]
+
+/**
+ * How long ago (or how soon) `seconds` is from `now`, both Unix seconds, in
+ * the largest whole unit: "3 hours ago", "in 2 days", "yesterday". Under a
+ * minute reads as "now"; `null` reads as "Never".
+ */
+export function relativeTime(
+  seconds: number | null | undefined,
+  now: number,
+  locale?: string
+): string {
+  if (seconds === null || seconds === undefined) return 'Never'
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  const diff = seconds - now
+  for (const [unit, length] of RELATIVE_UNITS) {
+    if (Math.abs(diff) >= length) {
+      return format.format(Math.trunc(diff / length), unit)
+    }
+  }
+  return format.format(0, 'second')
+}
+
 /** Formats Unix seconds for display; `null` reads as "Never". */
 export function formatTimestamp(
   seconds: number | null | undefined,

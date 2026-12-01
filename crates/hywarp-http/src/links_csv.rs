@@ -19,8 +19,8 @@ use hywarp_links::Blocklist;
 use hywarp_links::csv::{self, CsvError, Record};
 use serde_json::{Value, json};
 
-use crate::links::{self, Checked, NOT_IN_FUTURE, SLUG_TAKEN};
-use crate::{ApiError, App, Authed};
+use crate::links::{self, Checked, NOT_IN_FUTURE, SLUG_TAKEN, SLUGS_FOR_ADMINS};
+use crate::{Actor, ApiError, App};
 
 /// Largest file an import takes, in bytes.
 pub(crate) const BODY_MAX: usize = 1024 * 1024;
@@ -54,7 +54,7 @@ const COLUMNS: [&str; 9] = [
 /// with `'`.
 pub(crate) async fn export(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
 ) -> Result<Response, ApiError> {
     links::role_in(&authed, workspace_id).await?;
@@ -97,7 +97,8 @@ pub(crate) async fn export(
     }
     // Computed outside the macro, which skips its fields when nothing logs.
     let count = found.len();
-    tracing::info!(by = authed.user.id, workspace_id, count, "links exported");
+    let by = authed.id();
+    tracing::info!(by, workspace_id, count, "links exported");
     Ok((
         [
             (
@@ -245,14 +246,15 @@ struct Row {
     title: String,
     expires_at: Option<i64>,
     disabled: bool,
-    mobile_only: bool,
+    /// `None` for an empty cell, or a file without the column.
+    mobile_only: Option<bool>,
     tags: Vec<String>,
 }
 
 /// Checks one data row by the rules of creating a link; its problems go
 /// to `problems`.
 fn check_row(
-    authed: &Authed,
+    authed: &Actor,
     blocklist: &Blocklist,
     columns: &HashMap<&'static str, usize>,
     width: usize,
@@ -319,7 +321,9 @@ fn check_row(
         })
     };
     let disabled = yes("disabled");
-    let mobile_only = yes("mobile_only");
+    let mobile_only = cell("mobile_only")
+        .filter(|text| !text.trim().is_empty())
+        .map(|_| yes("mobile_only"));
     let names = csv::cell_tags(cell("tags").unwrap_or_default());
     let tags = hywarp_links::check_tags(&names).unwrap_or_else(|message| {
         problems.push(Problem::new(row, Some("tags"), message));
@@ -357,7 +361,7 @@ fn fresh(app: &App, used: &mut HashSet<String>) -> Result<String, ApiError> {
 /// of a CSV file, or none. Not for viewers.
 pub(crate) async fn import(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Upload(body): Upload,
 ) -> Result<Response, ApiError> {
@@ -393,6 +397,8 @@ pub(crate) async fn import(
         return Ok(refused(&problems));
     }
     let blocklist = crate::abuse::blocklist(&app, &authed.ready).await?;
+    let defaults = links::defaults_of(&authed, workspace_id).await?;
+    let choose_slugs = links::may_choose_slug(role, &defaults).is_ok();
     let mut rows = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for record in records {
@@ -406,6 +412,9 @@ pub(crate) async fn import(
         ) else {
             continue;
         };
+        if row.slug.is_some() && !choose_slugs {
+            problems.push(Problem::new(row.row, Some("slug"), SLUGS_FOR_ADMINS));
+        }
         if let Some(slug) = &row.slug {
             match seen.get(slug) {
                 Some(first) => problems.push(Problem::new(
@@ -427,7 +436,7 @@ pub(crate) async fn import(
         return Ok(rejected("The file has no links.", &[]));
     }
 
-    let key = format!("link:{}", authed.user.id);
+    let key = format!("link:{}", authed.id());
     {
         let max = authed.ready.config.link_create_per_hour;
         let mut limiter = app.inner.link_limiter.lock().await;
@@ -445,6 +454,9 @@ pub(crate) async fn import(
         }
     }
 
+    // An empty cell takes the organization's default, as a field left out
+    // of a create does (docs/adr/0025-link-defaults.md).
+    let default_expiry = defaults.expiry_days.map(|days| authed.now + days * 86_400);
     let mut used: HashSet<String> = rows.iter().filter_map(|row| row.slug.clone()).collect();
     let mut slugs = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -463,9 +475,9 @@ pub(crate) async fn import(
                 slug,
                 target_url: &row.target_url,
                 title: &row.title,
-                expires_at: row.expires_at,
+                expires_at: row.expires_at.or(default_expiry),
                 disabled_at: row.disabled.then_some(authed.now),
-                mobile_only: row.mobile_only,
+                mobile_only: row.mobile_only.unwrap_or(defaults.mobile_only),
                 tags: &row.tags,
                 change: authed.change(),
             })
@@ -509,7 +521,7 @@ pub(crate) async fn import(
 
 /// The answer to an import that created `count` links, recorded as one
 /// audit event.
-async fn imported_answer(authed: &Authed, workspace_id: i64, count: usize) -> Response {
+async fn imported_answer(authed: &Actor, workspace_id: i64, count: usize) -> Response {
     let target = format!("workspace:{workspace_id}:links:{count}");
     let detail = format!("{count} links");
     let scope = crate::audit::Scope {
@@ -517,6 +529,7 @@ async fn imported_answer(authed: &Authed, workspace_id: i64, count: usize) -> Re
         detail: Some(&detail),
     };
     crate::audit::record_in(authed, scope, "link.imported", &target).await;
-    tracing::info!(by = authed.user.id, workspace_id, count, "links imported");
+    let by = authed.id();
+    tracing::info!(by, workspace_id, count, "links imported");
     (StatusCode::CREATED, Json(json!({ "created": count }))).into_response()
 }

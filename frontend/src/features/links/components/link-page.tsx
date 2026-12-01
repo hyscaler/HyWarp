@@ -39,7 +39,9 @@ export function LinkPage({
                 <ArrowLeft aria-hidden='true' /> All links
               </Link>
             </Button>
-            <h1 className='mt-2 text-2xl font-bold tracking-tight'>{title}</h1>
+            <h1 className='mt-2 text-2xl font-semibold tracking-tight sm:text-3xl'>
+              {title}
+            </h1>
             {description && (
               <p className='break-all text-muted-foreground'>{description}</p>
             )}

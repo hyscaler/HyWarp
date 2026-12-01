@@ -28,6 +28,7 @@ export const queryKeys = {
   ) => ['organizations', id, 'members', { q, page, perPage }] as const,
   organizationInvitations: (id: number, page: number, perPage: number) =>
     ['organizations', id, 'invitations', { page, perPage }] as const,
+  organizationTokens: (id: number) => ['organizations', id, 'tokens'] as const,
   organizationActivity: (id: number, page: number, perPage: number) =>
     ['organizations', id, 'activity', { page, perPage }] as const,
   deletedOrganizations: ['organizations', 'deleted'] as const,
@@ -44,6 +45,9 @@ export const queryKeys = {
     ['links', workspaceId, 'deleted', { page, perPage }] as const,
   /** Under `links`: every write to a link refreshes it. */
   link: (id: number) => ['links', 'one', id] as const,
+  /** Under `links`: a new or deleted link changes the figures. */
+  workspaceSummary: (workspaceId: number, days: number) =>
+    ['links', 'summary', workspaceId, days] as const,
   linkHistory: (id: number) => ['links', 'history', id] as const,
   linkAnalytics: (id: number, range: { from: string; to: string } | null) =>
     ['links', 'analytics', id, range] as const,

@@ -106,6 +106,21 @@ export function percent(part: number, whole: number): number {
   return whole > 0 ? Math.round((part / whole) * 100) : 0
 }
 
+/** How a count compares with the one of the period before it. */
+export type PeriodChange =
+  { kind: 'same' } | { kind: 'new' } | { kind: 'up' | 'down'; percent: number }
+
+/**
+ * `current` against `previous`: up or down by a whole percent, the same, or
+ * new when the period before had nothing to compare with.
+ */
+export function periodChange(current: number, previous: number): PeriodChange {
+  if (current === previous) return { kind: 'same' }
+  if (previous === 0) return { kind: 'new' }
+  const percent = Math.round((Math.abs(current - previous) / previous) * 100)
+  return { kind: current > previous ? 'up' : 'down', percent }
+}
+
 /** A country's name from its ISO 3166-1 code, in the reader's language; the code when it has none. */
 export function countryName(code: string, locale?: string): string {
   try {
@@ -129,20 +144,6 @@ const DEVICE_NAMES: Record<string, string> = {
 /** A device kind as the page writes it. */
 export function deviceName(device: string): string {
   return DEVICE_NAMES[device] ?? device
-}
-
-/** What a click was made with: the device, system and browser that are known, or `Unknown`. */
-export function agentName(click: {
-  device: string
-  system: string
-  browser: string
-}): string {
-  const known = [
-    click.device === 'other' ? '' : deviceName(click.device),
-    click.system === 'Other' ? '' : click.system,
-    click.browser === 'Other' ? '' : click.browser,
-  ].filter(Boolean)
-  return known.length > 0 ? known.join(', ') : 'Unknown'
 }
 
 /** Where a click came from: the city and country, either alone, or nothing. */

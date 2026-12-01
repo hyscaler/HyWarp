@@ -7,6 +7,8 @@ export interface AuditEvent {
   created_at: number
   created_by: number | null
   created_by_email: string | null
+  /** The organization API token that did it, when it was not a person. */
+  token_name: string | null
   action: string
   target: string | null
   ip: string | null

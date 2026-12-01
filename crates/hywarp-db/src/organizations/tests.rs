@@ -95,6 +95,7 @@ async fn organizations() {
                 created_at: NOW,
                 description: String::new(),
                 logo_hash: None,
+                link_defaults: Some(LinkDefaults::default()),
             },
             "{which}"
         );

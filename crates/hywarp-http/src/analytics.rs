@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::links;
-use crate::{ApiError, Authed};
+use crate::{Actor, ApiError};
 
 /// Days answered when no range is asked for.
 const DEFAULT_DAYS: i64 = 30;
@@ -33,6 +33,9 @@ pub(crate) const MAX_DAYS: i64 = 366;
 
 /// Values listed in each breakdown.
 const TOP: i64 = 10;
+
+/// Countries answered for the map: more than there are codes (about 250).
+const COUNTRIES_MAX: i64 = 300;
 
 /// Clicks on a page of the list when none is asked for, and at most.
 const PAGE: i64 = 50;
@@ -99,7 +102,7 @@ pub(crate) fn range(query: &RangeQuery, now: i64) -> Result<(i64, i64), ApiError
 
 /// A link, live or deleted, in a workspace the caller is a member of;
 /// `404` otherwise, also for a site admin.
-async fn member_link(authed: &Authed, id: i64) -> Result<Link, ApiError> {
+async fn member_link(authed: &Actor, id: i64) -> Result<Link, ApiError> {
     let link = authed
         .ready
         .db
@@ -113,7 +116,7 @@ async fn member_link(authed: &Authed, id: i64) -> Result<Link, ApiError> {
 /// [`member_link`] and the range asked for, while detailed analytics are
 /// on; `404` while they are off, when no click rows are shown.
 async fn detailed(
-    authed: &Authed,
+    authed: &Actor,
     id: i64,
     query: &RangeQuery,
 ) -> Result<(Link, VisitRange), ApiError> {
@@ -158,7 +161,7 @@ fn degrees(tenths: i64) -> f64 {
 
 /// What detailed analytics kept of people's clicks in `range`. Countries
 /// and cities are read only while a GeoIP database is in use.
-async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiError> {
+async fn detail_json(authed: &Actor, range: VisitRange) -> Result<Value, ApiError> {
     let db = &authed.ready.db;
     let geo = authed.ready.geo.current().await;
     let location = geo.is_some();
@@ -170,14 +173,18 @@ async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiErr
     let systems = db.visit_shares(Dimension::Os, range, TOP).await?;
     let browsers = db.visit_shares(Dimension::Browser, range, TOP).await?;
     let screens = db.visit_screens(range, TOP).await?;
-    let (countries, cities) = if location {
+    let (all_countries, cities) = if location {
         (
-            db.visit_shares(Dimension::Country, range, TOP).await?,
+            db.visit_shares(Dimension::Country, range, COUNTRIES_MAX)
+                .await?,
             db.visit_cities(range, TOP).await?,
         )
     } else {
         (Vec::new(), Vec::new())
     };
+    // The breakdown lists the first of the same order the map shades all of.
+    let countries = shares_json(&all_countries);
+    let top_countries: Vec<&Value> = countries.iter().take(TOP as usize).collect();
     let screens: Vec<Value> = screens
         .iter()
         .map(|s| json!({ "width": s.width, "height": s.height, "clicks": s.clicks }))
@@ -193,7 +200,8 @@ async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiErr
         "systems": shares_json(&systems),
         "browsers": shares_json(&browsers),
         "screens": screens,
-        "countries": shares_json(&countries),
+        "countries": top_countries,
+        "countries_all": countries,
         "cities": cities,
     }))
 }
@@ -205,7 +213,7 @@ async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiErr
 /// off, else the visitors and breakdowns of people's clicks in the range.
 /// For every member of the link's workspace, viewers too; others `404`.
 pub(crate) async fn summary(
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Response, ApiError> {
@@ -262,7 +270,7 @@ pub(crate) struct ClicksQuery {
 /// the link's workspace; `404` for others and while detailed analytics
 /// are off.
 pub(crate) async fn clicks(
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Query(query): Query<ClicksQuery>,
 ) -> Result<Response, ApiError> {
@@ -289,7 +297,7 @@ pub(crate) async fn clicks(
 /// start with `'`. The export is written to the audit log, in the link's
 /// workspace.
 pub(crate) async fn export(
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Response, ApiError> {
@@ -322,7 +330,8 @@ pub(crate) async fn export(
     links::record(&authed, "link.clicks_exported", &link).await;
     // Computed outside the macro, which skips its fields when nothing logs.
     let count = found.len();
-    tracing::info!(by = authed.user.id, link_id = id, count, "clicks exported");
+    let by = authed.id();
+    tracing::info!(by, link_id = id, count, "clicks exported");
     Ok((
         [
             (

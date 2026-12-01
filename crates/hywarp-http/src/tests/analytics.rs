@@ -604,7 +604,7 @@ async fn a_mobile_only_link_keeps_rows_of_phones_only() {
         assert_eq!(answer.header(header::VARY), vary);
         let page = text(&answer);
         assert!(!page.contains("data-t="), "{page}");
-        assert!(!page.contains("<script"), "{page}");
+        assert!(!page.contains(SCRIPT), "{page}");
         assert!(!page.contains("example.com/x"), "{page}");
     }
     // A phone: the brief page, which varies by device like the redirect.
@@ -699,6 +699,7 @@ async fn counts_visitors_devices_and_places(world: &World) {
                 {"width": 390, "height": 844, "clicks": 1},
             ],
             "countries": [{"name": "IN", "clicks": 2}, {"name": "DE", "clicks": 1}],
+            "countries_all": [{"name": "IN", "clicks": 2}, {"name": "DE", "clicks": 1}],
             // Where a city is, to a tenth of a degree, when its record
             // said; never for a single click below.
             "cities": [
@@ -801,6 +802,42 @@ async fn without_a_geoip_database_no_place_is_kept_or_shown() {
     assert_eq!(json["detail"]["visitors"], 1);
     assert_eq!(json["detail"]["countries"], json!([]));
     assert_eq!(json["detail"]["cities"], json!([]));
+}
+
+#[tokio::test]
+async fn the_map_gets_every_country_and_the_list_ten() {
+    let (world, mut ada, id) = launched(&WITH_PLACES).await;
+    // Twelve countries, the first with the most clicks.
+    world
+        .t
+        .db
+        .execute_raw_for_tests(
+            "INSERT INTO link_visits (link_id, clicked_at, day, ip, country) \
+             SELECT (SELECT MAX(id) FROM links), 1700000000, 19675, '', code FROM \
+             (SELECT 'AA' AS code UNION ALL SELECT 'AA' UNION ALL SELECT 'AB' \
+             UNION ALL SELECT 'AC' UNION ALL SELECT 'AD' UNION ALL SELECT 'AE' \
+             UNION ALL SELECT 'AF' UNION ALL SELECT 'AG' UNION ALL SELECT 'AH' \
+             UNION ALL SELECT 'AI' UNION ALL SELECT 'AJ' UNION ALL SELECT 'AK' \
+             UNION ALL SELECT 'AL') AS codes",
+        )
+        .await;
+    let detail = get(&mut ada, id, "analytics?from=2023-11-14&to=2023-11-14")
+        .await
+        .json()["detail"]
+        .clone();
+    let names = |field: &str| -> Vec<String> {
+        detail[field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|share| share["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let all = names("countries_all");
+    assert_eq!(all.len(), 12, "{all:?}");
+    assert_eq!(all[0], "AA");
+    assert_eq!(detail["countries_all"][0]["clicks"], 2);
+    assert_eq!(names("countries"), all[..10]);
 }
 
 #[tokio::test]
@@ -1207,6 +1244,15 @@ async fn nobody_is_answered_an_address_or_a_user_agent(world: &World) {
             for never in NEVER_ANSWERED {
                 assert!(!body.contains(never), "{role} {what} has {never}: {body}");
             }
+        }
+        // The workspace's dashboard counts its visitors from them too.
+        let path = format!("/api/v1/workspaces/{org}/summary");
+        let answer = client.call(Method::GET, &path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{role} summary");
+        let body = text(&answer);
+        assert!(body.contains("\"visitors\":3"), "{role}: {body}");
+        for never in NEVER_ANSWERED {
+            assert!(!body.contains(never), "{role} summary has {never}: {body}");
         }
     }
     // A site admin without membership gets nothing at all.

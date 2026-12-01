@@ -16,7 +16,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hywarp_config::PublicUrl;
 use hywarp_db::{
-    DayClicks, DbError, Link, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace, WorkspaceRole,
+    DayClicks, DbError, Link, LinkDefaults, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace,
+    WorkspaceRole,
 };
 use hywarp_links::Blocklist;
 use hywarp_setup::FieldErrors;
@@ -31,7 +32,16 @@ use serde_json::{Value, json};
 
 use crate::click_queue::{Detail, Pending};
 use crate::users::Page;
-use crate::{ApiError, App, Authed, Body, Ready};
+use crate::{Actor, ApiError, App, Authed, Body, Ready};
+
+/// Longest default expiry of an organization, in days
+/// (docs/adr/0025-link-defaults.md).
+pub(crate) const EXPIRY_DAYS_MAX: i64 = 3650;
+
+/// What a Member who sends a slug is told when their organization lets
+/// only Admins and Owners choose slugs.
+pub(crate) const SLUGS_FOR_ADMINS: &str =
+    "Your organization lets only admins and owners choose slugs. Leave the slug empty to get one.";
 
 /// Longest title, in characters.
 const TITLE_MAX: usize = 200;
@@ -53,6 +63,11 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
             .logo_hash
             .as_deref()
             .map(|hash| crate::organizations::logo_path(workspace.id, hash)),
+        "link_defaults": workspace.link_defaults.map(|defaults| json!({
+            "expiry_days": defaults.expiry_days,
+            "mobile_only": defaults.mobile_only,
+            "members_custom_slugs": defaults.members_custom_slugs,
+        })),
     })
 }
 
@@ -62,7 +77,7 @@ pub(crate) fn workspace_json(workspace: &Workspace) -> Value {
 /// (docs/adr/0016-abuse-controls.md). Its status is `blocked` while
 /// `blocklist` blocks its target.
 fn link_json(
-    authed: &Authed,
+    authed: &Actor,
     role: WorkspaceRole,
     blocklist: &Blocklist,
     link: &Link,
@@ -78,7 +93,7 @@ fn link_json(
     );
     let takedown = link.taken_down_at.map(|at| {
         let reason = role
-            .can_change(link.created_by, authed.user.id)
+            .can_change(link.created_by, authed.id())
             .then_some(link.takedown_reason.as_deref())
             .flatten();
         json!({ "taken_down_at": at, "reason": reason })
@@ -109,7 +124,7 @@ fn link_json(
 /// A link as JSON with the names of its tags.
 async fn tagged_json(
     app: &App,
-    authed: &Authed,
+    authed: &Actor,
     role: WorkspaceRole,
     link: &Link,
 ) -> Result<Value, ApiError> {
@@ -138,7 +153,7 @@ fn version_json(version: &LinkVersion) -> Value {
 /// by their IDs so a link written meanwhile cannot shift them.
 async fn page_json(
     app: &App,
-    authed: &Authed,
+    authed: &Actor,
     (workspace_id, role): (i64, WorkspaceRole),
     (links, total): (Vec<Link>, i64),
     (number, per_page): (i64, i64),
@@ -163,19 +178,14 @@ async fn page_json(
 }
 
 /// The caller's role in a workspace; `404` when they are not a member.
-pub(crate) async fn role_in(authed: &Authed, workspace_id: i64) -> Result<WorkspaceRole, ApiError> {
-    authed
-        .ready
-        .db
-        .workspace_role(workspace_id, authed.user.id)
-        .await?
-        .ok_or_else(ApiError::not_found)
+pub(crate) async fn role_in(authed: &Actor, workspace_id: i64) -> Result<WorkspaceRole, ApiError> {
+    authed.role_in(workspace_id).await
 }
 
 /// A link and the caller's role in its workspace; `404` when there is no
 /// such link, or it is in a workspace they are not a member of, or its
 /// state is not `deleted`.
-async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Link, WorkspaceRole), ApiError> {
+async fn find(authed: &Actor, id: i64, deleted: bool) -> Result<(Link, WorkspaceRole), ApiError> {
     let link = authed
         .ready
         .db
@@ -188,8 +198,8 @@ async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Link, Workspac
 }
 
 /// `403` unless the caller may change `link` in `role`.
-fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), ApiError> {
-    if role.can_change(link.created_by, authed.user.id) {
+fn may_change(authed: &Actor, link: &Link, role: WorkspaceRole) -> Result<(), ApiError> {
+    if role.can_change(link.created_by, authed.id()) {
         Ok(())
     } else {
         Err(ApiError::forbidden(
@@ -203,7 +213,7 @@ fn may_change(authed: &Authed, link: &Link, role: WorkspaceRole) -> Result<(), A
 /// statement, so a takedown landing after the checks still holds,
 /// docs/adr/0016-abuse-controls.md); `404` when it was deleted or restored
 /// in the meantime.
-async fn unwritten(authed: &Authed, id: i64) -> ApiError {
+async fn unwritten(authed: &Actor, id: i64) -> ApiError {
     match authed.ready.db.link(id).await {
         Ok(Some(link)) if link.taken_down_at.is_some() => ApiError::conflict(
             "A site admin took this link down. It cannot be changed until the takedown is lifted.",
@@ -212,7 +222,7 @@ async fn unwritten(authed: &Authed, id: i64) -> ApiError {
     }
 }
 
-pub(crate) async fn record(authed: &Authed, action: &str, link: &Link) {
+pub(crate) async fn record(authed: &Actor, action: &str, link: &Link) {
     let target = format!("link:{}", link.id);
     let scope = crate::audit::Scope {
         workspace_id: link.workspace_id,
@@ -304,7 +314,7 @@ pub(crate) struct ListQuery {
 /// the tag of that name, without regard to case.
 pub(crate) async fn list(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
@@ -340,7 +350,7 @@ pub(crate) async fn list(
 /// and owners of the workspace.
 pub(crate) async fn deleted(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Query(page): Query<Page>,
 ) -> Result<Response, ApiError> {
@@ -381,7 +391,7 @@ fn check_tags(tags: &[String]) -> Result<Vec<String>, ApiError> {
 
 /// Records the creation of the tags a link write made, as that write
 /// reported them.
-async fn record_new_tags(authed: &Authed, created: &[i64]) {
+async fn record_new_tags(authed: &Actor, created: &[i64]) {
     for &id in created {
         crate::tags::record(authed, "tag.created", id).await;
     }
@@ -396,12 +406,42 @@ fn check_expiry(expires_at: i64, now: i64) -> Result<(), ApiError> {
     }
 }
 
+/// `403` unless `role` may choose a link's slug in a workspace with
+/// `defaults`: Admins and Owners always, Members when the organization
+/// lets them (docs/adr/0025-link-defaults.md).
+pub(crate) fn may_choose_slug(
+    role: WorkspaceRole,
+    defaults: &LinkDefaults,
+) -> Result<(), ApiError> {
+    if role.can_change_any() || defaults.members_custom_slugs {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(SLUGS_FOR_ADMINS))
+    }
+}
+
+/// The link defaults of a workspace: a personal workspace's are those of
+/// a new organization, which change nothing.
+pub(crate) async fn defaults_of(
+    authed: &Actor,
+    workspace_id: i64,
+) -> Result<LinkDefaults, ApiError> {
+    authed
+        .ready
+        .db
+        .link_defaults(workspace_id)
+        .await
+        .map(Option::unwrap_or_default)
+        .map_err(ApiError::from)
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Create {
     target_url: String,
     slug: Option<String>,
     title: Option<String>,
-    expires_at: Option<i64>,
+    #[serde(default, deserialize_with = "nullable")]
+    expires_at: Option<Option<i64>>,
     disabled: Option<bool>,
     mobile_only: Option<bool>,
     tags: Option<Vec<String>>,
@@ -409,10 +449,13 @@ pub(crate) struct Create {
 
 /// `POST /api/v1/workspaces/{id}/links`: a new link, with the slug sent or
 /// a generated one, and its tags by name: the ones the workspace does not
-/// have yet are created. Not for viewers.
+/// have yet are created. Not for viewers. An expiry or mobile-only flag
+/// left out takes the organization's default; a Member's slug is refused
+/// when the organization keeps slugs to Admins and Owners
+/// (docs/adr/0025-link-defaults.md).
 pub(crate) async fn create(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Body(body): Body<Create>,
 ) -> Result<Response, ApiError> {
@@ -431,13 +474,21 @@ pub(crate) async fn create(
         Some(&body.target_url),
         body.title.as_deref(),
     )?;
+    let defaults = defaults_of(&authed, workspace_id).await?;
+    if slug.is_some() {
+        may_choose_slug(role, &defaults)?;
+    }
     let target_url = target_url.unwrap_or_default();
     let title = title.unwrap_or_default();
     let tags = check_tags(body.tags.as_deref().unwrap_or_default())?;
-    if let Some(expires_at) = body.expires_at {
+    let expires_at = match body.expires_at {
+        Some(sent) => sent,
+        None => defaults.expiry_days.map(|days| authed.now + days * 86_400),
+    };
+    if let Some(expires_at) = body.expires_at.flatten() {
         check_expiry(expires_at, authed.now)?;
     }
-    let key = format!("link:{}", authed.user.id);
+    let key = format!("link:{}", authed.id());
     {
         let mut limiter = app.inner.link_limiter.lock().await;
         limiter
@@ -448,20 +499,16 @@ pub(crate) async fn create(
     let fresh = Fresh {
         target_url: &target_url,
         title: &title,
-        expires_at: body.expires_at,
+        expires_at,
         disabled: body.disabled == Some(true),
-        mobile_only: body.mobile_only == Some(true),
+        mobile_only: body.mobile_only.unwrap_or(defaults.mobile_only),
         tags: &tags,
     };
     let (link, created) = insert(&app, &authed, workspace_id, slug, &fresh).await?;
     record(&authed, "link.created", &link).await;
     record_new_tags(&authed, &created).await;
-    tracing::info!(
-        by = authed.user.id,
-        link_id = link.id,
-        workspace_id,
-        "link created"
-    );
+    let by = authed.id();
+    tracing::info!(by, link_id = link.id, workspace_id, "link created");
     Ok((
         StatusCode::CREATED,
         Json(tagged_json(&app, &authed, role, &link).await?),
@@ -483,7 +530,7 @@ struct Fresh<'a> {
 /// link and the IDs of the tags it created.
 async fn insert(
     app: &App,
-    authed: &Authed,
+    authed: &Actor,
     workspace_id: i64,
     slug: Option<String>,
     fresh: &Fresh<'_>,
@@ -523,7 +570,7 @@ async fn insert(
 /// `GET /api/v1/links/{id}`: a live link, for every member.
 pub(crate) async fn get_one(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
     let (link, role) = find(&authed, id, false).await?;
@@ -550,7 +597,7 @@ pub(crate) struct Update {
 /// workspace does not have yet are created, and leaving it out keeps them.
 pub(crate) async fn update(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Body(body): Body<Update>,
 ) -> Result<Response, ApiError> {
@@ -567,6 +614,9 @@ pub(crate) async fn update(
         body.target_url.as_deref(),
         body.title.as_deref(),
     )?;
+    if slug.as_ref().is_some_and(|slug| *slug != link.slug) {
+        may_choose_slug(role, &defaults_of(&authed, link.workspace_id).await?)?;
+    }
     let tags = body.tags.as_deref().map(check_tags).transpose()?;
     if let Some(expires_at) = body.expires_at.flatten()
         && link.expires_at != Some(expires_at)
@@ -591,7 +641,8 @@ pub(crate) async fn update(
         Ok(Some((link, created))) => {
             record(&authed, "link.updated", &link).await;
             record_new_tags(&authed, &created).await;
-            tracing::info!(by = authed.user.id, link_id = id, "link updated");
+            let by = authed.id();
+            tracing::info!(by, link_id = id, "link updated");
             Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
         Ok(None) => Err(unwritten(&authed, id).await),
@@ -602,14 +653,15 @@ pub(crate) async fn update(
 
 /// `DELETE /api/v1/links/{id}`: a soft delete, by its creator, or an admin
 /// or owner. The slug is free again until the link is restored.
-pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn delete(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (link, role) = find(&authed, id, false).await?;
     may_change(&authed, &link, role)?;
     if !authed.ready.db.delete_link(id, &authed.change()).await? {
         return Err(unwritten(&authed, id).await);
     }
     record(&authed, "link.deleted", &link).await;
-    tracing::info!(by = authed.user.id, link_id = id, "link deleted");
+    let by = authed.id();
+    tracing::info!(by, link_id = id, "link deleted");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -617,7 +669,7 @@ pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Respon
 /// owner.
 pub(crate) async fn restore(
     State(app): State<App>,
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
     let (link, role) = find(&authed, id, true).await?;
@@ -625,7 +677,8 @@ pub(crate) async fn restore(
     match authed.ready.db.restore_link(id, &authed.change()).await {
         Ok(Some(link)) => {
             record(&authed, "link.restored", &link).await;
-            tracing::info!(by = authed.user.id, link_id = id, "link restored");
+            let by = authed.id();
+            tracing::info!(by, link_id = id, "link restored");
             Ok(Json(tagged_json(&app, &authed, role, &link).await?).into_response())
         }
         Ok(None) => Err(unwritten(&authed, id).await),
@@ -638,7 +691,7 @@ pub(crate) async fn restore(
 
 /// `GET /api/v1/links/{id}/history`: every version of a link, live or
 /// deleted, for every member.
-pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn history(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let link = authed
         .ready
         .db
@@ -669,7 +722,7 @@ pub(crate) struct StatsQuery {
 /// for every member: the total, and per UTC day and top referrer hosts
 /// over the last `days` days (30 by default, at most 366), today included.
 pub(crate) async fn stats(
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Query(query): Query<StatsQuery>,
 ) -> Result<Response, ApiError> {
@@ -691,7 +744,7 @@ pub(crate) async fn stats(
 /// A link's counted clicks from day `from` to day `to`, both included:
 /// what [`stats`] answers, and what the analytics page starts from.
 pub(crate) async fn range_stats(
-    authed: &Authed,
+    authed: &Actor,
     link: &Link,
     from: i64,
     to: i64,
@@ -746,7 +799,7 @@ pub(crate) async fn range_stats(
 /// as an SVG image, for every member (viewers too), others `404`. Private to
 /// the browser, and locked down so the image can run nothing if opened on
 /// its own.
-pub(crate) async fn qr(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn qr(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (link, _) = find(&authed, id, false).await?;
     let url = format!("{}/{}", authed.ready.config.server.link_base(), link.slug);
     crate::qr::response(&url)
@@ -809,7 +862,7 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
                 // short address, for the redirect and the preview alike:
                 // no destination, no click
                 // (docs/adr/0021-mobile-only-links.md).
-                phone_page(&format!("{}/{slug}", ready.config.server.link_base()))
+                crate::phone::phone_page(&format!("{}/{slug}", ready.config.server.link_base()))
             } else if preview {
                 // The preview shows where the link goes and counts nothing;
                 // a taken-down or blocked link has none (answered above).
@@ -1056,56 +1109,6 @@ pub(crate) fn escape(text: &str) -> String {
         }
     }
     out
-}
-
-/// What a mobile-only link answers anything but a phone or tablet
-/// (docs/adr/0021-mobile-only-links.md): the QR code of the short address
-/// `url`, the address as text, and a line saying to open it on a phone.
-/// Never the destination or the link's title, and no way on from here. The
-/// code is drawn in the page, black on white in light and dark alike so a
-/// camera reads it; the page has no script, loads nothing, is never cached
-/// and sends no referrer, and counts no click.
-pub(crate) fn phone_page(url: &str) -> Response {
-    let code = match crate::qr::inline(url) {
-        Ok(code) => code,
-        Err(err) => return err.into_response(),
-    };
-    let address = escape(url);
-    let page = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n\
-         <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"robots\" content=\"noindex\">\n<title>Open this link on a phone or tablet</title>\n\
-         <style>{style}</style>\n</head>\n<body>\n<main>\n\
-         <h1>Open this link on a phone or tablet</h1>\n\
-         <div class=\"qr\" role=\"img\" aria-label=\"QR code of {address}\">{code}</div>\n\
-         <p class=\"note\">Scan the code with its camera, or type this address into its browser:</p>\n\
-         <p class=\"target\">{address}</p>\n\
-         </main>\n</body>\n</html>\n",
-        style = page_style!(),
-    );
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(
-                    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
-                     form-action 'none'; frame-ancestors 'none'",
-                ),
-            ),
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-        ],
-        page,
-    )
-        .into_response()
 }
 
 /// The preview page (`/{slug}+`, docs/adr/0014-short-link-domain.md): the

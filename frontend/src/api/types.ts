@@ -110,6 +110,17 @@ export interface Workspace {
   description: string
   /** Where its logo is served to members; null without one. */
   logo: string | null
+  /** What a new link in an organization starts with; null for a personal workspace. */
+  link_defaults: LinkDefaults | null
+}
+
+/** What an organization's admins set for the links created in it. */
+export interface LinkDefaults {
+  /** Days a new link lives; null for links that never expire. */
+  expiry_days: number | null
+  mobile_only: boolean
+  /** Whether Members may choose their own slugs. */
+  members_custom_slugs: boolean
 }
 
 /** An organization the signed-in user owned and deleted. */
@@ -170,6 +181,8 @@ export interface Activity {
   created_at: number
   created_by: number | null
   created_by_email: string | null
+  /** The organization API token that did it, when it was not a person. */
+  token_name: string | null
   action: string
   target: string | null
   /** A few words on the target as it was then, such as an email or a slug. */
@@ -298,16 +311,49 @@ export interface LinkAnalyticsDetail {
   systems: ClickShare[]
   browsers: ClickShare[]
   screens: { width: number; height: number; clicks: number }[]
-  /** By ISO 3166-1 alpha-2 code. */
+  /** The 10 countries with most clicks, by ISO 3166-1 alpha-2 code. */
   countries: ClickShare[]
-  /** `country` is ISO 3166-1 alpha-2; `lat` and `lon` are degrees to one decimal, absent when unknown. */
-  cities: {
-    city: string
-    country: string
+  /** Every country with clicks by people, most first, for the map. */
+  countries_all: ClickShare[]
+  cities: CityShare[]
+}
+
+/** Clicks by people from one city; `lat` and `lon` place it on the map when the server sends them. */
+export interface CityShare {
+  city: string
+  country: string
+  clicks: number
+  lat?: number
+  lon?: number
+}
+
+/** A workspace's dashboard figures over the last days. */
+export interface WorkspaceSummary {
+  workspace_id: number
+  /** Where short links start: the short link host, else the dashboard's. */
+  link_base: string
+  /** Live links. */
+  links: number
+  from: string
+  to: string
+  range_clicks: number
+  range_bots: number
+  /** The same number of days just before `from`. */
+  previous_clicks: number
+  previous_bots: number
+  series: { day: string; clicks: number; bots: number }[]
+  /** Live links with the most clicks in the range, most first. */
+  top_links: {
+    id: number
+    slug: string
+    short_url: string
+    title: string
     clicks: number
-    lat?: number
-    lon?: number
   }[]
+  /** `null` while the installation keeps no row per click. */
+  visitors: number | null
+  /** People's clicks per country; `null` without detailed analytics and a GeoIP database. */
+  countries: ClickShare[] | null
 }
 
 /** A link's analytics over a range of UTC days. */

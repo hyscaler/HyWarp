@@ -9,11 +9,13 @@ import {
   rangeProblem,
   utcToday,
 } from '@/lib/analytics'
+import { cn } from '@/lib/utils'
 import { useLinkAnalytics } from '@/hooks/use-links'
 import { useLinkedWorkspace } from '@/hooks/use-workspace'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { LazyWorldMap } from '@/components/world-map'
 import { AnalyticsBreakdown } from './components/analytics-breakdown'
 import { AnalyticsChart } from './components/analytics-chart'
 import { AnalyticsClicks } from './components/analytics-clicks'
@@ -22,23 +24,72 @@ import { LinkPage } from './components/link-page'
 
 const route = getRouteApi('/_authenticated/links/$id/analytics')
 
-function Figure({
-  label,
-  value,
+type Figure = { label: string; value: number; note?: string }
+
+/** The headline numbers of the range in one frame. */
+function Figures({ items }: { items: Figure[] }) {
+  return (
+    <dl
+      className={cn(
+        'grid grid-cols-2 divide-border rounded-xl border bg-card max-sm:divide-y sm:divide-x',
+        items.length === 4 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+      )}
+    >
+      {items.map((item, index) => (
+        <div
+          key={item.label}
+          className={cn(
+            'p-4 sm:p-5',
+            index === 0 && items.length % 2 === 1 && 'max-sm:col-span-2'
+          )}
+        >
+          <dt className='text-sm text-muted-foreground'>{item.label}</dt>
+          <dd
+            className={cn(
+              'mt-1 font-semibold tabular-nums',
+              index === 0 ? 'text-3xl sm:text-4xl' : 'text-2xl'
+            )}
+          >
+            {item.value.toLocaleString()}
+          </dd>
+          {item.note && (
+            <dd className='mt-0.5 text-xs text-muted-foreground'>
+              {item.note}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** A titled part of the page. */
+function Part({
+  id,
+  title,
   note,
+  action,
+  children,
 }: {
-  label: string
-  value: number
-  note?: string
+  id: string
+  title: string
+  note?: React.ReactNode
+  action?: React.ReactNode
+  children: React.ReactNode
 }) {
   return (
-    <div className='rounded-lg border bg-card p-4'>
-      <dt className='text-sm text-muted-foreground'>{label}</dt>
-      <dd className='mt-1 text-2xl font-semibold tabular-nums'>
-        {value.toLocaleString()}
-      </dd>
-      {note && <dd className='mt-1 text-xs text-muted-foreground'>{note}</dd>}
-    </div>
+    <section aria-labelledby={id} className='grid gap-3'>
+      <div className='flex flex-wrap items-end justify-between gap-2'>
+        <div>
+          <h2 id={id} className='text-lg font-semibold'>
+            {title}
+          </h2>
+          {note && <p className='text-sm text-muted-foreground'>{note}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
   )
 }
 
@@ -68,6 +119,29 @@ export function LinkAnalytics({ id }: { id: number }) {
   const detail = data?.detail ?? null
   const people = data ? data.range_clicks - data.range_bots : 0
 
+  const figures: Figure[] = data
+    ? [
+        {
+          label: 'Clicks in this range',
+          value: data.range_clicks,
+          note: `${data.total.toLocaleString()} since the link was made`,
+        },
+        { label: 'By people', value: people },
+        {
+          label: 'By bots',
+          value: data.range_bots,
+          note: 'Crawlers, link previews and scripts',
+        },
+      ]
+    : []
+  if (detail) {
+    figures.push({
+      label: 'Visitors',
+      value: detail.visitors,
+      note: 'Different addresses and browsers',
+    })
+  }
+
   return (
     <LinkPage
       wide
@@ -95,135 +169,135 @@ export function LinkAnalytics({ id }: { id: number }) {
           {data.deleted && (
             <Badge variant='secondary'>This link is deleted</Badge>
           )}
-          <dl className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
-            <Figure
-              label='Clicks in this range'
-              value={data.range_clicks}
-              note={`${data.total.toLocaleString()} since the link was made`}
-            />
-            <Figure label='By people' value={people} />
-            <Figure
-              label='By bots'
-              value={data.range_bots}
-              note='Crawlers, link previews and scripts'
-            />
-            {detail && (
-              <Figure
-                label='Visitors'
-                value={detail.visitors}
-                note='Different addresses and browsers'
-              />
-            )}
-          </dl>
-
-          <section aria-labelledby='clicks-over-time' className='grid gap-3'>
-            <h2 id='clicks-over-time' className='text-lg font-semibold'>
-              Clicks over time
-            </h2>
-            <AnalyticsChart series={data.series} />
-          </section>
-
-          <div className='grid gap-6 md:grid-cols-2 xl:grid-cols-3'>
-            <AnalyticsBreakdown
-              title='Referrers'
-              empty='No click in this range came from another site.'
-              items={data.referrers.map((referrer) => ({
-                key: referrer.host,
-                label: referrer.host,
-                clicks: referrer.clicks,
-              }))}
-            />
-            {detail && (
-              <>
-                <AnalyticsBreakdown
-                  title='Devices'
-                  items={named(detail.devices, deviceName)}
-                />
-                <AnalyticsBreakdown
-                  title='Operating systems'
-                  items={named(detail.systems, String)}
-                />
-                <AnalyticsBreakdown
-                  title='Browsers'
-                  items={named(detail.browsers, String)}
-                />
-                <AnalyticsBreakdown
-                  title='Screen sizes'
-                  empty='No browser reported its screen in this range.'
-                  items={detail.screens.map((screen) => ({
-                    key: `${screen.width}x${screen.height}`,
-                    label: `${screen.width} × ${screen.height}`,
-                    clicks: screen.clicks,
-                  }))}
-                />
-              </>
-            )}
-            {detail?.location && (
-              <>
-                <AnalyticsBreakdown
-                  title='Countries'
-                  empty='No click in this range has a known country.'
-                  items={named(detail.countries, (code) => countryName(code))}
-                />
-                <AnalyticsBreakdown
-                  title='Cities'
-                  empty='No click in this range has a known city.'
-                  items={detail.cities.map((city) => ({
-                    key: `${city.city}/${city.country}`,
-                    label: city.country
-                      ? `${city.city}, ${countryName(city.country)}`
-                      : city.city,
-                    clicks: city.clicks,
-                  }))}
-                />
-              </>
-            )}
-          </div>
+          <Figures items={figures} />
 
           {detail?.location_pending && (
-            <p className='text-sm text-muted-foreground'>
-              Countries and cities show once the location database has
-              downloaded, usually within minutes of the server starting. Clicks
-              made before then have no place.
-            </p>
+            <Part id='locations' title='Where people clicked'>
+              <p className='rounded-xl border bg-card p-4 text-sm text-muted-foreground sm:p-5'>
+                Countries and cities show once the location database has
+                downloaded, usually within minutes of the server starting.
+                Clicks made before then have no place.
+              </p>
+            </Part>
           )}
-          {detail?.location_attribution === 'db-ip' && (
-            <p className='text-sm text-muted-foreground'>
-              <a
-                href='https://db-ip.com'
-                className='underline underline-offset-4'
-                rel='noreferrer'
-              >
-                IP Geolocation by DB-IP
-              </a>
-            </p>
+          {detail?.location && (
+            <Part
+              id='locations'
+              title='Where people clicked'
+              note='Countries and cities of the clicks by people, from their addresses.'
+            >
+              <div className='grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
+                <LazyWorldMap
+                  countries={detail.countries_all}
+                  cities={detail.cities}
+                  label={`People's clicks per country from ${data.from} to ${data.to}`}
+                />
+                <div className='grid content-start gap-5 rounded-xl border bg-card p-4 sm:p-5'>
+                  <AnalyticsBreakdown
+                    bare
+                    title='Countries'
+                    empty='No click in this range has a known country.'
+                    items={named(detail.countries, (code) => countryName(code))}
+                  />
+                  <AnalyticsBreakdown
+                    bare
+                    title='Cities'
+                    empty='No click in this range has a known city.'
+                    items={detail.cities.map((city) => ({
+                      key: `${city.city}/${city.country}`,
+                      label: city.country
+                        ? `${city.city}, ${countryName(city.country)}`
+                        : city.city,
+                      clicks: city.clicks,
+                    }))}
+                  />
+                </div>
+              </div>
+              {detail.location_attribution === 'db-ip' && (
+                <p className='text-xs text-muted-foreground'>
+                  <a
+                    href='https://db-ip.com'
+                    className='underline underline-offset-4'
+                    rel='noreferrer'
+                  >
+                    IP Geolocation by DB-IP
+                  </a>
+                </p>
+              )}
+            </Part>
           )}
 
-          {detail ? (
-            <section aria-labelledby='recent-clicks' className='grid gap-3'>
-              <div className='flex flex-wrap items-end justify-between gap-2'>
-                <div>
-                  <h2 id='recent-clicks' className='text-lg font-semibold'>
-                    Recent clicks
-                  </h2>
-                  <p className='text-sm text-muted-foreground'>
-                    Single clicks are deleted after {detail.retention_days}{' '}
-                    days. The counts above stay. Visitors' addresses are never
-                    shown.
-                  </p>
+          <Part id='clicks-over-time' title='Clicks over time'>
+            <AnalyticsChart series={data.series} />
+          </Part>
+
+          <Part id='sources' title='Where the clicks came from'>
+            <div
+              className={cn(
+                'grid gap-5',
+                detail && 'lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'
+              )}
+            >
+              <AnalyticsBreakdown
+                title='Referrers'
+                empty='No click in this range came from another site.'
+                items={data.referrers.map((referrer) => ({
+                  key: referrer.host,
+                  label: referrer.host,
+                  clicks: referrer.clicks,
+                }))}
+              />
+              {detail && (
+                <div className='grid gap-x-8 gap-y-5 rounded-xl border bg-card p-4 sm:grid-cols-2 sm:p-5'>
+                  <AnalyticsBreakdown
+                    bare
+                    title='Devices'
+                    items={named(detail.devices, deviceName)}
+                  />
+                  <AnalyticsBreakdown
+                    bare
+                    title='Operating systems'
+                    items={named(detail.systems, String)}
+                  />
+                  <AnalyticsBreakdown
+                    bare
+                    title='Browsers'
+                    items={named(detail.browsers, String)}
+                  />
+                  <AnalyticsBreakdown
+                    bare
+                    title='Screen sizes'
+                    empty='No browser reported its screen in this range.'
+                    items={detail.screens.map((screen) => ({
+                      key: `${screen.width}x${screen.height}`,
+                      label: `${screen.width} × ${screen.height}`,
+                      clicks: screen.clicks,
+                    }))}
+                  />
                 </div>
+              )}
+            </div>
+          </Part>
+
+          {detail ? (
+            <Part
+              id='recent-clicks'
+              title='Recent clicks'
+              note={`Single clicks are deleted after ${detail.retention_days} days. The counts above stay. Visitors' addresses are never shown.`}
+              action={
                 <Button asChild variant='outline'>
                   <a href={linksApi.clicksExportUrl(id, range)} download>
                     <Download aria-hidden='true' /> Export as CSV
                   </a>
                 </Button>
-              </div>
+              }
+            >
               <AnalyticsClicks
                 id={id}
                 range={range}
                 location={detail.location}
               />
-            </section>
+            </Part>
           ) : (
             <Alert role='note'>
               <AlertTitle>Detailed analytics are off</AlertTitle>

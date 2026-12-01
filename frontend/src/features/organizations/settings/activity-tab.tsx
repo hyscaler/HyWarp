@@ -1,20 +1,22 @@
 import { getRouteApi } from '@tanstack/react-router'
 import type { Workspace } from '@/api/types'
 import { activityActor, describeActivity } from '@/lib/activity'
-import { formatTimestamp } from '@/lib/format'
 import { useActivity } from '@/hooks/use-organizations'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 import { Pager } from '../components/pager'
 
 const route = getRouteApi('/_authenticated/organization/')
 const PER_PAGE = 50
+const COLUMNS = 2
 
 /** What happened in the organization, newest first, for admins and owners. */
 export function ActivityTab({ organization }: { organization: Workspace }) {
@@ -26,13 +28,14 @@ export function ActivityTab({ organization }: { organization: Workspace }) {
 
   let note: string | null = null
   if (activity.isPending) note = 'Loading activity...'
-  else if (activity.isError) note = 'The activity could not be loaded.'
-  else if (items.length === 0) note = 'Nothing has happened here yet.'
+  else if (activity.isError) {
+    note = 'The activity could not be loaded. Reload the page to try again.'
+  } else if (items.length === 0) note = 'Nothing has happened here yet.'
 
   return (
-    <section className='flex flex-col gap-3' aria-labelledby='activity-heading'>
+    <section className='flex flex-col gap-4' aria-labelledby='activity-heading'>
       <div>
-        <h2 id='activity-heading' className='text-lg font-semibold'>
+        <h2 id='activity-heading' className='text-base font-semibold'>
           Activity
         </h2>
         <p className='text-sm text-muted-foreground'>
@@ -40,43 +43,32 @@ export function ActivityTab({ organization }: { organization: Workspace }) {
           {organization.name}, newest first. Only admins and owners see this.
         </p>
       </div>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>When</TableHead>
-              <TableHead>Who</TableHead>
-              <TableHead>What</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {note && (
-              <TableRow>
-                <TableCell
-                  colSpan={3}
-                  className='h-16 text-center text-muted-foreground'
-                >
-                  {note}
-                </TableCell>
-              </TableRow>
-            )}
-            {items.map((event) => (
-              <TableRow key={event.id}>
-                <TableCell className='text-nowrap'>
-                  {formatTimestamp(event.created_at)}
-                </TableCell>
-                <TableCell>{activityActor(event)}</TableCell>
-                <TableCell className='min-w-48 wrap-anywhere'>
+      <ListTable caption={`Activity in ${organization.name}`}>
+        <ListHeader>
+          <ListHead>What happened</ListHead>
+          <ListHead className='text-end'>When</ListHead>
+        </ListHeader>
+        <ListBody>
+          {note && <ListMessage columns={COLUMNS}>{note}</ListMessage>}
+          {items.map((event) => (
+            <ListRow key={event.id}>
+              <ListCell kind='primary' className='wrap-anywhere'>
+                <span className='font-medium'>{activityActor(event)}</span>{' '}
+                <span className='text-muted-foreground'>
                   {describeActivity(event)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+                </span>
+              </ListCell>
+              <ListCell kind='actions' className='text-sm'>
+                <RelativeTime seconds={event.created_at} />
+              </ListCell>
+            </ListRow>
+          ))}
+        </ListBody>
+      </ListTable>
       {activity.data && (
         <Pager
           label='Activity'
+          noun={['event', 'events']}
           page={page}
           total={activity.data.total}
           perPage={activity.data.per_page}

@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { ShieldBan } from 'lucide-react'
+import { MoreHorizontal, ShieldBan } from 'lucide-react'
 import { toast } from 'sonner'
 import type { BlockedHost } from '@/api/abuse'
 import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { matchesQuery } from '@/lib/search'
 import {
   useBlockedHostHistory,
   useBlockedHosts,
@@ -20,6 +21,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
   Table,
   TableBody,
   TableCell,
@@ -30,6 +38,18 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/layout/page-header'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { ListToolbar, SearchField } from '@/components/list/list-toolbar'
+import { RelativeTime } from '@/components/relative-time'
 import { BlockHostDialog } from './components/block-host-dialog'
 
 type DialogState =
@@ -38,80 +58,126 @@ type DialogState =
   | { kind: 'history'; host: BlockedHost }
   | null
 
+const COLUMNS = 4
+
 /** Hosts no link may point at, for site admins (ADR 0016). */
 export function BlockedHosts() {
   const { data, isPending, isError } = useBlockedHosts()
   const [dialog, setDialog] = useState<DialogState>(null)
+  const [query, setQuery] = useState('')
   const close = () => setDialog(null)
+  const all = data?.items ?? []
+  const items = all.filter((host) =>
+    matchesQuery(query, host.pattern, host.reason)
+  )
 
   let body: React.ReactNode
   if (isPending) {
-    body = <MessageRow>Loading blocked hosts...</MessageRow>
+    body = <ListMessage columns={COLUMNS}>Loading blocked hosts...</ListMessage>
   } else if (isError) {
-    body = <MessageRow>The blocked hosts could not be loaded.</MessageRow>
-  } else if (data.items.length === 0) {
-    body = <MessageRow>No host is blocked.</MessageRow>
+    body = (
+      <ListMessage columns={COLUMNS}>
+        The blocked hosts could not be loaded. Reload the page to try again.
+      </ListMessage>
+    )
+  } else if (all.length === 0) {
+    body = (
+      <ListMessage columns={COLUMNS}>
+        No host is blocked. Block one to stop links from pointing at it.
+      </ListMessage>
+    )
+  } else if (items.length === 0) {
+    body = (
+      <ListMessage columns={COLUMNS}>
+        No blocked host or reason contains &ldquo;{query.trim()}&rdquo;.
+      </ListMessage>
+    )
   } else {
-    body = data.items.map((host) => (
-      <TableRow key={host.id}>
-        <TableCell className='font-mono font-medium'>{host.pattern}</TableCell>
-        <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
-          {host.reason}
-        </TableCell>
-        <TableCell className='text-nowrap'>
-          {formatTimestamp(host.created_at)}
-        </TableCell>
-        <TableCell className='sticky-end text-end text-nowrap'>
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={() => setDialog({ kind: 'history', host })}
-          >
-            History
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setDialog({ kind: 'remove', host })}
-          >
-            Remove
-          </Button>
-        </TableCell>
-      </TableRow>
+    body = items.map((host) => (
+      <ListRow key={host.id}>
+        <ListCell
+          kind='primary'
+          className='font-mono font-medium wrap-anywhere'
+        >
+          {host.pattern}
+        </ListCell>
+        <ListCell
+          label='Reason'
+          className='wrap-anywhere whitespace-normal md:min-w-48'
+        >
+          {host.reason || (
+            <span className='text-muted-foreground'>None given</span>
+          )}
+        </ListCell>
+        <ListCell label='Blocked'>
+          <RelativeTime seconds={host.created_at} />
+        </ListCell>
+        <ListCell kind='actions'>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-8 pointer-coarse:size-11'
+              >
+                <MoreHorizontal aria-hidden='true' />
+                <span className='sr-only'>Actions for {host.pattern}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              <DropdownMenuItem
+                onClick={() => setDialog({ kind: 'history', host })}
+              >
+                History
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant='destructive'
+                onClick={() => setDialog({ kind: 'remove', host })}
+              >
+                Remove
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ListCell>
+      </ListRow>
     ))
   }
 
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-2'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Blocked hosts</h1>
-            <p className='text-muted-foreground'>
-              A blocked host and its subdomains cannot be a link&apos;s
-              destination. Links to them answer 410 Gone.
-            </p>
-          </div>
-          <Button onClick={() => setDialog({ kind: 'block' })}>
-            <ShieldBan /> Block host
-          </Button>
-        </div>
-        <div className='overflow-x-auto rounded-md border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Host</TableHead>
-                <TableHead>Reason</TableHead>
-                <TableHead>Blocked</TableHead>
-                <TableHead className='sticky-end'>
-                  <span className='sr-only'>Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>{body}</TableBody>
-          </Table>
-        </div>
+      <Main className='flex flex-1 flex-col gap-5 sm:gap-6'>
+        <PageHeader
+          title='Blocked hosts'
+          description="A blocked host and its subdomains cannot be a link's destination. Links to them answer 410 Gone."
+        />
+        <ListToolbar
+          search={
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              label='Search blocked hosts'
+              placeholder='Search hosts and reasons'
+            />
+          }
+          primary={
+            <Button onClick={() => setDialog({ kind: 'block' })}>
+              <ShieldBan aria-hidden='true' /> Block host
+            </Button>
+          }
+        />
+        <ListTable caption='Blocked hosts'>
+          <ListHeader>
+            <ListHead>Host</ListHead>
+            <ListHead>Reason</ListHead>
+            <ListHead>Blocked</ListHead>
+            <ListHead>
+              <span className='sr-only'>Actions</span>
+            </ListHead>
+          </ListHeader>
+          <ListBody>{body}</ListBody>
+        </ListTable>
         <RemovedHosts />
       </Main>
 
@@ -123,16 +189,6 @@ export function BlockedHosts() {
         <HistoryDialog host={dialog.host} onClose={close} />
       )}
     </>
-  )
-}
-
-function MessageRow({ children }: { children: React.ReactNode }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={4} className='h-24 text-center'>
-        {children}
-      </TableCell>
-    </TableRow>
   )
 }
 
@@ -172,51 +228,59 @@ function RemovedHosts() {
   const restore = useRestoreBlockedHost()
   if (!data || data.items.length === 0) return null
   return (
-    <section className='flex flex-col gap-2'>
-      <h2 className='text-lg font-semibold'>Removed</h2>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Host</TableHead>
-              <TableHead>Reason</TableHead>
-              <TableHead>Removed</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.items.map((host) => (
-              <TableRow key={host.id}>
-                <TableCell className='font-mono'>{host.pattern}</TableCell>
-                <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
-                  {host.reason}
-                </TableCell>
-                <TableCell className='text-nowrap'>
-                  {host.deleted_at !== null && formatTimestamp(host.deleted_at)}
-                </TableCell>
-                <TableCell className='sticky-end text-end'>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    disabled={restore.isPending}
-                    onClick={() =>
-                      restore.mutate(host.id, {
-                        onSuccess: () =>
-                          toast.success(`${host.pattern} is blocked again.`),
-                        onError: handleServerError,
-                      })
-                    }
-                  >
-                    Block again
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+    <section
+      className='flex flex-col gap-3 pt-4'
+      aria-labelledby='removed-hosts'
+    >
+      <h2 id='removed-hosts' className='text-base font-semibold'>
+        Removed
+      </h2>
+      <ListTable caption='Removed blocked hosts'>
+        <ListHeader>
+          <ListHead>Host</ListHead>
+          <ListHead>Reason</ListHead>
+          <ListHead>Removed</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>
+          {data.items.map((host) => (
+            <ListRow key={host.id}>
+              <ListCell kind='primary' className='font-mono wrap-anywhere'>
+                {host.pattern}
+              </ListCell>
+              <ListCell
+                label='Reason'
+                className='wrap-anywhere whitespace-normal md:min-w-48'
+              >
+                {host.reason || (
+                  <span className='text-muted-foreground'>None given</span>
+                )}
+              </ListCell>
+              <ListCell label='Removed'>
+                <RelativeTime seconds={host.deleted_at} />
+              </ListCell>
+              <ListCell kind='actions'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={restore.isPending}
+                  onClick={() =>
+                    restore.mutate(host.id, {
+                      onSuccess: () =>
+                        toast.success(`${host.pattern} is blocked again.`),
+                      onError: handleServerError,
+                    })
+                  }
+                >
+                  Block again<span className='sr-only'> {host.pattern}</span>
+                </Button>
+              </ListCell>
+            </ListRow>
+          ))}
+        </ListBody>
+      </ListTable>
     </section>
   )
 }

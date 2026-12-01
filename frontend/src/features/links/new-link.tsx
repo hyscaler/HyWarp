@@ -31,6 +31,7 @@ export function NewLink() {
 
   return (
     <LinkPage
+      wide
       title='New link'
       description='A short link that redirects to any address.'
     >

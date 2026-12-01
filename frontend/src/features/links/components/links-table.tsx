@@ -1,12 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  MoreHorizontal,
-  Smartphone,
-} from 'lucide-react'
+import { MoreHorizontal, Smartphone } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Page, ShortLink, WorkspaceRole } from '@/api/types'
 import { formatTimestamp, previewUrl } from '@/lib/format'
@@ -21,14 +14,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ListPager } from '@/components/list/list-pager'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
+import { CopyButton, ShortLinkText } from '@/components/short-link'
 import { StatusBadge } from './status-badge'
 
 type Props = {
@@ -44,15 +41,22 @@ type Props = {
   onQr: (link: ShortLink) => void
   /** Filters the list by a tag. */
   onTag: (name: string) => void
+  /** Where an empty workspace's first link is made; nothing for viewers. */
+  emptyAction?: React.ReactNode
 }
 
-const COLUMNS = 8
+const COLUMNS = 6
 
-function copy(link: ShortLink, url: string = link.short_url) {
+function copy(url: string) {
   navigator.clipboard.writeText(url).then(
     () => toast.success(`Copied ${url}`),
     () => toast.error('Copying is not allowed here. Select the link instead.')
   )
+}
+
+/** The destination without its scheme, as it reads best in a list. */
+function bare(url: string): string {
+  return url.replace(/^https?:\/\//, '')
 }
 
 export function LinksTable({
@@ -67,24 +71,31 @@ export function LinksTable({
   onHistory,
   onQr,
   onTag,
+  emptyAction,
 }: Props) {
   const me = useCurrentUser()
-  const totalPages = page
-    ? Math.max(1, Math.ceil(page.total / page.per_page))
-    : 1
 
   let body: React.ReactNode
   if (isPending) {
-    body = <MessageRow>Loading links...</MessageRow>
+    body = <ListMessage columns={COLUMNS}>Loading links...</ListMessage>
   } else if (isError || !page) {
-    body = <MessageRow>The links could not be loaded.</MessageRow>
+    body = (
+      <ListMessage columns={COLUMNS}>
+        The links could not be loaded. Reload the page to try again.
+      </ListMessage>
+    )
   } else if (page.items.length === 0) {
     body = (
-      <MessageRow>
-        {searching
-          ? 'No link matches your search.'
-          : 'No links yet. Create the first one.'}
-      </MessageRow>
+      <ListMessage columns={COLUMNS}>
+        {searching ? (
+          'No link matches. Clear the search or the tag to see every link.'
+        ) : (
+          <span className='flex flex-col items-center gap-3'>
+            No links in this workspace yet.
+            {emptyAction}
+          </span>
+        )}
+      </ListMessage>
     )
   } else {
     body = page.items.map((link) => {
@@ -92,110 +103,109 @@ export function LinksTable({
       const changeable =
         canChangeLink(role, link, me?.id) && link.status !== 'taken_down'
       return (
-        <TableRow key={link.id}>
-          <TableCell className='max-w-72 whitespace-normal'>
-            <div className='flex items-center gap-1'>
-              <span className='font-mono font-medium'>{link.slug}</span>
-              <Button
-                variant='ghost'
-                size='icon'
-                className='size-7'
-                onClick={() => copy(link)}
+        <ListRow key={link.id}>
+          <ListCell kind='primary' className='md:w-[40%] md:max-w-0'>
+            <div className='flex min-w-0 items-center gap-1'>
+              <Link
+                to='/links/$id/analytics'
+                params={{ id: String(link.id) }}
+                className='min-w-0 truncate rounded-sm text-[0.9375rem] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring'
+                aria-label={`${link.short_url}, analytics`}
               >
-                <Copy />
-                <span className='sr-only'>Copy {link.short_url}</span>
-              </Button>
+                <ShortLinkText url={link.short_url} />
+              </Link>
+              <CopyButton
+                text={link.short_url}
+                label={`Copy ${link.short_url}`}
+              />
             </div>
             {link.title && (
-              <div className='text-xs text-muted-foreground'>{link.title}</div>
+              <div className='truncate text-sm text-foreground'>
+                {link.title}
+              </div>
             )}
-            {link.mobile_only && (
-              <Badge
-                variant='outline'
-                className='mt-1'
-                title='Phones and tablets are redirected. Other devices see a QR code.'
-              >
-                <Smartphone aria-hidden='true' />
-                Mobile only
-              </Badge>
-            )}
+            <a
+              href={link.target_url}
+              target='_blank'
+              rel='noopener noreferrer'
+              className='block truncate text-xs text-muted-foreground hover:text-foreground hover:underline'
+              title={link.target_url}
+            >
+              {bare(link.target_url)}
+              <span className='sr-only'> (opens in a new tab)</span>
+            </a>
             {link.takedown && (
-              <div className='text-xs wrap-anywhere text-destructive'>
+              <div className='mt-1 text-xs wrap-anywhere whitespace-normal text-destructive'>
                 Disabled by a site admin on{' '}
                 {formatTimestamp(link.takedown.taken_down_at)}
                 {link.takedown.reason && `: ${link.takedown.reason}`}. It
                 answers 410 Gone.
               </div>
             )}
-          </TableCell>
-          <TableCell className='max-w-80'>
-            <a
-              href={link.target_url}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='flex max-w-80 items-center gap-1 truncate text-sm hover:underline'
-              title={link.target_url}
-            >
-              <span className='truncate'>{link.target_url}</span>
-              <ExternalLink className='size-3 shrink-0' />
-            </a>
-          </TableCell>
-          <TableCell>
-            <div className='flex max-w-48 flex-wrap gap-1'>
-              {link.tags.map((name) => (
-                <Badge key={name} variant='outline' className='py-1' asChild>
-                  <button
-                    type='button'
-                    title={`Show only links tagged ${name}`}
-                    onClick={() => onTag(name)}
-                  >
-                    {name}
-                  </button>
+          </ListCell>
+          <ListCell label='Status'>
+            <div className='flex flex-wrap items-center gap-1'>
+              <StatusBadge status={link.status} />
+              {link.mobile_only && (
+                <Badge
+                  variant='outline'
+                  title='Phones and tablets are redirected. Other devices see a QR code.'
+                >
+                  <Smartphone aria-hidden='true' />
+                  Mobile only
                 </Badge>
-              ))}
+              )}
             </div>
-          </TableCell>
-          <TableCell>
-            <StatusBadge status={link.status} />
             {link.expires_at !== null && (
-              <div className='text-xs text-nowrap text-muted-foreground'>
+              <div className='mt-0.5 text-xs text-muted-foreground'>
                 {link.status === 'expired' ? 'Expired ' : 'Expires '}
-                {formatTimestamp(link.expires_at)}
+                <RelativeTime seconds={link.expires_at} />
               </div>
             )}
-          </TableCell>
-          <TableCell className='text-end tabular-nums'>
+          </ListCell>
+          <ListCell label='Tags'>
+            {link.tags.length > 0 ? (
+              <div className='flex max-w-56 flex-wrap gap-1'>
+                {link.tags.map((name) => (
+                  <Badge
+                    key={name}
+                    variant='secondary'
+                    className='font-normal pointer-coarse:min-h-8'
+                    asChild
+                  >
+                    <button
+                      type='button'
+                      title={`Show only links tagged ${name}`}
+                      onClick={() => onTag(name)}
+                    >
+                      {name}
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <span className='text-muted-foreground'>None</span>
+            )}
+          </ListCell>
+          <ListCell label='Clicks' className='tabular-nums md:text-end'>
             {link.clicks.toLocaleString()}
-          </TableCell>
-          <TableCell className='text-nowrap'>
-            {formatTimestamp(link.created_at)}
-          </TableCell>
-          <TableCell className='text-nowrap'>
-            {formatTimestamp(link.updated_at)}
-          </TableCell>
-          <TableCell className='sticky-end text-end'>
+          </ListCell>
+          <ListCell label='Created' className='whitespace-nowrap'>
+            <RelativeTime seconds={link.created_at} />
+          </ListCell>
+          <ListCell kind='actions'>
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant='ghost' size='icon' className='size-8'>
-                  <MoreHorizontal />
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8 pointer-coarse:size-11'
+                >
+                  <MoreHorizontal aria-hidden='true' />
                   <span className='sr-only'>Actions for {link.slug}</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end'>
-                <DropdownMenuItem onClick={() => copy(link)}>
-                  Copy short link
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => copy(link, previewUrl(link.short_url))}
-                >
-                  Copy preview link
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={!changeable}
-                  onClick={() => onEdit(link)}
-                >
-                  Edit
-                </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link
                     to='/links/$id/analytics'
@@ -204,8 +214,19 @@ export function LinksTable({
                     Analytics
                   </Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!changeable}
+                  onClick={() => onEdit(link)}
+                >
+                  Edit
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onQr(link)}>
                   QR code
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => copy(previewUrl(link.short_url))}
+                >
+                  Copy preview link
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onHistory(link)}>
                   History
@@ -220,75 +241,37 @@ export function LinksTable({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </TableCell>
-        </TableRow>
+          </ListCell>
+        </ListRow>
       )
     })
   }
 
   return (
-    <div className='flex flex-1 flex-col gap-4'>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Short link</TableHead>
-              <TableHead>Destination</TableHead>
-              <TableHead>Tags</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className='text-end'>Clicks</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead>Changed</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>{body}</TableBody>
-        </Table>
-      </div>
-      {page && page.total > 0 && (
-        <div className='flex items-center justify-between text-sm'>
-          <span className='text-muted-foreground'>
-            {page.total} {page.total === 1 ? 'link' : 'links'}
-          </span>
-          <div className='flex items-center gap-2'>
-            <span>
-              Page {page.page} of {totalPages}
-            </span>
-            <Button
-              variant='outline'
-              size='icon'
-              className='size-8'
-              disabled={page.page <= 1}
-              onClick={() => onPageChange(page.page - 1)}
-            >
-              <ChevronLeft />
-              <span className='sr-only'>Previous page</span>
-            </Button>
-            <Button
-              variant='outline'
-              size='icon'
-              className='size-8'
-              disabled={page.page >= totalPages}
-              onClick={() => onPageChange(page.page + 1)}
-            >
-              <ChevronRight />
-              <span className='sr-only'>Next page</span>
-            </Button>
-          </div>
-        </div>
+    <div className='flex flex-col gap-3'>
+      <ListTable caption='Links'>
+        <ListHeader>
+          <ListHead>Short link</ListHead>
+          <ListHead>Status</ListHead>
+          <ListHead>Tags</ListHead>
+          <ListHead className='text-end'>Clicks</ListHead>
+          <ListHead>Created</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>{body}</ListBody>
+      </ListTable>
+      {page && (
+        <ListPager
+          label='Links'
+          noun={['link', 'links']}
+          page={page.page}
+          total={page.total}
+          perPage={page.per_page}
+          onPage={onPageChange}
+        />
       )}
     </div>
-  )
-}
-
-function MessageRow({ children }: { children: React.ReactNode }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={COLUMNS} className='h-24 text-center'>
-        {children}
-      </TableCell>
-    </TableRow>
   )
 }

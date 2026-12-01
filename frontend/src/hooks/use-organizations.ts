@@ -8,6 +8,7 @@ import { invitationsApi, organizationsApi } from '@/api/organizations'
 import type {
   CreateOrganizationInput,
   InviteInput,
+  LinkDefaults,
   UpdateOrganizationInput,
   WorkspaceRole,
 } from '@/api/types'
@@ -148,6 +149,13 @@ export function useInvite(id: number) {
 export function useResendInvitation(id: number) {
   return useOrganizationMutation((invitationId: number) =>
     organizationsApi.resendInvitation(id, invitationId)
+  )
+}
+
+/** Saves what a new link in the organization starts with; admins and owners. */
+export function useSetLinkDefaults(id: number) {
+  return useOrganizationMutation((input: LinkDefaults) =>
+    organizationsApi.setLinkDefaults(id, input)
   )
 }
 
