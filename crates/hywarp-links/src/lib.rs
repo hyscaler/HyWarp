@@ -72,11 +72,88 @@ pub const RESERVED: &[&str] = &[
     "workspaces",
 ];
 
+/// What a slug the application keeps for itself is answered with.
+pub const SLUG_RESERVED: &str = "This slug is reserved. Choose another.";
+
 /// Whether the application keeps `slug` for itself.
 pub fn is_reserved(slug: &str) -> bool {
     RESERVED
         .iter()
         .any(|reserved| reserved.eq_ignore_ascii_case(slug))
+}
+
+/// Reserved names the application answers nothing under, kept for an
+/// installation's own pages in its public folder
+/// (docs/adr/0027-public-pages.md): `public/privacy/index.html` answers
+/// `/privacy`. Every other reserved name is the application's.
+pub const PAGE_NAMES: &[&str] = &["about", "docs", "help", "privacy", "static", "terms"];
+
+/// Whether the application answers paths whose first segment is `name`
+/// itself, so a file of the public folder never takes them: every
+/// reserved name but the [`PAGE_NAMES`], without regard to case.
+pub fn is_app_path(name: &str) -> bool {
+    is_reserved(name)
+        && !PAGE_NAMES
+            .iter()
+            .any(|page| page.eq_ignore_ascii_case(name))
+}
+
+/// Longest request path the public folder is asked for, in bytes.
+pub const PUBLIC_PATH_MAX: usize = 1024;
+
+/// Most segments of a request path the public folder is asked for.
+pub const PUBLIC_DEPTH_MAX: usize = 16;
+
+/// Longest name of a file or folder the public folder serves, in bytes.
+pub const PUBLIC_NAME_MAX: usize = 255;
+
+/// Names Windows gives to devices in every folder, whatever follows a dot.
+const DEVICE_NAMES: &[&str] = &["con", "prn", "aux", "nul", "conin$", "conout$"];
+
+/// Whether `name` may name a file or folder served from the public folder:
+/// 1 to [`PUBLIC_NAME_MAX`] ASCII letters, digits, `.`, `-` or `_`, neither
+/// starting nor ending with a dot, and no Windows device name. So no
+/// dotfile, `..`, separator, drive letter, stream name (`:`), short name
+/// (`~`), percent escape or NUL ever reaches the file system.
+pub fn is_public_name(name: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let stem = name.split('.').next().unwrap_or_default();
+    !name.is_empty()
+        && name.len() <= PUBLIC_NAME_MAX
+        && name.chars().all(allowed)
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !is_device(stem)
+}
+
+/// Whether `stem` is a name Windows keeps for a device: `con`, `nul`,
+/// `com1` and the like, in any case.
+fn is_device(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    let numbered = ["com", "lpt"].iter().any(|prefix| {
+        lower
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.len() == 1 && rest.chars().all(|c| c.is_ascii_digit()))
+    });
+    numbered || DEVICE_NAMES.contains(&lower.as_str())
+}
+
+/// A request path as the public folder reads it: its segments, each a
+/// [public name](is_public_name), and whether it ends with `/` (a folder's
+/// `index.html`). `None` for anything else: no segment, an empty one
+/// (`//`), more than [`PUBLIC_DEPTH_MAX`] of them, or more than
+/// [`PUBLIC_PATH_MAX`] bytes. The path is taken as sent, never decoded,
+/// so a percent escape is refused rather than read.
+pub fn public_path(path: &str) -> Option<(Vec<&str>, bool)> {
+    let rest = path
+        .strip_prefix('/')
+        .filter(|_| path.len() <= PUBLIC_PATH_MAX)?;
+    let (body, folder) = rest
+        .strip_suffix('/')
+        .map_or((rest, false), |body| (body, true));
+    let segments: Vec<&str> = body.split('/').collect();
+    (segments.len() <= PUBLIC_DEPTH_MAX && segments.iter().all(|name| is_public_name(name)))
+        .then_some((segments, folder))
 }
 
 /// A slug as typed: 1 to [`SLUG_MAX`] letters, digits, `-` or `_` once
@@ -89,7 +166,7 @@ pub fn check_slug(slug: &str) -> Result<String, String> {
             "Use 1 to {SLUG_MAX} letters, digits, dashes or underscores."
         ))
     } else if is_reserved(slug) {
-        Err("This slug is reserved. Choose another.".into())
+        Err(SLUG_RESERVED.into())
     } else {
         Ok(slug.to_string())
     }
@@ -119,7 +196,7 @@ pub fn check_organization_slug(slug: &str) -> Result<String, String> {
              digits or dashes. Start and end with a letter or digit."
         ))
     } else if is_reserved(&slug) {
-        Err("This slug is reserved. Choose another.".into())
+        Err(SLUG_RESERVED.into())
     } else {
         Ok(slug)
     }
