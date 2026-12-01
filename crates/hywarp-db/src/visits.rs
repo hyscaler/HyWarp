@@ -8,8 +8,10 @@
 //! installation chose. Like the counters of [`crate::Click`] they are
 //! events: no soft delete, no history, no foreign key.
 //!
-//! The address and the user agent are written and counted, never read
-//! back: no query here answers either, so no route can show them.
+//! The address and the user agent are written, never read back: no query
+//! here answers either, so no route can show them. They are blanked once
+//! the installation's identifier period ends, and visitors are counted by
+//! a key of the day (the [`NewVisit::visitor`]) that outlives them.
 
 use crate::{Db, DbError};
 
@@ -50,6 +52,9 @@ pub struct NewVisit<'a> {
     pub lon_tenths: Option<i64>,
     /// SHA-256 of the token the browser reports its screen size with.
     pub screen_token: Option<&'a str>,
+    /// The visitor's key of the day, made of the day's secret, the address
+    /// and the user agent ([`Db::visitor_salt`]); empty when unknown.
+    pub visitor: &'a str,
 }
 
 /// A kept click, as the members of its link's workspace may see it:
@@ -146,9 +151,10 @@ impl Db {
         let day = visit.at.div_euclid(86_400);
         sqlx::query(self.sql(
             "INSERT INTO link_visits (link_id, clicked_at, day, ip, user_agent, device, os, \
-             browser, referrer_host, bot, country, city, lat_tenths, lon_tenths, screen_token) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15 \
-             WHERE (SELECT COUNT(*) FROM link_visits WHERE link_id = $16 AND day = $17) < $18",
+             browser, referrer_host, bot, country, city, lat_tenths, lon_tenths, screen_token, \
+             visitor) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16 \
+             WHERE (SELECT COUNT(*) FROM link_visits WHERE link_id = $17 AND day = $18) < $19",
         ))
         .bind(visit.link_id)
         .bind(visit.at)
@@ -165,6 +171,7 @@ impl Db {
         .bind(visit.lat_tenths)
         .bind(visit.lon_tenths)
         .bind(visit.screen_token)
+        .bind(visit.visitor)
         .bind(visit.link_id)
         .bind(day)
         .bind(MAX_VISITS_PER_DAY)
@@ -209,6 +216,59 @@ impl Db {
             .map_err(DbError::from)
     }
 
+    /// Blanks the address and the user agent of the rows of clicks made
+    /// before `before`, keeping the rows; how many were blanked.
+    pub async fn blank_visit_identifiers_before(&self, before: i64) -> Result<u64, DbError> {
+        sqlx::query(self.sql(
+            "UPDATE link_visits SET ip = '', user_agent = '' \
+             WHERE clicked_at < $1 AND (ip <> '' OR user_agent <> '')",
+        ))
+        .bind(before)
+        .execute(&self.pool)
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(DbError::from)
+    }
+
+    /// The secret of the UTC day `day` that visitor keys are made with:
+    /// the one stored, or else `candidate`, stored now. Of two servers
+    /// storing one at once, one insert fails on the key and both read the
+    /// other's.
+    pub async fn visitor_salt(
+        &self,
+        day: i64,
+        candidate: &str,
+        now: i64,
+    ) -> Result<String, DbError> {
+        // A failed insert is the other server's row, or a fault the read
+        // below meets too.
+        let _ = sqlx::query(self.sql(
+            "INSERT INTO visitor_salts (day, salt, created_at) SELECT $1, $2, $3 \
+             WHERE NOT EXISTS (SELECT 1 FROM visitor_salts WHERE day = $4)",
+        ))
+        .bind(day)
+        .bind(candidate)
+        .bind(now)
+        .bind(day)
+        .execute(&self.pool)
+        .await;
+        sqlx::query_scalar(self.sql("SELECT salt FROM visitor_salts WHERE day = $1"))
+            .bind(day)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(DbError::from)
+    }
+
+    /// Deletes the secrets of the days before `day`; how many.
+    pub async fn delete_visitor_salts_before(&self, day: i64) -> Result<u64, DbError> {
+        sqlx::query(self.sql("DELETE FROM visitor_salts WHERE day < $1"))
+            .bind(day)
+            .execute(&self.pool)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(DbError::from)
+    }
+
     /// Deletes, for good, every click row of one visitor: the rows whose
     /// address is `address` or `mapped`, the same address as a dual-stack
     /// socket writes it. Both are compared as stored; how many rows went.
@@ -222,11 +282,16 @@ impl Db {
             .map_err(DbError::from)
     }
 
-    /// How many different visitors clicked in `range`: the distinct pairs
-    /// of address and user agent among people's clicks.
+    /// How many visitors clicked in `range`, each counted once a day: the
+    /// distinct keys of the day among people's clicks, summed over the
+    /// days. A row kept before visitors had keys counts by its address and
+    /// user agent instead, while it still has them.
     pub async fn visitors(&self, range: VisitRange) -> Result<i64, DbError> {
         sqlx::query_scalar(self.sql(
-            "SELECT COUNT(*) FROM (SELECT DISTINCT ip, user_agent FROM link_visits \
+            "SELECT COUNT(*) FROM (SELECT DISTINCT day, visitor, \
+             CASE WHEN visitor = '' THEN ip ELSE '' END AS ip, \
+             CASE WHEN visitor = '' THEN user_agent ELSE '' END AS user_agent \
+             FROM link_visits \
              WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0) AS visitors",
         ))
         .bind(range.link_id)

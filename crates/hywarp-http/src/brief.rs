@@ -15,6 +15,7 @@ use axum::body::Bytes;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use hywarp_config::ScreenRule;
 use hywarp_db::LinkTarget;
 use hywarp_links::agent;
 use serde::Deserialize;
@@ -71,9 +72,11 @@ fn address(ready: &Ready, req: &Request) -> Option<IpAddr> {
 /// Counts the click of a `GET` and answers it. With detailed analytics
 /// off this is the `302` of ADR 0013. With them on the click also keeps
 /// its row, and a browser gets the brief page with a fresh token to report
-/// its screen size with; crawlers, link previews, command line clients and
-/// requests without a user agent keep the `302`, and so does a browser
-/// when no token could be made.
+/// its screen size with, where `ANALYTICS_SCREEN` allows it; crawlers,
+/// link previews, command line clients and requests without a user agent
+/// keep the `302`, and so does a browser when no token could be made. A
+/// request with a privacy signal is only counted, unless
+/// `ANALYTICS_HONOUR_GPC=false`.
 pub(crate) fn count_and_answer<'a>(
     app: &'a App,
     ready: Ready,
@@ -94,8 +97,13 @@ async fn answer(
 ) -> Response {
     let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     let user_agent = text(header::USER_AGENT);
-    let detailed = ready.config.analytics.detailed;
-    let token = (detailed && agent::is_browser(user_agent, text(header::ACCEPT)))
+    let analytics = &ready.config.analytics;
+    // A visitor whose browser asks not to be tracked is counted and keeps
+    // no row and gets no page, whatever kind of client it is.
+    let detailed = analytics.detailed && !(analytics.honour_gpc && declines_tracking(headers));
+    let browser = detailed && agent::is_browser(user_agent, text(header::ACCEPT));
+    let screen = browser && screen_allowed(&ready, ip).await;
+    let token = screen
         .then(|| app.random::<16>().ok())
         .flatten()
         .map(|bytes| hywarp_auth::encode_token(&bytes));
@@ -113,6 +121,34 @@ async fn answer(
     });
     count_click(app, ready, found.id, headers, detail).await;
     page.unwrap_or_else(|| redirect(&found.target_url))
+}
+
+/// Whether the request carries a privacy signal: `Sec-GPC: 1` (Global
+/// Privacy Control) or `DNT: 1` (Do Not Track).
+pub(crate) fn declines_tracking(headers: &HeaderMap) -> bool {
+    ["sec-gpc", "dnt"].into_iter().any(|name| {
+        headers
+            .get(name)
+            .is_some_and(|value| value.as_bytes().trim_ascii() == b"1")
+    })
+}
+
+/// Whether `ANALYTICS_SCREEN` lets a browser from `ip` get the brief page.
+/// Under `outside-europe` the country comes from the GeoIP database in
+/// memory, with no outbound call; without a database, an address or a
+/// match, the place is unknown and counts as Europe.
+async fn screen_allowed(ready: &Ready, ip: Option<IpAddr>) -> bool {
+    match ready.config.analytics.screen {
+        ScreenRule::Everywhere => true,
+        ScreenRule::Never => false,
+        ScreenRule::OutsideEurope => {
+            let country = ip
+                .zip(ready.geo.current().await)
+                .map(|(ip, geo)| geo.country(ip))
+                .unwrap_or_default();
+            crate::geo::screen_allowed_from(&country)
+        }
+    }
 }
 
 /// The brief page for `target`, or `None` when `target` is not an `http`

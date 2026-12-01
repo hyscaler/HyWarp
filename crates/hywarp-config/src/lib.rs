@@ -34,6 +34,19 @@ pub const MAX_LINK_CREATE_PER_HOUR: usize = 1_000_000;
 pub const DEFAULT_ANALYTICS_RETENTION_DAYS: u32 = 90;
 /// Largest `ANALYTICS_RETENTION_DAYS`: ten years.
 pub const MAX_ANALYTICS_RETENTION_DAYS: u32 = 3650;
+/// Default `ANALYTICS_IDENTIFIER_DAYS`, or the retention when that is
+/// shorter.
+pub const DEFAULT_ANALYTICS_IDENTIFIER_DAYS: u32 = 30;
+
+/// Default `AUDIT_RETENTION_DAYS`: a year.
+pub const DEFAULT_AUDIT_RETENTION_DAYS: u32 = 365;
+/// Shortest `AUDIT_RETENTION_DAYS`.
+pub const MIN_AUDIT_RETENTION_DAYS: u32 = 30;
+/// Largest `AUDIT_RETENTION_DAYS`: ten years.
+pub const MAX_AUDIT_RETENTION_DAYS: u32 = 3650;
+/// Default `AUDIT_IP_RETENTION_DAYS`, or the audit retention when that is
+/// shorter.
+pub const DEFAULT_AUDIT_IP_RETENTION_DAYS: u32 = 90;
 
 /// A value that must never be printed or logged.
 #[derive(Clone, PartialEq, Eq)]
@@ -266,6 +279,60 @@ pub struct Config {
     /// `PUBLIC_DIR`, `PUBLIC_SCRIPTS` and `PRIVACY_URL`: the installation's
     /// own pages (ADR 0027).
     pub pages: Pages,
+    /// `AUDIT_RETENTION_DAYS` and `AUDIT_IP_RETENTION_DAYS`: how long the
+    /// audit log keeps its events and their addresses (ADR 0028).
+    pub audit: Audit,
+}
+
+/// How long the audit log keeps what it records (ADR 0028).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Audit {
+    /// `AUDIT_RETENTION_DAYS`: events older than this are deleted
+    /// (default 365, 30 to 3650).
+    pub retention_days: u32,
+    /// `AUDIT_IP_RETENTION_DAYS`: the address of an event older than this
+    /// is cleared and the event kept (default 90, at most
+    /// `retention_days`).
+    pub ip_days: u32,
+}
+
+/// Reads `AUDIT_RETENTION_DAYS` and `AUDIT_IP_RETENTION_DAYS`.
+fn audit<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Audit, ConfigError> {
+    let retention_days = days(
+        &get,
+        "AUDIT_RETENTION_DAYS",
+        MIN_AUDIT_RETENTION_DAYS..=MAX_AUDIT_RETENTION_DAYS,
+        DEFAULT_AUDIT_RETENTION_DAYS,
+    )?;
+    let ip_days = days(
+        &get,
+        "AUDIT_IP_RETENTION_DAYS",
+        1..=retention_days,
+        DEFAULT_AUDIT_IP_RETENTION_DAYS.min(retention_days),
+    )?;
+    Ok(Audit {
+        retention_days,
+        ip_days,
+    })
+}
+
+/// A number of days `key` sets within `range`, or `default` when unset.
+fn days<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    key: &'static str,
+    range: std::ops::RangeInclusive<u32>,
+    default: u32,
+) -> Result<u32, ConfigError> {
+    get(key).map_or(Ok(default), |value| {
+        value
+            .parse::<u32>()
+            .ok()
+            .filter(|days| range.contains(days))
+            .ok_or_else(|| ConfigError::Invalid {
+                key,
+                reason: format!("must be between {} and {}", range.start(), range.end()),
+            })
+    })
 }
 
 /// The installation's own pages (ADR 0027).
@@ -348,6 +415,16 @@ pub struct Analytics {
     /// `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted
     /// (default 90), also the rows kept before `detailed` was turned off.
     pub retention_days: u32,
+    /// `ANALYTICS_IDENTIFIER_DAYS`: the address and user agent of a click
+    /// row older than this are blanked and the row kept (default 30, at
+    /// most `retention_days`).
+    pub identifier_days: u32,
+    /// `ANALYTICS_SCREEN`: who gets the brief page that reads the screen
+    /// size.
+    pub screen: ScreenRule,
+    /// `ANALYTICS_HONOUR_GPC`: a click with `Sec-GPC: 1` or `DNT: 1` is
+    /// counted and keeps no row (default `true`).
+    pub honour_gpc: bool,
     /// `GEOIP_DATABASE`: an MMDB file that tells the country and city of an
     /// address; a relative path starts at the installation folder.
     pub geoip_database: Option<PathBuf>,
@@ -356,6 +433,43 @@ pub struct Analytics {
     /// detailed analytics on, no `GEOIP_DATABASE` and `GEOIP_DOWNLOAD` not
     /// `false`. `None` when nothing is downloaded.
     pub geoip_download: Option<PathBuf>,
+}
+
+/// Who gets the brief page that reads the screen size (ADR 0022, amended
+/// 2026-12-01). Reading it runs a script on the visitor's device, which
+/// the ePrivacy Directive allows in Europe only with consent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenRule {
+    /// `outside-europe`, the default: only visitors the GeoIP database
+    /// places outside the EEA, the United Kingdom and Switzerland. An
+    /// unknown place counts as Europe.
+    OutsideEurope,
+    /// `everywhere`: every browser, for an operator with a consent basis
+    /// of their own.
+    Everywhere,
+    /// `never`: nobody.
+    Never,
+}
+
+impl ScreenRule {
+    /// The rule `ANALYTICS_SCREEN` names.
+    pub fn parse(value: &str) -> Option<ScreenRule> {
+        match value {
+            "outside-europe" => Some(ScreenRule::OutsideEurope),
+            "everywhere" => Some(ScreenRule::Everywhere),
+            "never" => Some(ScreenRule::Never),
+            _ => None,
+        }
+    }
+
+    /// Its name in `ANALYTICS_SCREEN`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScreenRule::OutsideEurope => "outside-europe",
+            ScreenRule::Everywhere => "everywhere",
+            ScreenRule::Never => "never",
+        }
+    }
 }
 
 /// The folder of the downloaded GeoIP database, in the installation
@@ -392,9 +506,34 @@ fn analytics<'a>(
     };
     let geoip_download =
         (detailed && download && geoip_database.is_none()).then(|| home.join(GEOIP_DOWNLOAD_DIR));
+    let identifier_days = days(
+        &get,
+        "ANALYTICS_IDENTIFIER_DAYS",
+        1..=retention_days,
+        DEFAULT_ANALYTICS_IDENTIFIER_DAYS.min(retention_days),
+    )?;
+    let screen = match get("ANALYTICS_SCREEN") {
+        Some(value) => ScreenRule::parse(value).ok_or_else(|| {
+            invalid(
+                "ANALYTICS_SCREEN",
+                "must be outside-europe, everywhere or never".into(),
+            )
+        })?,
+        None => ScreenRule::OutsideEurope,
+    };
+    // Honoured unless turned off; an unset value is not `false`.
+    let honour_gpc = match get("ANALYTICS_HONOUR_GPC") {
+        Some(value) => {
+            parse_bool(Some(value)).map_err(|reason| invalid("ANALYTICS_HONOUR_GPC", reason))?
+        }
+        None => true,
+    };
     Ok(Analytics {
         detailed,
         retention_days,
+        identifier_days,
+        screen,
+        honour_gpc,
         geoip_database,
         geoip_download,
     })
@@ -845,6 +984,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
     let captcha = captcha(get)?;
     let analytics = analytics(get, home)?;
     let pages = pages(get, values.get("PUBLIC_DIR").map(String::as_str), home)?;
+    let audit = audit(get)?;
     Ok(Config {
         database,
         server: Server {
@@ -865,6 +1005,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         captcha,
         analytics,
         pages,
+        audit,
     })
 }
 

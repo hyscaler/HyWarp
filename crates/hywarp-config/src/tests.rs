@@ -822,6 +822,9 @@ fn detailed_analytics_are_off_by_default() {
     let off = Analytics {
         detailed: false,
         retention_days: DEFAULT_ANALYTICS_RETENTION_DAYS,
+        identifier_days: DEFAULT_ANALYTICS_IDENTIFIER_DAYS,
+        screen: ScreenRule::OutsideEurope,
+        honour_gpc: true,
         geoip_database: None,
         geoip_download: None,
     };
@@ -836,10 +839,14 @@ fn detailed_analytics_are_off_by_default() {
                 ("ANALYTICS_RETENTION_DAYS", " "),
                 ("GEOIP_DATABASE", ""),
                 ("GEOIP_DOWNLOAD", ""),
+                ("ANALYTICS_IDENTIFIER_DAYS", ""),
+                ("ANALYTICS_SCREEN", ""),
+                ("ANALYTICS_HONOUR_GPC", ""),
             ]
         ),
         Ok(off)
     );
+    assert_eq!(DEFAULT_ANALYTICS_IDENTIFIER_DAYS, 30);
     // The retention also applies to rows kept before it was turned off.
     let kept = analytics_env(dir.path(), &[("ANALYTICS_RETENTION_DAYS", "7")]).unwrap();
     assert_eq!((kept.detailed, kept.retention_days), (false, 7));
@@ -916,6 +923,37 @@ fn analytics_settings_that_are_refused() {
         (vec![("ANALYTICS_RETENTION_DAYS", "-1")], days),
         (vec![("ANALYTICS_RETENTION_DAYS", "forever")], days),
         (
+            vec![("ANALYTICS_IDENTIFIER_DAYS", "0")],
+            "ANALYTICS_IDENTIFIER_DAYS must be between 1 and 90.",
+        ),
+        (
+            vec![("ANALYTICS_IDENTIFIER_DAYS", "91")],
+            "ANALYTICS_IDENTIFIER_DAYS must be between 1 and 90.",
+        ),
+        (
+            vec![
+                ("ANALYTICS_RETENTION_DAYS", "7"),
+                ("ANALYTICS_IDENTIFIER_DAYS", "8"),
+            ],
+            "ANALYTICS_IDENTIFIER_DAYS must be between 1 and 7.",
+        ),
+        (
+            vec![("ANALYTICS_IDENTIFIER_DAYS", "a month")],
+            "ANALYTICS_IDENTIFIER_DAYS must be between 1 and 90.",
+        ),
+        (
+            vec![("ANALYTICS_SCREEN", "always")],
+            "ANALYTICS_SCREEN must be outside-europe, everywhere or never.",
+        ),
+        (
+            vec![("ANALYTICS_SCREEN", "Never")],
+            "ANALYTICS_SCREEN must be outside-europe, everywhere or never.",
+        ),
+        (
+            vec![("ANALYTICS_HONOUR_GPC", "sometimes")],
+            "ANALYTICS_HONOUR_GPC must be true or false.",
+        ),
+        (
             vec![("GEOIP_DATABASE", "city.mmdb")],
             "GEOIP_DATABASE needs ANALYTICS_DETAILED=true.",
         ),
@@ -932,6 +970,114 @@ fn analytics_settings_that_are_refused() {
         ),
     ] {
         let err = analytics_env(dir.path(), &pairs).unwrap_err();
+        assert_eq!(err.to_string(), message, "{pairs:?}");
+    }
+}
+
+#[test]
+fn privacy_settings_of_analytics() {
+    let dir = home();
+    // The identifiers are kept no longer than the rows they are in.
+    let short = analytics_env(dir.path(), &[("ANALYTICS_RETENTION_DAYS", "7")]).unwrap();
+    assert_eq!((short.retention_days, short.identifier_days), (7, 7));
+    let set = analytics_env(
+        dir.path(),
+        &[
+            ("ANALYTICS_RETENTION_DAYS", "400"),
+            ("ANALYTICS_IDENTIFIER_DAYS", "400"),
+            ("ANALYTICS_SCREEN", "everywhere"),
+            ("ANALYTICS_HONOUR_GPC", "false"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(set.identifier_days, 400);
+    assert_eq!(set.screen, ScreenRule::Everywhere);
+    assert!(!set.honour_gpc);
+    let one = analytics_env(dir.path(), &[("ANALYTICS_IDENTIFIER_DAYS", "1")]).unwrap();
+    assert_eq!(one.identifier_days, 1);
+    for (value, rule) in [
+        ("outside-europe", ScreenRule::OutsideEurope),
+        ("everywhere", ScreenRule::Everywhere),
+        ("never", ScreenRule::Never),
+    ] {
+        let set = analytics_env(dir.path(), &[("ANALYTICS_SCREEN", value)]).unwrap();
+        assert_eq!(set.screen, rule);
+        assert_eq!(rule.as_str(), value);
+    }
+    let honoured = analytics_env(dir.path(), &[("ANALYTICS_HONOUR_GPC", "true")]).unwrap();
+    assert!(honoured.honour_gpc);
+}
+
+fn audit_env(dir: &Path, pairs: &[(&str, &str)]) -> Result<Audit, ConfigError> {
+    let mut all = vec![("DATABASE_URL", "sqlite://a.db")];
+    all.extend_from_slice(pairs);
+    load(dir, &env(&all)).map(|config| config.unwrap().audit)
+}
+
+#[test]
+fn audit_events_are_kept_a_year_and_their_addresses_ninety_days() {
+    let dir = home();
+    let year = Audit {
+        retention_days: 365,
+        ip_days: 90,
+    };
+    assert_eq!(audit_env(dir.path(), &[]), Ok(year));
+    assert_eq!(
+        (
+            DEFAULT_AUDIT_RETENTION_DAYS,
+            DEFAULT_AUDIT_IP_RETENTION_DAYS,
+            MIN_AUDIT_RETENTION_DAYS,
+            MAX_AUDIT_RETENTION_DAYS
+        ),
+        (365, 90, 30, 3650)
+    );
+    let empty = [
+        ("AUDIT_RETENTION_DAYS", " "),
+        ("AUDIT_IP_RETENTION_DAYS", ""),
+    ];
+    assert_eq!(audit_env(dir.path(), &empty), Ok(year));
+    // The addresses are kept no longer than the events they are in.
+    let shortest = audit_env(dir.path(), &[("AUDIT_RETENTION_DAYS", "30")]);
+    assert_eq!(
+        shortest,
+        Ok(Audit {
+            retention_days: 30,
+            ip_days: 30
+        })
+    );
+    let longest = audit_env(
+        dir.path(),
+        &[
+            ("AUDIT_RETENTION_DAYS", "3650"),
+            ("AUDIT_IP_RETENTION_DAYS", "3650"),
+        ],
+    );
+    assert_eq!(
+        longest,
+        Ok(Audit {
+            retention_days: 3650,
+            ip_days: 3650
+        })
+    );
+    let one = audit_env(dir.path(), &[("AUDIT_IP_RETENTION_DAYS", "1")]);
+    assert_eq!(one.map(|audit| audit.ip_days), Ok(1));
+    let kept = "AUDIT_RETENTION_DAYS must be between 30 and 3650.";
+    let ip = "AUDIT_IP_RETENTION_DAYS must be between 1 and 365.";
+    for (pairs, message) in [
+        (vec![("AUDIT_RETENTION_DAYS", "29")], kept),
+        (vec![("AUDIT_RETENTION_DAYS", "3651")], kept),
+        (vec![("AUDIT_RETENTION_DAYS", "forever")], kept),
+        (vec![("AUDIT_IP_RETENTION_DAYS", "0")], ip),
+        (vec![("AUDIT_IP_RETENTION_DAYS", "366")], ip),
+        (
+            vec![
+                ("AUDIT_RETENTION_DAYS", "60"),
+                ("AUDIT_IP_RETENTION_DAYS", "61"),
+            ],
+            "AUDIT_IP_RETENTION_DAYS must be between 1 and 60.",
+        ),
+    ] {
+        let err = audit_env(dir.path(), &pairs).unwrap_err();
         assert_eq!(err.to_string(), message, "{pairs:?}");
     }
 }

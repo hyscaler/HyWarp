@@ -27,4 +27,8 @@ fuzz_target!(|text: &str| {
     if let Ok(days) = hywarp_config::parse_retention_days(text) {
         assert!((1..=hywarp_config::MAX_ANALYTICS_RETENTION_DAYS).contains(&days));
     }
+    // A screen rule is one of three names exactly.
+    if let Some(rule) = hywarp_config::ScreenRule::parse(text) {
+        assert_eq!(rule.as_str(), text);
+    }
 });

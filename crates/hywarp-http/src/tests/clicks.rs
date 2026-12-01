@@ -352,7 +352,10 @@ fn only_now_and_then_is_a_loss_logged() {
 async fn a_full_queue_drops_the_click_and_counts_it() {
     let world = World::new().await;
     let ready = world.app.ready_state().await.unwrap();
-    let clicks = crate::click_queue::Clicks::new(world.app.inner.metrics.clone());
+    let clicks = crate::click_queue::Clicks::new(
+        world.app.inner.metrics.clone(),
+        world.app.inner.runtime.random.clone(),
+    );
     // A queue of one that nobody drains.
     let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
     assert!(clicks.sender.set(sender).is_ok());
@@ -379,7 +382,12 @@ async fn the_worker_records_what_is_queued_until_the_queue_closes() {
         sender.send(Job::Click(pending(&ready, id))).await.ok();
     }
     drop(sender);
-    crate::click_queue::work(receiver, world.app.inner.metrics.clone()).await;
+    crate::click_queue::work(
+        receiver,
+        world.app.inner.metrics.clone(),
+        world.app.inner.runtime.random.clone(),
+    )
+    .await;
     counted(&world, id, 3).await;
 }
 
