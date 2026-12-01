@@ -82,6 +82,50 @@ Keep `BIND_HOST=127.0.0.1`, put nginx or Caddy in front with TLS, and set `BEHIN
 
 Set `SHORT_URL=https://short.example` to address links there, apart from `PUBLIC_URL` ([ADR 0014](adr/0014-short-link-domain.md)). Point both names at the same process and make the proxy pass the original `Host` header on (nginx: `proxy_set_header Host $host;`). The short host answers redirects and `/healthz` only; the hosts must differ, since ports are not compared.
 
+## Several instances
+
+Several servers can serve one installation behind a load balancer, on one PostgreSQL database ([ADR 0024](adr/0024-several-instances.md)). Any request may reach any server: no sticky sessions are needed.
+
+- **PostgreSQL only.** A SQLite database serves one server; a second server on the same file stops with a message
+- **Each server its own folder**, on its own machine or not: its own `.env`, `data/`, `logs/` and `run/`. Never point two servers at one folder: the second refuses to start while the first holds `run/hywarp.lock`
+- **One database**: the same `DATABASE_URL` everywhere
+- **The same settings** in every `.env`, or the servers answer differently: `PUBLIC_URL`, `SHORT_URL`, `BEHIND_PROXY=true`, the single sign-on settings (`OIDC_*`, with `PUBLIC_URL/api/v1/auth/sso/callback` registered once), `SMTP_URL` and `SMTP_FROM`, the CAPTCHA settings, `SESSION_TTL_HOURS` and `SESSION_MAX_DAYS`, `LINK_CREATE_PER_HOUR`, and `ANALYTICS_DETAILED` and `ANALYTICS_RETENTION_DAYS`
+- **May differ**: `BIND_HOST`, `PORT`, `LOG_FORMAT`, `LOG_LEVEL`, and `METRICS_TOKEN`. `GEOIP_DATABASE` names a file in each server's folder: give every server the same file
+- **Set up once.** Run the setup wizard on one server, then copy its `.env` to the others' folders and change only what may differ. A wizard run on a second server against the same database creates no account and joins the installation
+- **Bind each server where the load balancer reaches it** and nothing else does: `BIND_HOST` stays `127.0.0.1` when the proxy runs on the same machine, or a private address otherwise
+
+An nginx upstream over two servers on ports 8080 and 8081:
+
+```nginx
+upstream hywarp {
+    server 127.0.0.1:8080 max_fails=3 fail_timeout=10s;
+    server 127.0.0.1:8081 max_fails=3 fail_timeout=10s;
+}
+
+server {
+    listen 443 ssl;
+    server_name links.example.com;
+    # ssl_certificate and ssl_certificate_key as for one server
+
+    location / {
+        proxy_pass http://hywarp;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_next_upstream error timeout http_502 http_503;
+    }
+}
+```
+
+Point the load balancer's health check at `/readyz`, which answers `200` only while that server reaches the database.
+
+What to expect:
+
+- Sessions, single sign-on, and the limits on failed logins, TOTP codes, sign-ups, password resets and invitations are shared: attempts spread over the servers count together
+- A blocked host reaches every server within 5 seconds of the change; on the server that made it, at once. Takedowns apply everywhere at once
+- Per server: the limit of `LINK_CREATE_PER_HOUR` and of screen size reports (so N servers allow N times those), the setup wizard's secret, `/metrics` (scrape every server and sum in Prometheus), and the logs
+- Upgrades: replace the binary of every server. The first to start migrates while the others wait; a server still on the old binary keeps running, but an old binary refuses to start on a database a newer one migrated
+
 ## Start at boot
 
 The service commands manage the process, not the boot. Each archive carries what starts the server at boot on its system; stop the background copy first (`./hywarp service stop`), since the system then runs the server itself:

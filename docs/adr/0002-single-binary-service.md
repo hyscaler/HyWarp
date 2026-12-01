@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-15
+- Amended by: [ADR 0024](0024-several-instances.md), 2026-12-01. Several servers may serve one installation on one PostgreSQL database, each from its own folder as below; a SQLite database still serves one server
 
 ## Context
 

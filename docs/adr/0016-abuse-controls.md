@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-28
+- Amended by: [ADR 0024](0024-several-instances.md), 2026-12-01. Each server of an installation keeps its own copy of the blocked hosts and compares its version with the database's at most every 5 seconds, so a change made on one server reaches the others within 5 seconds
 
 ## Context
 
@@ -16,7 +17,7 @@ A public URL shortener with self sign-up is used to hide phishing and malware be
 - **IP addresses are not patterns** (a numeric last label is refused), so targets with an IP address host are not covered. Blocking addresses or ranges is a separate decision
 - **Enforced on create and update** of a link: a target whose host is blocked answers `422` with the detail "This destination is blocked. Choose another." and `errors.target_url`. The answer never says which pattern matched
 - **Enforced at redirect time**: a link whose target host is blocked answers `410 Gone`, on the main and the short host, with no `Location`, no target in the body and no click counted. Removing the pattern makes it redirect again; nothing about the link changes. Its workspace sees `status: "blocked"` on the link meanwhile (below `taken_down`, above `disabled` and `expired`)
-- **In memory**: the redirect never queries the blocklist. It is loaded into a `HashSet` on first use and dropped after every change by an admin, so the next use loads it again. Loads run under the write lock, so a load in flight cannot put an old list back after a change, and a load re-checks the cache once it has the lock, so requests that miss it together load it once. A change and the drop of the cache run together in a task of their own, so an admin's request that is cancelled after the change is committed still drops it. Matching is one set lookup per label of the host. One process serves an installation (ADR 0002), so one copy is enough
+- **In memory**: the redirect never queries the blocklist. It is loaded into a `HashSet` on first use and dropped after every change by an admin, so the next use loads it again. Loads run under the write lock, so a load in flight cannot put an old list back after a change, and a load re-checks the cache once it has the lock, so requests that miss it together load it once. A change and the drop of the cache run together in a task of their own, so an admin's request that is cancelled after the change is committed still drops it. Matching is one set lookup per label of the host. With several servers, each checks its copy against the database's version every 5 seconds (ADR 0024)
 
 ### Takedowns
 
@@ -39,4 +40,4 @@ The same page as expired and disabled links (ADR 0015), from one function (`gone
 - A blocked host takes effect at once for every existing link, without touching the links
 - A site admin can act on a reported short link knowing only its slug, and learns nothing about the workspace beyond its name
 - Abuse through IP address targets, redirect chains through other shorteners and look-alike hosts is not caught; those need their own controls
-- An installation running several processes against one database would need the cache invalidated across them; that is not supported (ADR 0002)
+- An installation running several servers against one database sees a change on every server within 5 seconds (ADR 0024)

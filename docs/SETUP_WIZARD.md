@@ -19,7 +19,7 @@ A fresh installation has no `.env`. Starting it serves the setup wizard instead 
 5. Step 4, the first admin: name, email, password (12 to 256 characters)
 6. Step 5, review (the database password masked), then install
 
-Install migrates the database, creates the admin, and writes `.env` (mode 0600) last, so a failure leaves nothing half written. If the email already has an account in that database, step 4 shows it as a field error. The browser then goes to the sign-in page.
+Install migrates the database, creates the admin, and writes `.env` (mode 0600) last, so a failure leaves nothing half written. If the email already has an account in that database, step 4 shows it as a field error. If the database already has an admin, because another server of the installation was set up on it first, install creates no account and joins it: the server writes its own `.env` and serves the installation, and its existing admin signs in ([ADR 0024](adr/0024-several-instances.md)). The browser then goes to the sign-in page.
 
 The secret lives only in the server's memory and its log (`logs/hywarp.log`, private to the user). It stops working the moment setup completes. A new start without `.env` prints a new one.
 

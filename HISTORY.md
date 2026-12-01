@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: Several servers on one PostgreSQL database
+
+- [ADR 0024](docs/adr/0024-several-instances.md) amends ADR 0002, 0010 and 0016: several servers, each in its own folder, can serve one installation on one PostgreSQL database behind a load balancer. SQLite stays one server, and a second server on the same file stops with a message
+- Migration 0015 moves what every server must see into the database: single sign-ons under way (under the state's SHA-256, used once even when two callbacks race), the rate limits on guesses and mail (logins and the CAPTCHA they trigger, TOTP codes, sign-ups, password resets, invitations; keys as SHA-256, same sliding window as before), and a version of the blocked hosts that each server checks every 5 seconds, so a change reaches every server within 5 seconds and the redirect stays one query
+- The setup secret, link creation and screen reports keep per-server limits; metrics, the click queue and the hourly sweep run on every server, which is safe as it is
+- Migrations already ran under sqlx's advisory lock; the first admin is now created under a lock of its own, and a second wizard on a database set up already joins it without making an account (`"joined": true`, audit event `setup.joined`)
+- docs/DEPLOYMENT.md has a "Several instances" section with an nginx upstream
+
 ## 2026-12-01: Start at boot without root
 
 - `install-cron.sh` in the Linux archive adds an `@reboot` line for the installation folder to its owner's crontab and starts the server, for servers where root is not at hand for `install-systemd.sh`. It keeps the other lines of the crontab, can be run again safely, and `--uninstall` removes the line

@@ -24,8 +24,8 @@ A new feature usually adds queries to `hywarp-db` (or a new `<app>-<feature>` cr
 
 1. Refuses root (Unix), loads `.env` with the real environment on top, and reads the GeoIP database into memory when `GEOIP_DATABASE` names one
 2. Takes the exclusive lock `run/hywarp.lock`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
-3. With a configuration: connects, runs migrations, and serves the application. Without one: setup mode (below)
-4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions and of click rows past their retention (ADR 0022), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
+3. With a configuration: connects, runs migrations, on SQLite locks `<file>.lock` (ADR 0024), and serves the application. Without one: setup mode (below)
+4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions, ended single sign-ons, old rate limit attempts and click rows past their retention (ADR 0022), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
 
 `hywarp service start` runs the same binary with `start` in the background, detached, with its output appended to `logs/hywarp.log` (rotated at 10 MiB, five kept), and waits until it has written its pid, so a server that cannot bind is reported as failed. While a server has the lock but no pid yet it is starting, and `service stop` refuses to signal it. `service stop` sends SIGTERM (Unix) or writes the stop file (Windows), and kills the server after 15 seconds.
 
@@ -52,7 +52,7 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
 - **The short host check** applies only with `SHORT_URL` set ([ADR 0014](adr/0014-short-link-domain.md)): on that host every request but `/healthz` and a slug redirect is `404`, so no frontend, API or cookie is ever served there. Other hosts pass untouched
 - **Extractors** do the checks, so a handler cannot forget one: `Authed` (session cookie, sliding expiry, CSRF on unsafe methods, a disabled user is signed out), `Admin` (role), `ClientIp` (`X-Forwarded-For` only with `BEHIND_PROXY=true`), `Body<T>` (JSON whose errors become problem documents)
 - **Errors** are RFC 7807 `application/problem+json`; field errors carry `errors: {field: message}`. Internal errors are logged with detail and answered with a generic `500`
-- **State**: `App` holds the mode (setup or ready) behind a lock, the in-memory rate limiter, and the `Runtime`: the clock and randomness, injected so tests control time and can make randomness fail, and point the optional CAPTCHA check (ADR 0020) at a provider of their own
+- **State**: `App` holds the mode (setup or ready) behind a lock, the rate limits kept in memory (the setup secret, link creation, screen reports), the blocked hosts' copy, and the `Runtime`: the clock and randomness, injected so tests control time and can make randomness fail, and point the optional CAPTCHA check (ADR 0020) at a provider of their own
 
 ## Database
 
@@ -61,6 +61,10 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
 Migrations live in `crates/hywarp-db/migrations/<engine>`, one folder per engine with the same numbers in each, applied at start and by `hywarp migrate`.
 
 Session tokens are stored as their SHA-256; a leaked database does not leak sessions.
+
+## Several servers
+
+On PostgreSQL several servers can serve one installation ([ADR 0024](adr/0024-several-instances.md)). Whatever one server must see of another's work is in the database: sessions, single sign-ons under way, the rate limits on guesses and mail, and the version of the blocked hosts, which each server checks every 5 seconds. Migrations run under sqlx's advisory lock, and the first admin under one of HyWarp's own. Metrics, the click queue, the in-memory limits and the setup wizard stay per server. A server on SQLite locks `<file>.lock` so no second server shares the file.
 
 ## Frontend
 
