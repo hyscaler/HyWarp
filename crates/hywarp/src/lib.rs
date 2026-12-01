@@ -406,6 +406,30 @@ async fn open(config: &Config) -> Result<Db, String> {
     }
 }
 
+/// A SQLite database serves one server (docs/adr/0024-several-instances.md):
+/// the server holds an exclusive lock on `<file>.lock` beside it while it
+/// runs, so a second server on the same file, from another folder, stops
+/// with a message instead of sharing it. `None` for a database server.
+fn sqlite_lock(database: &hywarp_config::Database) -> Result<Option<std::fs::File>, String> {
+    let Some(path) = database.url().expose().strip_prefix("sqlite://") else {
+        return Ok(None);
+    };
+    let lock = format!("{path}.lock");
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .and_then(|file| file.try_lock().map(|()| file).map_err(io::Error::from))
+        .map(Some)
+        .map_err(|_| {
+            format!(
+                "Cannot lock {lock}: another HyWarp server uses this SQLite database. \
+                 SQLite serves one server; run several on PostgreSQL (docs/DEPLOYMENT.md)."
+            )
+        })
+}
+
 /// Where the setup wizard listens: `BIND_HOST` and `PORT` from the
 /// environment, or their defaults. Also returns the URL to open.
 fn setup_address(env: &HashMap<String, String>) -> Result<(SocketAddr, String), String> {
@@ -498,19 +522,21 @@ async fn run_server(
     out: &mut dyn Write,
     lock: &hywarp_service::PidLock,
 ) -> Result<(), String> {
-    let (app, address) = match config {
+    // The lock of a SQLite database is held until the server stops.
+    let (app, address, _sqlite_lock) = match config {
         Some(config) => {
             // A GeoIP database that cannot be read stops the start: the
             // administrator named it and expects locations (ADR 0022).
             let geo = hywarp_http::Geo::configured(&config)?;
             let db = open(&config).await?;
+            let lock = sqlite_lock(&config.database)?;
             let address = SocketAddr::new(config.server.bind_host, config.server.port);
             let ready = Ready {
                 db,
                 config: Arc::new(config),
                 geo,
             };
-            (App::ready(ready, Runtime::system()), address)
+            (App::ready(ready, Runtime::system()), address, lock)
         }
         None => {
             let (address, url, secret) = setup_access(site.env)?;
@@ -522,6 +548,7 @@ async fn run_server(
             (
                 App::setup(home, site.env.clone(), secret, Runtime::system()),
                 address,
+                None,
             )
         }
     };
@@ -816,14 +843,20 @@ async fn setup_wizard(site: &Site<'_>, term: &mut Term<'_>) -> Result<String, St
         return Err("Setup cancelled. Nothing was written.".into());
     }
     let now = hywarp_http::system_clock()();
-    let (config, db) = hywarp_setup::install(home, site.env, &answers, now)
+    let installed = hywarp_setup::install(home, site.env, &answers, now)
         .await
         .map_err(|err| format!("Setup failed. {err}"))?;
-    db.close().await;
+    installed.db.close().await;
+    let joined = if installed.joined {
+        "\nThis database was set up already, so no admin was created: sign in with \
+         its admin account."
+    } else {
+        ""
+    };
     Ok(format!(
-        "\nSetup complete. Start the server with `hywarp start` or `hywarp service start`, \
+        "{joined}\nSetup complete. Start the server with `hywarp start` or `hywarp service start`, \
          then open {}\n",
-        config.server.public_url.as_str()
+        installed.config.server.public_url.as_str()
     ))
 }
 

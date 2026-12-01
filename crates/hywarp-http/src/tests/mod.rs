@@ -25,6 +25,7 @@ mod edges;
 mod email;
 mod faults;
 mod history;
+mod instances;
 mod links;
 mod links_csv;
 mod metrics;
@@ -316,6 +317,15 @@ impl World {
 
     pub(crate) fn client(&self) -> Client {
         Client::new(router(self.app.clone()))
+    }
+
+    /// A second server of this installation: the same configuration and
+    /// clock, a pool of its own on the same database, and nothing else in
+    /// common (docs/adr/0024-several-instances.md).
+    pub(crate) async fn twin(&self) -> App {
+        let ready = self.app.ready_state().await.unwrap();
+        let db = hywarp_db::Db::connect(&self.t.database).await.unwrap();
+        App::ready(Ready { db, ..ready }, self.app.inner.runtime.clone())
     }
 
     pub(crate) async fn user(&self, email: &str, role: Role) -> hywarp_db::User {

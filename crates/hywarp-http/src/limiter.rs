@@ -1,12 +1,118 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Failure counting for logins, TOTP codes and the setup secret, and the
-//! per-hour budget of link creation: after `max` events within the window,
-//! a key is refused until the oldest event leaves the window. Kept in
-//! memory; a restart forgets it, which the single process deployment
-//! (ADR 0002) makes acceptable.
+//! Rate limits: after `max` events within the window, a key is refused
+//! until the oldest event leaves the window.
+//!
+//! Two kinds (docs/adr/0024-several-instances.md). [`Shared`] counts in
+//! the database, so every server on it sees the same count: the limits a
+//! bypass would weaken (failed logins and the CAPTCHA they trigger, TOTP
+//! codes, sign-ups, password resets, invitations). [`Limiter`] counts in
+//! this server's memory, which a restart forgets: the setup secret (setup
+//! mode has no database, and each server prints its own secret), the
+//! budget of link creation and the screen size reports.
 
 use std::collections::HashMap;
+
+use hywarp_db::Db;
+
+use crate::ApiError;
+
+/// Attempts counted in the database within [`WINDOW`], keyed by the
+/// SHA-256 of the key (which names an address, an email or a user).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shared<'a> {
+    db: &'a Db,
+    now: i64,
+}
+
+/// A key's attempts in the window, as the database counted them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attempts {
+    count: usize,
+    oldest: Option<i64>,
+    now: i64,
+}
+
+impl Attempts {
+    /// How many there are.
+    pub(crate) fn count(self) -> usize {
+        self.count
+    }
+
+    /// `429` with the seconds to wait when there are `max` or more.
+    pub(crate) fn check(self, max: usize) -> Result<(), ApiError> {
+        if self.count < max {
+            return Ok(());
+        }
+        let oldest = self.oldest.unwrap_or(self.now);
+        let wait = u64::try_from(oldest + WINDOW - self.now).unwrap_or(1);
+        Err(ApiError::too_many(wait.max(1)))
+    }
+}
+
+impl<'a> Shared<'a> {
+    /// The shared limits of `db`, at `now`.
+    pub(crate) fn new(db: &'a Db, now: i64) -> Shared<'a> {
+        Shared { db, now }
+    }
+
+    /// The attempts of each key, in order. A database that cannot count
+    /// them refuses the request: the limit fails closed.
+    pub(crate) async fn attempts(&self, keys: &[&str]) -> Result<Vec<Attempts>, ApiError> {
+        let mut all = Vec::with_capacity(keys.len());
+        for key in keys {
+            let (count, oldest) = self
+                .db
+                .rate_attempts(&hywarp_auth::token_hash(key), self.now - WINDOW)
+                .await?;
+            all.push(Attempts {
+                count: usize::try_from(count).unwrap_or(usize::MAX),
+                oldest,
+                now: self.now,
+            });
+        }
+        Ok(all)
+    }
+
+    /// `429` when any key reached its maximum.
+    pub(crate) async fn check(&self, limits: &[(&str, usize)]) -> Result<(), ApiError> {
+        let keys: Vec<&str> = limits.iter().map(|(key, _)| *key).collect();
+        let all = self.attempts(&keys).await?;
+        all.into_iter()
+            .zip(limits)
+            .try_for_each(|(attempts, (_, max))| attempts.check(*max))
+    }
+
+    /// Counts an attempt of each key. The request's answer is decided by
+    /// now, so a failed write is logged, not answered; a database that
+    /// fails here fails the next check too.
+    pub(crate) async fn fail(&self, keys: &[&str]) {
+        for key in keys {
+            let written = self
+                .db
+                .record_rate_attempt(&hywarp_auth::token_hash(key), self.now)
+                .await;
+            log_failure(written, "cannot count an attempt");
+        }
+    }
+
+    /// Forgets `key`'s attempts, after a success; a failure is logged.
+    pub(crate) async fn clear(&self, key: &str) {
+        let cleared = self
+            .db
+            .clear_rate_attempts(&hywarp_auth::token_hash(key))
+            .await;
+        log_failure(cleared, "cannot clear attempts");
+    }
+}
+
+/// Logs a rate limit write that failed.
+fn log_failure(result: Result<(), hywarp_db::DbError>, message: &'static str) {
+    if let Err(err) = result {
+        let error = err.to_string();
+        tracing::error!(error, message);
+    }
+}
 
 /// The window failures are counted in, in seconds.
 pub const WINDOW: i64 = 15 * 60;
@@ -47,11 +153,6 @@ impl Limiter {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    /// How many failures `key` has in the window at `now`.
-    pub fn count(&self, key: &str, now: i64) -> usize {
-        self.recent(key, now).len()
     }
 
     /// `Err(seconds to wait)` when `key` reached `max` failures by `now`.

@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::Full;
 use hywarp_config::Sso;
+use hywarp_db::SsoPending;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -31,16 +32,6 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BODY: usize = 1 << 20;
 /// Where a signed-in user lands without another target.
 const HOME: &str = "/dashboard";
-
-/// A sign-in under way at the provider.
-#[derive(Debug)]
-pub(crate) struct Pending {
-    verifier: String,
-    nonce: String,
-    redirect: String,
-    token_endpoint: String,
-    expires_at: i64,
-}
 
 /// Sends a request to the provider and reads its JSON answer.
 async fn fetch(request: Request<Full<Bytes>>) -> Result<Value, String> {
@@ -162,18 +153,19 @@ pub(crate) async fn start(
         ("code_challenge_method", "S256"),
     ])
     .unwrap_or_default();
-    let mut pending = app.inner.sso_pending.lock().await;
-    pending.retain(|_, p| p.expires_at > now);
-    pending.insert(
-        state,
-        Pending {
-            verifier,
-            nonce,
-            redirect: local_target(query.redirect.as_deref()),
-            token_endpoint,
-            expires_at: now + PENDING_SECONDS,
-        },
-    );
+    // In the database, under the state's hash, so the callback may reach
+    // any server of the installation (docs/adr/0024-several-instances.md).
+    let pending = SsoPending {
+        verifier,
+        nonce,
+        redirect: local_target(query.redirect.as_deref()),
+        token_endpoint,
+        expires_at: now + PENDING_SECONDS,
+    };
+    ready
+        .db
+        .create_sso_pending(&hywarp_auth::token_hash(&state), &pending, now)
+        .await?;
     Ok(see_other(&format!("{authorize}?{params}")))
 }
 
@@ -194,8 +186,12 @@ pub(crate) async fn callback(
 ) -> Result<Response, ApiError> {
     let ready = app.ready_state().await?;
     let sso = ready.config.sso.clone().ok_or_else(ApiError::not_found)?;
+    // Used once, here or on another server; expired ones are not found.
     let pending = match &query.state {
-        Some(state) => app.inner.sso_pending.lock().await.remove(state),
+        Some(state) => {
+            let hash = hywarp_auth::token_hash(state);
+            ready.db.take_sso_pending(&hash, app.now()).await?
+        }
         None => None,
     };
     match sign_in(&app, &ready, &sso, query, pending, &ip, &headers).await {
@@ -236,7 +232,7 @@ async fn sign_in(
     ready: &Ready,
     sso: &Sso,
     query: Callback,
-    pending: Option<Pending>,
+    pending: Option<SsoPending>,
     ip: &str,
     headers: &HeaderMap,
 ) -> Result<Response, &'static str> {
@@ -244,7 +240,7 @@ async fn sign_in(
         return Err("cancelled");
     }
     let now = app.now();
-    let pending = pending.filter(|p| p.expires_at > now).ok_or("expired")?;
+    let pending = pending.ok_or("expired")?;
     let code = query.code.ok_or("failed")?;
     let form = serde_urlencoded::to_string([
         ("grant_type", "authorization_code"),

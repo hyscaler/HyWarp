@@ -113,6 +113,17 @@ impl Backend {
         }
     }
 
+    /// The statement that takes the lock two first installs share, waiting
+    /// for it, with [`INSTALL_LOCK`] as its one parameter; `None` on SQLite,
+    /// which serves one server (docs/adr/0024-several-instances.md). The
+    /// lock is a session's, so it ends when its connection closes.
+    fn install_lock(self) -> Option<&'static str> {
+        match self.0 {
+            DatabaseKind::Postgres => Some("SELECT pg_advisory_lock($1)"),
+            DatabaseKind::Sqlite => None,
+        }
+    }
+
     /// SQLite allows one writer at a time; one connection avoids "database
     /// is locked" errors under concurrent writes.
     fn max_connections(self) -> u32 {
@@ -122,6 +133,11 @@ impl Backend {
         }
     }
 }
+
+/// The key of the PostgreSQL advisory lock around a first install: the
+/// bytes of `hywarp:i` as a number. sqlx takes another key of its own
+/// around every migration run.
+const INSTALL_LOCK: i64 = 0x6879_7761_7270_3a69;
 
 /// A user's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1342,6 +1358,8 @@ pub use links::{
     WorkspaceRole,
 };
 
+mod shared;
+pub use shared::{Installed, SsoPending};
 mod tags;
 pub use tags::{Tag, TagVersion};
 mod visits;

@@ -355,23 +355,28 @@ async fn unfinished_sign_ins_are_swept_when_their_time_is_up() {
     let mut client = world.client();
     let first = start(&mut client, &knobs).await;
     world.clock.advance(1);
-    let second = start(&mut client, &knobs).await;
+    start(&mut client, &knobs).await;
     let waiting = async || {
-        let pending = world.app.inner.sso_pending.lock().await;
-        let mut states: Vec<String> = pending.keys().cloned().collect();
-        states.sort();
-        states
+        world
+            .t
+            .db
+            .text_for_tests("SELECT CAST(COUNT(*) AS TEXT) FROM sso_pending")
+            .await
     };
-    let sorted = |mut states: Vec<String>| {
-        states.sort();
-        states
-    };
-    assert_eq!(waiting().await, sorted(vec![first.clone(), second.clone()]));
-    // Ten minutes after the first began, it is swept; the second has a
-    // second left.
+    assert_eq!(waiting().await.as_deref(), Some("2"));
+    // The database keeps the state's hash, never the state.
+    let oldest = world
+        .t
+        .db
+        .text_for_tests("SELECT state_hash FROM sso_pending ORDER BY expires_at LIMIT 1")
+        .await;
+    assert_eq!(oldest, Some(hywarp_auth::token_hash(&first)));
+    // Ten minutes after the first began, the sweep removes it; the second
+    // has a second left.
     world.clock.advance(599);
     let third = start(&mut client, &knobs).await;
-    assert_eq!(waiting().await, sorted(vec![second, third.clone()]));
+    assert_eq!(world.app.sweep().await.unwrap(), 1);
+    assert_eq!(waiting().await.as_deref(), Some("2"));
     // In its last second a sign-in still goes through; at ten minutes it
     // is refused, swept or not.
     world.clock.advance(599);
@@ -535,6 +540,73 @@ async fn database_failures_during_sign_in() {
         let (_, location) = sign_in(&world, &knobs, |_| ()).await;
         assert_eq!(location, "/sign-in?sso_error=failed", "{fault}");
     }
+}
+
+/// A sign-in started on one server finishes on another, once
+/// (docs/adr/0024-several-instances.md).
+#[tokio::test]
+async fn a_sign_in_started_on_one_server_finishes_on_another() {
+    let (base, knobs) = provider().await;
+    let env = [
+        ("OIDC_ISSUER", base.as_str()),
+        ("OIDC_CLIENT_ID", "app"),
+        ("OIDC_CLIENT_SECRET", "s3cret"),
+        ("OIDC_CREATE_USERS", "false"),
+    ];
+    for world in World::every_engine(&env).await {
+        world.user("ada@example.com", Role::Member).await;
+        knobs.lock().unwrap().claims = json!({
+            "email": "ada@example.com", "email_verified": true, "exp": START + 3600
+        });
+        let mut client = world.client();
+        let state = start(&mut client, &knobs).await;
+        client.router = router(world.twin().await);
+        let query = format!("code=c&state={state}");
+        assert_eq!(
+            back(&mut client, &query).await,
+            "/users",
+            "{}",
+            world.engine()
+        );
+        let session = client.call(Method::GET, "/api/v1/auth/session", None).await;
+        assert_eq!(session.status, StatusCode::OK);
+        // Neither server takes the state again.
+        assert_eq!(
+            back(&mut client, &query).await,
+            "/sign-in?sso_error=expired"
+        );
+        client.router = router(world.app.clone());
+        assert_eq!(
+            back(&mut client, &query).await,
+            "/sign-in?sso_error=expired"
+        );
+    }
+}
+
+/// A sign-in that cannot be kept, or looked up, is a `500`.
+#[tokio::test]
+async fn a_database_that_cannot_keep_sign_ins() {
+    let (base, knobs) = provider().await;
+    let world = sso_world(&base, "true").await;
+    let mut client = world.client();
+    let state = start(&mut client, &knobs).await;
+    world
+        .t
+        .db
+        .execute_raw_for_tests("ALTER TABLE sso_pending RENAME TO gone")
+        .await;
+    let answer = client
+        .call(Method::GET, "/api/v1/auth/sso/start", None)
+        .await;
+    problem(&answer, StatusCode::INTERNAL_SERVER_ERROR);
+    let answer = client
+        .call(
+            Method::GET,
+            &format!("/api/v1/auth/sso/callback?code=c&state={state}"),
+            None,
+        )
+        .await;
+    problem(&answer, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

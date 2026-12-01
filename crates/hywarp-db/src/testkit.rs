@@ -36,7 +36,13 @@ pub async fn sqlite() -> TestDb {
 
 /// A migrated, empty PostgreSQL database, or `None` without a server.
 pub async fn postgres() -> Option<TestDb> {
-    on_server(POSTGRES_ENV).await
+    on_server(POSTGRES_ENV, true).await
+}
+
+/// A new PostgreSQL database with nothing in it, not even the migrations,
+/// or `None` without a server: for servers that start on it together.
+pub async fn postgres_empty() -> Option<TestDb> {
+    on_server(POSTGRES_ENV, false).await
 }
 
 /// Every engine available: SQLite always, the servers when configured.
@@ -46,9 +52,9 @@ pub async fn all() -> Vec<TestDb> {
     dbs
 }
 
-/// A new database on the server the variable `env` names, migrated, or
-/// `None` when the variable is not set.
-async fn on_server(env: &str) -> Option<TestDb> {
+/// A new database on the server the variable `env` names, migrated when
+/// `migrated`, or `None` when the variable is not set.
+async fn on_server(env: &str, migrated: bool) -> Option<TestDb> {
     let server = std::env::var(env).ok()?;
     let dir = tempfile::tempdir().unwrap_or_else(|err| unreachable!("no temp folder: {err}"));
     let name = format!("hywarp_test_{}", unique());
@@ -70,7 +76,13 @@ async fn on_server(env: &str) -> Option<TestDb> {
     admin.close().await;
     let (base, _) = server.rsplit_once('/').unwrap_or((&server, ""));
     let database = database(&format!("{base}/{name}"));
-    Some(open(database, dir).await)
+    if migrated {
+        return Some(open(database, dir).await);
+    }
+    let db = Db::connect(&database)
+        .await
+        .unwrap_or_else(|err| unreachable!("{err}"));
+    Some(TestDb { db, database, dir })
 }
 
 /// How old a test database may get before a later run drops it: no test

@@ -281,15 +281,28 @@ fn failed(action: &'static str) -> impl FnOnce(String) -> InstallError {
     }
 }
 
-/// Migrates the database, creates the admin, then writes `.env` in `home`
-/// and loads it back with `env` on top, as a normal start would. Returns
-/// the configuration and the open database.
+/// What an install made.
+#[derive(Debug)]
+pub struct Install {
+    /// The configuration written and read back.
+    pub config: Config,
+    /// The open database.
+    pub db: Db,
+    /// The database had an admin already, made by another server's install
+    /// (docs/adr/0024-several-instances.md): this one joined it and
+    /// created no account.
+    pub joined: bool,
+}
+
+/// Migrates the database, creates the admin unless it has one already,
+/// then writes `.env` in `home` and loads it back with `env` on top, as a
+/// normal start would.
 pub async fn install(
     home: &Path,
     env: &HashMap<String, String>,
     answers: &Answers,
     now: i64,
-) -> Result<(Config, Db), InstallError> {
+) -> Result<Install, InstallError> {
     let (Some(server), Some(database), Some(admin)) =
         (&answers.server, &answers.database, &answers.admin)
     else {
@@ -299,7 +312,7 @@ pub async fn install(
         .await
         .map_err(|err| failed("connect to the database")(err.to_string()))?;
     let created = create_admin(&db, admin, now).await;
-    let written = created.and_then(|()| {
+    let written = created.and_then(|joined| {
         hywarp_config::write_env(
             home,
             &[
@@ -311,8 +324,9 @@ pub async fn install(
             ],
         )
         .map_err(|err| failed("write .env")(err.to_string()))
+        .map(|_| joined)
     });
-    let loaded = written.and_then(|_| {
+    let loaded = written.and_then(|joined| {
         hywarp_config::load(home, env)
             .map_err(|err| failed("read .env back")(err.to_string()))
             .and_then(|config| {
@@ -320,9 +334,10 @@ pub async fn install(
                     "cannot read .env back: it is empty".into(),
                 ))
             })
+            .map(|config| (config, joined))
     });
     match loaded {
-        Ok(config) => Ok((config, db)),
+        Ok((config, joined)) => Ok(Install { config, db, joined }),
         Err(err) => {
             db.close().await;
             Err(err)
@@ -330,7 +345,9 @@ pub async fn install(
     }
 }
 
-async fn create_admin(db: &Db, admin: &AdminAnswers, now: i64) -> Result<(), InstallError> {
+/// Creates the admin, or finds that another server's install made one
+/// first: `true` then.
+async fn create_admin(db: &Db, admin: &AdminAnswers, now: i64) -> Result<bool, InstallError> {
     // Hashing only fails without system randomness; its error shares the
     // migration's path out.
     let hash = db
@@ -350,8 +367,8 @@ async fn create_admin(db: &Db, admin: &AdminAnswers, now: i64) -> Result<(), Ins
         change: hywarp_db::Change { at: now, by: None },
         email_verified: true,
     };
-    match db.create_user(&new).await {
-        Ok(_) => Ok(()),
+    match db.install(&new).await {
+        Ok(installed) => Ok(installed == hywarp_db::Installed::Joined),
         Err(DbError::Conflict) => Err(InstallError::EmailTaken),
         Err(err) => Err(failed("create the admin")(err.to_string())),
     }

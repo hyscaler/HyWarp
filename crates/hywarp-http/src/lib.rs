@@ -160,17 +160,22 @@ enum Mode {
 
 struct Inner {
     mode: RwLock<Mode>,
-    limiter: Mutex<Limiter>,
+    /// Wrong setup secrets per address. Setup mode has no database, and
+    /// each server prints a secret of its own, so this one stays in memory;
+    /// the other limits on unauthenticated routes are counted in the
+    /// database (docs/adr/0024-several-instances.md).
+    setup_limiter: Mutex<Limiter>,
     /// Link creations per user, within an hour.
     link_limiter: Mutex<Limiter>,
     /// Screen size reports per address, within a minute (ADR 0022).
     screen_limiter: Mutex<Limiter>,
-    sso_pending: Mutex<HashMap<String, sso::Pending>>,
     metrics: Arc<Mutex<metrics::Metrics>>,
     clicks: click_queue::Clicks,
-    /// The blocked hosts, loaded on first use and dropped when an admin
-    /// changes them (docs/adr/0016-abuse-controls.md).
-    blocklist: RwLock<Option<Arc<hywarp_links::Blocklist>>>,
+    /// The blocked hosts, loaded on first use, dropped when an admin
+    /// changes them here and checked against the database's version every
+    /// few seconds for changes made on other servers
+    /// (docs/adr/0016-abuse-controls.md, docs/adr/0024-several-instances.md).
+    blocklist: RwLock<Option<abuse::Cached>>,
     started_at: i64,
     runtime: Runtime,
     installed: watch::Sender<Option<Ready>>,
@@ -194,10 +199,9 @@ impl App {
         App {
             inner: Arc::new(Inner {
                 mode: RwLock::new(mode),
-                limiter: Mutex::new(Limiter::default()),
+                setup_limiter: Mutex::new(Limiter::default()),
                 link_limiter: Mutex::new(Limiter::new(3600)),
                 screen_limiter: Mutex::new(Limiter::new(brief::SCREEN_WINDOW)),
-                sso_pending: Mutex::new(HashMap::new()),
                 clicks: click_queue::Clicks::new(metrics.clone()),
                 metrics,
                 blocklist: RwLock::new(None),
@@ -275,14 +279,21 @@ impl App {
         }
     }
 
-    /// Removes expired sessions; the binary calls this periodically.
+    /// Removes expired sessions, the single sign-ons that ended and the
+    /// rate limit attempts no window counts any more, and answers how many
+    /// rows went; the binary calls this periodically. Every server of an
+    /// installation runs it: each delete removes only what has ended, so
+    /// running it twice at once removes nothing twice
+    /// (docs/adr/0024-several-instances.md).
     pub async fn sweep(&self) -> Result<u64, ApiError> {
         let ready = self.ready_state().await?;
-        ready
-            .db
-            .delete_expired_sessions(self.now())
-            .await
-            .map_err(ApiError::from)
+        let (db, now) = (&ready.db, self.now());
+        let sessions = db.delete_expired_sessions(now).await?;
+        let sign_ons = db.delete_expired_sso_pending(now).await?;
+        let attempts = db
+            .delete_rate_attempts_before(now - limiter::WINDOW)
+            .await?;
+        Ok(sessions + sign_ons + attempts)
     }
 
     /// Deletes the click rows of detailed analytics that are older than

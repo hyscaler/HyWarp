@@ -171,7 +171,7 @@ fn answers(database: Database) -> Answers {
 async fn install_writes_env_last() {
     for t in testkit::all().await {
         let home = tempfile::tempdir().unwrap();
-        let (config, db) = install(
+        let Install { config, db, joined } = install(
             home.path(),
             &HashMap::new(),
             &answers(t.database.clone()),
@@ -179,6 +179,7 @@ async fn install_writes_env_last() {
         )
         .await
         .unwrap();
+        assert!(!joined);
         assert_eq!(config.server.port, 8080);
         assert_eq!(config.database, t.database);
         let ada = db
@@ -191,8 +192,37 @@ async fn install_writes_env_last() {
             &ada.password_hash,
             "correct horse battery"
         ));
-        // A second install into the same database: the email is taken and
-        // nothing is written.
+        // A second server installing into the same database joins it: it
+        // writes its own `.env` and creates no account.
+        let again = tempfile::tempdir().unwrap();
+        let mut other = answers(t.database.clone());
+        other.admin = Some(AdminAnswers {
+            email: "bob@example.com".into(),
+            ..admin()
+        });
+        let second = install(again.path(), &HashMap::new(), &other, NOW)
+            .await
+            .unwrap();
+        assert!(second.joined);
+        assert_eq!(second.config.database, t.database);
+        assert!(again.path().join(".env").exists());
+        assert_eq!(db.count_users().await.unwrap(), 1);
+        second.db.close().await;
+    }
+}
+
+#[tokio::test]
+async fn install_without_an_admin_keeps_emails_unique() {
+    for t in testkit::all().await {
+        let member = hywarp_db::NewUser {
+            email: "ada@example.com",
+            name: "Ada",
+            role: Role::Member,
+            password_hash: "hash",
+            change: hywarp_db::Change { at: NOW, by: None },
+            email_verified: true,
+        };
+        t.db.create_user(&member).await.unwrap();
         let again = tempfile::tempdir().unwrap();
         let err = install(
             again.path(),

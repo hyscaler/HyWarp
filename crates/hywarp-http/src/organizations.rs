@@ -1103,13 +1103,9 @@ pub(crate) async fn invite(
         ));
     }
     let key = format!("invite-user:{}", authed.user.id);
-    {
-        let mut limiter = app.inner.limiter.lock().await;
-        limiter
-            .check(&key, INVITES_PER_USER, authed.now)
-            .map_err(ApiError::too_many)?;
-        limiter.fail(&key, authed.now);
-    }
+    let limits = crate::limiter::Shared::new(&authed.ready.db, authed.now);
+    limits.check(&[(&key, INVITES_PER_USER)]).await?;
+    limits.fail(&[&key]).await;
     not_a_member(&authed, id, &email).await?;
     if authed.ready.db.invited(id, &email, authed.now, 0).await? {
         return Err(ApiError::conflict(
@@ -1205,15 +1201,11 @@ pub(crate) async fn resend(
         format!("invite-resend:{invitation_id}"),
         format!("invite-user:{}", authed.user.id),
     );
-    {
-        let mut limiter = app.inner.limiter.lock().await;
-        limiter
-            .check(&one, RESENDS_PER_INVITATION, authed.now)
-            .and_then(|()| limiter.check(&user, INVITES_PER_USER, authed.now))
-            .map_err(ApiError::too_many)?;
-        limiter.fail(&one, authed.now);
-        limiter.fail(&user, authed.now);
-    }
+    let limits = crate::limiter::Shared::new(&authed.ready.db, authed.now);
+    limits
+        .check(&[(&one, RESENDS_PER_INVITATION), (&user, INVITES_PER_USER)])
+        .await?;
+    limits.fail(&[&one, &user]).await;
     not_a_member(&authed, id, &invitation.email).await?;
     // An expired invitation may have been replaced by a newer one.
     authed

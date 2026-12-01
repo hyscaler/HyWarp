@@ -25,23 +25,61 @@ use crate::{Admin, ApiError, App, Authed, Body, Ready};
 /// Longest reason, in characters.
 const REASON_MAX: usize = 500;
 
-/// The blocked hosts in memory, loaded from the database on first use
-/// after a change, so redirects never query them.
+/// How long a server uses its copy of the blocked hosts before it asks the
+/// database whether another server changed them, in seconds: the longest a
+/// change made on one server takes to reach the others
+/// (docs/adr/0024-several-instances.md).
+pub(crate) const BLOCKLIST_CHECK_SECONDS: i64 = 5;
+
+/// The blocked hosts in memory, with the version they were loaded at and
+/// when that version was last confirmed.
+#[derive(Clone, Debug)]
+pub(crate) struct Cached {
+    list: Arc<Blocklist>,
+    version: i64,
+    checked_at: i64,
+}
+
+impl Cached {
+    /// The list, while its version was confirmed less than
+    /// [`BLOCKLIST_CHECK_SECONDS`] before `now`.
+    fn fresh(&self, now: i64) -> Option<Arc<Blocklist>> {
+        (now - self.checked_at < BLOCKLIST_CHECK_SECONDS).then(|| self.list.clone())
+    }
+}
+
+/// The blocked hosts in memory, so a redirect does not query them. A change
+/// on this server drops the copy at once; a change on another one is seen
+/// when the copy's version is next compared with the database's, at most
+/// [`BLOCKLIST_CHECK_SECONDS`] later, and the list is loaded again only when
+/// the version moved.
 pub(crate) async fn blocklist(app: &App, ready: &Ready) -> Result<Arc<Blocklist>, ApiError> {
+    let now = app.now();
     let cached = app.inner.blocklist.read().await.clone();
-    if let Some(list) = cached {
+    if let Some(list) = cached.and_then(|cached| cached.fresh(now)) {
         return Ok(list);
     }
     // Loaded under the write lock: a change that drops the cache waits for
     // a load in flight, so an old list never outlives it.
     let mut slot = app.inner.blocklist.write().await;
-    // Another request may have loaded it while this one waited.
-    if let Some(list) = slot.clone() {
+    // Another request may have checked or loaded it while this one waited.
+    if let Some(list) = slot.as_ref().and_then(|cached| cached.fresh(now)) {
         return Ok(list);
+    }
+    // The version first: a change that lands between the two reads makes
+    // the next check load the list again, never keeps an old one.
+    let version = ready.db.blocklist_version().await?;
+    if let Some(cached) = slot.as_mut().filter(|cached| cached.version == version) {
+        cached.checked_at = now;
+        return Ok(cached.list.clone());
     }
     let hosts = ready.db.blocked_hosts().await?;
     let list = Arc::new(Blocklist::new(hosts.iter().map(|host| &host.pattern)));
-    *slot = Some(list.clone());
+    *slot = Some(Cached {
+        list: list.clone(),
+        version,
+        checked_at: now,
+    });
     Ok(list)
 }
 

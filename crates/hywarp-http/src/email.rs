@@ -107,18 +107,15 @@ pub(crate) async fn forgot(
     let now = app.now();
     let email = body.email.trim().to_lowercase();
     let (ip_key, email_key) = (format!("forgot-ip:{ip}"), format!("forgot-email:{email}"));
-    {
-        let mut limiter = app.inner.limiter.lock().await;
-        limiter
-            .check(&ip_key, FORGOT_PER_IP, now)
-            .and_then(|()| limiter.check(&email_key, FORGOT_PER_EMAIL, now))
-            .map_err(ApiError::too_many)?;
-        limiter.fail(&ip_key, now);
-    }
+    let limits = crate::limiter::Shared::new(&ready.db, now);
+    limits
+        .check(&[(&ip_key, FORGOT_PER_IP), (&email_key, FORGOT_PER_EMAIL)])
+        .await?;
+    limits.fail(&[&ip_key]).await;
     // Before the lookup and the email. A refused request counts against
     // its address only, never against the email it named.
     crate::captcha::guard(&app, &ready, body.captcha_token.as_deref(), &ip).await?;
-    app.inner.limiter.lock().await.fail(&email_key, now);
+    limits.fail(&[&email_key]).await;
     let found = ready.db.credentials_by_email(&email).await?;
     if let Some(credentials) = found.filter(|c| !c.user.disabled) {
         let token = link_token(&app, &ready, credentials.user.id, "reset", RESET_SECONDS).await?;

@@ -181,7 +181,7 @@ async fn the_whole_wizard() {
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
     assert_eq!(
         answer.json(),
-        json!({"public_url": "http://127.0.0.1:8080"})
+        json!({"public_url": "http://127.0.0.1:8080", "joined": false})
     );
     assert!(home.path().join(".env").exists());
     installed.changed().await.unwrap();
@@ -300,9 +300,10 @@ async fn answered(app: &App, database: Value) -> Client {
 }
 
 #[tokio::test]
-async fn an_existing_admin_email_is_a_field_error() {
+async fn an_existing_email_is_a_field_error() {
     let world = World::new().await;
-    world.user("ada@example.com", Role::Admin).await;
+    // A member, and no admin: the database is not set up.
+    world.user("ada@example.com", Role::Member).await;
     let home = tempfile::tempdir().unwrap();
     let (app, _clock) = setup_app(home.path());
     let db_path = world.t.dir.path().join("test.db").display().to_string();
@@ -316,6 +317,59 @@ async fn an_existing_admin_email_is_a_field_error() {
         "That email already has an account in this database."
     );
     assert!(!home.path().join(".env").exists());
+}
+
+/// A second server set up on a database another one set up already joins
+/// it: it creates no account and serves the installation
+/// (docs/adr/0024-several-instances.md).
+#[tokio::test]
+async fn a_database_set_up_already_is_joined() {
+    let world = World::new().await;
+    world.user("eve@example.com", Role::Admin).await;
+    let home = tempfile::tempdir().unwrap();
+    let (app, _clock) = setup_app(home.path());
+    let db_path = world.t.dir.path().join("test.db").display().to_string();
+    let mut client = answered(&app, json!({"kind": "sqlite", "path": db_path})).await;
+    let answer = client
+        .call(Method::POST, "/api/v1/setup/install", Some(json!({})))
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    assert_eq!(answer.json()["joined"], true);
+    assert!(home.path().join(".env").exists());
+    assert!(app.ready_state().await.is_ok());
+    assert_eq!(world.t.db.count_users().await.unwrap(), 1);
+    let (events, _) = world.t.db.list_events(10, 0).await.unwrap();
+    assert_eq!(events[0].action, "setup.joined");
+    assert_eq!(events[0].target, None);
+}
+
+/// Two servers set up on one empty PostgreSQL database at the same moment:
+/// one creates the admin, the other waits for it and joins, and both serve
+/// the installation (docs/adr/0024-several-instances.md).
+#[tokio::test]
+async fn two_servers_set_up_on_one_empty_database_at_once() {
+    let Some(empty) = testkit::postgres_empty().await else {
+        return;
+    };
+    let url = empty.database.url().expose().to_string();
+    let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let (first, _first_clock) = setup_app(homes[0].path());
+    let (second, _second_clock) = setup_app(homes[1].path());
+    let database = json!({"kind": "postgres", "url": url});
+    let mut one = answered(&first, database.clone()).await;
+    let mut two = answered(&second, database).await;
+    let install = Some(json!({}));
+    let (a, b) = tokio::join!(
+        one.call(Method::POST, "/api/v1/setup/install", install.clone()),
+        two.call(Method::POST, "/api/v1/setup/install", install.clone()),
+    );
+    assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
+    let mut joined = [a.json()["joined"].clone(), b.json()["joined"].clone()];
+    joined.sort_by_key(|value| value.as_bool());
+    assert_eq!(joined, [json!(false), json!(true)]);
+    assert!(first.ready_state().await.is_ok());
+    assert!(second.ready_state().await.is_ok());
+    assert_eq!(empty.db.count_users().await.unwrap(), 1);
 }
 
 #[tokio::test]

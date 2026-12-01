@@ -67,7 +67,7 @@ pub(crate) async fn unlock(
     let key = format!("setup:{ip}");
     let now = app.now();
     app.inner
-        .limiter
+        .setup_limiter
         .lock()
         .await
         .check(&key, SECRET_TRIES, now)
@@ -77,13 +77,13 @@ pub(crate) async fn unlock(
         return Err(ApiError::not_found());
     };
     if !hywarp_auth::secrets_match(body.secret.trim(), &wizard.secret) {
-        app.inner.limiter.lock().await.fail(&key, now);
+        app.inner.setup_limiter.lock().await.fail(&key, now);
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "That access secret is not right.",
         ));
     }
-    app.inner.limiter.lock().await.clear(&key);
+    app.inner.setup_limiter.lock().await.clear(&key);
     let (token, csrf_token) = app.tokens()?;
     if wizard.sessions.len() >= MAX_SESSIONS {
         wizard.sessions.remove(0);
@@ -286,7 +286,7 @@ pub(crate) async fn install(
     let answers = session_answers(wizard, &headers)?.clone();
     answers.review().ok_or_else(incomplete)?;
     let (home, env) = (wizard.home.clone(), wizard.env.clone());
-    let (config, db) = hywarp_setup::install(&home, &env, &answers, app.now())
+    let installed = hywarp_setup::install(&home, &env, &answers, app.now())
         .await
         .map_err(|err| match err {
             hywarp_setup::InstallError::EmailTaken => ApiError::field("email", err.to_string()),
@@ -295,19 +295,29 @@ pub(crate) async fn install(
                 ApiError::conflict(&other.to_string())
             }
         })?;
-    let public_url = config.server.public_url.as_str().to_string();
+    let public_url = installed.config.server.public_url.as_str().to_string();
     // A GeoIP database named in the environment is opened when the server
     // next starts, where a file that cannot be read stops it with a message
     // (ADR 0022); the wizard itself writes no such setting.
     let ready = Ready {
-        db,
-        config: Arc::new(config),
+        db: installed.db,
+        config: Arc::new(installed.config),
         geo: None,
     };
-    let admin = answers.admin.as_ref().map(|admin| admin.email.as_str());
-    crate::audit::record(&ready, app.now(), None, "setup.completed", admin, &ip).await;
+    // A server that joined an installation another one made created no
+    // admin (docs/adr/0024-several-instances.md).
+    let (event, admin) = if installed.joined {
+        ("setup.joined", None)
+    } else {
+        (
+            "setup.completed",
+            answers.admin.as_ref().map(|admin| admin.email.as_str()),
+        )
+    };
+    crate::audit::record(&ready, app.now(), None, event, admin, &ip).await;
     *mode = Mode::Ready(ready.clone());
     app.inner.installed.send_replace(Some(ready));
-    tracing::info!(public_url, "setup complete");
-    Ok(Json(json!({"public_url": public_url})).into_response())
+    let joined = installed.joined;
+    tracing::info!(public_url, joined, "setup complete");
+    Ok(Json(json!({"public_url": public_url, "joined": joined})).into_response())
 }

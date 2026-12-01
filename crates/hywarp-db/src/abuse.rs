@@ -257,7 +257,8 @@ impl Db {
     }
 
     /// Keeps the blocked host's state after `change` as its next version,
-    /// when it is in force.
+    /// when it is in force, and counts the change in the blocklist's
+    /// version, so every server reloads its copy (ADR 0024).
     async fn keep_blocked_host_version(
         &self,
         tx: &mut sqlx::Transaction<'static, sqlx::Any>,
@@ -278,8 +279,8 @@ impl Db {
         .bind(change.by)
         .bind(id)
         .execute(&mut **tx)
-        .await
-        .map(drop)
+        .await?;
+        self.bump_blocklist_version(tx).await
     }
 
     /// The takedowns in force, newest first.

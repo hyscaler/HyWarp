@@ -10,6 +10,7 @@ use hywarp_db::{NewSession, User};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::limiter::Shared;
 use crate::{ApiError, App, Authed, Body, ClientIp, Ready, SignedIn, cookies, session_until};
 
 /// Failed logins allowed per client address per window.
@@ -94,24 +95,17 @@ async fn login_challenge(
     ready: &Ready,
     token: Option<&str>,
     ip: &str,
-    (ip_key, email_key): (&str, &str),
+    (limits, ip_key, failures): (&Shared<'_>, &str, usize),
 ) -> Result<(), ApiError> {
     let Some(captcha) = &ready.config.captcha else {
         return Ok(());
-    };
-    let now = app.now();
-    let failures = {
-        let limiter = app.inner.limiter.lock().await;
-        limiter
-            .count(ip_key, now)
-            .max(limiter.count(email_key, now))
     };
     if failures < LOGIN_CAPTCHA_AFTER {
         return Ok(());
     }
     let checked = crate::captcha::check(app, captcha, token, ip).await;
     if checked.is_err() {
-        app.inner.limiter.lock().await.fail(ip_key, now);
+        limits.fail(&[ip_key]).await;
     }
     checked
 }
@@ -127,15 +121,18 @@ pub(crate) async fn login(
     let now = app.now();
     let email = body.email.trim().to_lowercase();
     let (ip_key, email_key) = (format!("login-ip:{ip}"), format!("login-email:{email}"));
-    {
-        let limiter = app.inner.limiter.lock().await;
-        limiter
-            .check(&ip_key, LOGIN_TRIES_PER_IP, now)
-            .and_then(|()| limiter.check(&email_key, LOGIN_TRIES_PER_EMAIL, now))
-            .map_err(ApiError::too_many)?;
-    }
+    // Counted in the database, so failures spread over several servers
+    // add up (docs/adr/0024-several-instances.md).
+    let limits = Shared::new(&ready.db, now);
+    let tries = limits.attempts(&[&ip_key, &email_key]).await?;
+    tries
+        .iter()
+        .zip([LOGIN_TRIES_PER_IP, LOGIN_TRIES_PER_EMAIL])
+        .try_for_each(|(attempts, max)| attempts.check(max))?;
+    let failures = tries.iter().map(|attempts| attempts.count()).max();
     let token = body.captcha_token.as_deref();
-    login_challenge(&app, &ready, token, &ip, (&ip_key, &email_key)).await?;
+    let challenge = (&limits, ip_key.as_str(), failures.unwrap_or_default());
+    login_challenge(&app, &ready, token, &ip, challenge).await?;
     let found = ready.db.credentials_by_email(&email).await?;
     // Unknown users are checked against a dummy hash, so the answer takes
     // the same time and does not reveal which emails exist.
@@ -146,15 +143,11 @@ pub(crate) async fn login(
         });
     let matches = password_matches(hash, body.password).await;
     let Some(credentials) = found.filter(|c| matches && !c.user.disabled) else {
-        {
-            let mut limiter = app.inner.limiter.lock().await;
-            limiter.fail(&ip_key, now);
-            limiter.fail(&email_key, now);
-        }
+        limits.fail(&[&ip_key, &email_key]).await;
         crate::audit::record(&ready, now, None, "login.failed", Some(&email), &ip).await;
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, WRONG_LOGIN));
     };
-    app.inner.limiter.lock().await.clear(&email_key);
+    limits.clear(&email_key).await;
     let user = credentials.user;
     if user.email_verified_at.is_none() {
         return Err(ApiError::forbidden(
@@ -240,13 +233,9 @@ pub(crate) async fn sign_up(
     let ready = app.ready_state().await?;
     let now = app.now();
     let key = format!("sign-up-ip:{ip}");
-    {
-        let mut limiter = app.inner.limiter.lock().await;
-        limiter
-            .check(&key, SIGN_UPS_PER_IP, now)
-            .map_err(ApiError::too_many)?;
-        limiter.fail(&key, now);
-    }
+    let limits = Shared::new(&ready.db, now);
+    limits.check(&[(&key, SIGN_UPS_PER_IP)]).await?;
+    limits.fail(&[&key]).await;
     let mut errors = hywarp_setup::FieldErrors::new();
     let answers = hywarp_setup::check_admin(&body.name, &body.email, &body.password)
         .map_err(|err| errors.extend(err))
@@ -361,12 +350,8 @@ pub(crate) async fn login_totp(
         .filter(|s| s.mfa_pending)
         .ok_or_else(ApiError::unauthorized)?;
     let key = format!("totp:{token_hash}");
-    app.inner
-        .limiter
-        .lock()
-        .await
-        .check(&key, TOTP_TRIES, now)
-        .map_err(ApiError::too_many)?;
+    let limits = Shared::new(&ready.db, now);
+    limits.check(&[(&key, TOTP_TRIES)]).await?;
     let credentials = ready
         .db
         .credentials(session.user_id)
@@ -378,13 +363,13 @@ pub(crate) async fn login_totp(
         None => false,
     };
     if !accepted {
-        app.inner.limiter.lock().await.fail(&key, now);
+        limits.fail(&[&key]).await;
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "That code is not correct. Try the next one.",
         ));
     }
-    app.inner.limiter.lock().await.clear(&key);
+    limits.clear(&key).await;
     ready
         .db
         .refresh_session(

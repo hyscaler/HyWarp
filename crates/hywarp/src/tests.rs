@@ -668,9 +668,43 @@ fn terminal_setup_stops() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn terminal_setup_joins_a_database_set_up_already() {
+    let t = testkit::sqlite().await;
+    with_user(&t, "eve@example.com").await;
+    let home = tempfile::tempdir().unwrap();
+    let path = t.dir.path().join("test.db").display().to_string();
+    let input = setup_answers(&sqlite_step(&path), "");
+    let dir = home.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&dir, &[], &input, &["setup"]))
+        .await
+        .unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.contains(
+            "\nThis database was set up already, so no admin was created: sign in with its \
+             admin account.\nSetup complete."
+        ),
+        "{}",
+        ran.out
+    );
+    assert!(home.path().join(".env").exists());
+    assert_eq!(t.db.count_users().await.unwrap(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn terminal_setup_into_a_used_database() {
     let t = testkit::sqlite().await;
-    with_user(&t, "ada@example.com").await;
+    // A member with the admin's email, and no admin yet.
+    t.db.create_user(&NewUser {
+        email: "ada@example.com",
+        name: "Ada",
+        role: Role::Member,
+        password_hash: "hash",
+        change: hywarp_db::Change { at: 1, by: None },
+        email_verified: true,
+    })
+    .await
+    .unwrap();
     let home = tempfile::tempdir().unwrap();
     let path = t.dir.path().join("test.db").display().to_string();
     let input = setup_answers(&sqlite_step(&path), "");
@@ -1148,6 +1182,59 @@ fn service_files_that_cannot_be_read() {
     for args in [&["service", "status"][..], &["service", "restart"]] {
         let ran = hywarp(dir.path(), &[], "", args);
         assert!(ran.err.starts_with("error: Cannot open "), "{}", ran.err);
+    }
+}
+
+/// A second server on a SQLite file another server uses, from a folder of
+/// its own, stops with a message (docs/adr/0024-several-instances.md).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sqlite_database_serves_one_server() {
+    let t = installed().await;
+    let url = t.database.url().expose().to_string();
+    let path = url.strip_prefix("sqlite://").unwrap();
+    let held = std::fs::File::create(format!("{path}.lock")).unwrap();
+    held.try_lock().unwrap();
+    let dir = t.dir.path().to_path_buf();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&dir, &[], "", &["start"]))
+        .await
+        .unwrap();
+    assert_eq!(ran.code, 1);
+    assert_eq!(
+        ran.err,
+        format!(
+            "error: Cannot lock {path}.lock: another HyWarp server uses this SQLite database. \
+             SQLite serves one server; run several on PostgreSQL (docs/DEPLOYMENT.md).\n"
+        )
+    );
+}
+
+/// A server on PostgreSQL takes no lock file: several may share it.
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_on_postgres_share_the_database() {
+    let Some(t) = testkit::postgres().await else {
+        return;
+    };
+    let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    for home in &homes {
+        hywarp_config::write_env(
+            home.path(),
+            &[("DATABASE_URL", t.database.url().expose().to_string())],
+        )
+        .unwrap();
+    }
+    // Both at once, each from its own folder.
+    let runs: Vec<_> = homes
+        .iter()
+        .map(|home| {
+            let dir = home.path().to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                serve_once(&dir, &[], "/readyz", r#"{"status":"ready"}"#)
+            })
+        })
+        .collect();
+    for run in runs {
+        let ran = run.await.unwrap();
+        assert_eq!((ran.code, ran.err.as_str()), (0, ""));
     }
 }
 
