@@ -28,14 +28,17 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{Mutex, RwLock, watch};
 
 mod abuse;
+mod analytics;
 mod assets;
 mod audit;
 mod auth;
+mod brief;
 pub mod captcha;
 mod click_queue;
 pub mod cookies;
 mod email;
 mod error;
+mod geo;
 mod limiter;
 mod links;
 mod links_csv;
@@ -46,10 +49,14 @@ mod qr;
 mod setup;
 mod sso;
 mod tags;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 mod tokens;
 mod users;
 
+pub use brief::{SCREEN_REPORT_MAX, SCREEN_SIDE_MAX, SCREEN_TOKEN_LEN, parse_screen_report};
 pub use error::ApiError;
+pub use geo::{Geo, Place};
 use limiter::Limiter;
 
 /// The application's display name, for TOTP labels.
@@ -141,6 +148,9 @@ pub struct Ready {
     pub db: Db,
     /// The configuration.
     pub config: Arc<Config>,
+    /// The GeoIP database of `GEOIP_DATABASE`, opened when the server
+    /// starts (ADR 0022); `None` without one.
+    pub geo: Option<Arc<Geo>>,
 }
 
 enum Mode {
@@ -153,6 +163,8 @@ struct Inner {
     limiter: Mutex<Limiter>,
     /// Link creations per user, within an hour.
     link_limiter: Mutex<Limiter>,
+    /// Screen size reports per address, within a minute (ADR 0022).
+    screen_limiter: Mutex<Limiter>,
     sso_pending: Mutex<HashMap<String, sso::Pending>>,
     metrics: Arc<Mutex<metrics::Metrics>>,
     clicks: click_queue::Clicks,
@@ -184,6 +196,7 @@ impl App {
                 mode: RwLock::new(mode),
                 limiter: Mutex::new(Limiter::default()),
                 link_limiter: Mutex::new(Limiter::new(3600)),
+                screen_limiter: Mutex::new(Limiter::new(brief::SCREEN_WINDOW)),
                 sso_pending: Mutex::new(HashMap::new()),
                 clicks: click_queue::Clicks::new(metrics.clone()),
                 metrics,
@@ -271,6 +284,20 @@ impl App {
             .await
             .map_err(ApiError::from)
     }
+
+    /// Deletes the click rows of detailed analytics that are older than
+    /// `ANALYTICS_RETENTION_DAYS` (ADR 0022); the binary calls this
+    /// periodically. It runs with detailed analytics off too, so rows kept
+    /// before they were turned off still reach their end.
+    pub async fn sweep_visits(&self) -> Result<u64, ApiError> {
+        let ready = self.ready_state().await?;
+        let kept = i64::from(ready.config.analytics.retention_days) * 86_400;
+        ready
+            .db
+            .delete_visits_before(self.now() - kept)
+            .await
+            .map_err(ApiError::from)
+    }
 }
 
 /// The client address: the last `X-Forwarded-For` hop behind a proxy, the
@@ -280,15 +307,23 @@ pub struct ClientIp(pub String);
 
 impl ClientIp {
     fn from_parts(parts: &Parts, behind_proxy: bool) -> ClientIp {
+        ClientIp::of(&parts.headers, &parts.extensions, behind_proxy)
+    }
+
+    /// The client address of a request with these headers and extensions.
+    fn of(
+        headers: &axum::http::HeaderMap,
+        extensions: &axum::http::Extensions,
+        behind_proxy: bool,
+    ) -> ClientIp {
         let forwarded = behind_proxy
-            .then(|| parts.headers.get("x-forwarded-for"))
+            .then(|| headers.get("x-forwarded-for"))
             .flatten()
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.rsplit(',').next())
             .map(|hop| hop.trim().to_string())
             .filter(|hop| !hop.is_empty());
-        let socket = parts
-            .extensions
+        let socket = extensions
             .get::<axum::extract::ConnectInfo<SocketAddr>>()
             .map(|info| info.0.ip().to_string());
         ClientIp(forwarded.or(socket).unwrap_or_else(|| "unknown".into()))
@@ -646,6 +681,10 @@ pub fn router(app: App) -> Router {
         .route("/links/{id}/restore", post(links::restore))
         .route("/links/{id}/history", get(links::history))
         .route("/links/{id}/stats", get(links::stats))
+        .route("/links/{id}/analytics", get(analytics::summary))
+        .route("/links/{id}/clicks", get(analytics::clicks))
+        .route("/links/{id}/clicks.csv", get(analytics::export))
+        .route(brief::SCREEN_ROUTE, post(brief::screen))
         .route("/links/{id}/qr.svg", get(links::qr))
         .route("/workspaces/{id}/tags", get(tags::list).post(tags::create))
         .route("/workspaces/{id}/tags/deleted", get(tags::deleted))

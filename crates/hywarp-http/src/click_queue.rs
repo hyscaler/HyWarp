@@ -8,18 +8,27 @@
 //! so a flood of redirects can hold at most [`CAPACITY`] clicks in memory
 //! and at most one database connection, however slow the database is. A
 //! click offered to a full queue is dropped and counted as lost.
+//!
+//! With detailed analytics on (docs/adr/0022-detailed-analytics.md) the
+//! worker also keeps a row of the click, and the screen size a browser
+//! reports afterwards goes through the same queue, so it always finds its
+//! row written.
 
+use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
-use hywarp_db::Click;
+use hywarp_db::{Click, DbError, NewVisit};
+use hywarp_links::agent;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::Ready;
 use crate::metrics::Metrics;
 
-/// Clicks that can wait for the worker: about a hundred kilobytes of memory,
-/// and a burst of a few seconds at the few hundred clicks a second one worker
-/// records. A longer flood loses the surplus; a redirect never waits.
+/// Clicks that can wait for the worker: about a hundred kilobytes of memory
+/// (about a megabyte with detailed analytics, which queue the user agent
+/// too), and a burst of a few seconds at the few hundred clicks a second
+/// one worker records. A longer flood loses the surplus; a redirect never
+/// waits.
 pub(crate) const CAPACITY: usize = 1024;
 
 /// A click waiting to be recorded.
@@ -29,11 +38,44 @@ pub(crate) struct Pending {
     pub(crate) at: i64,
     pub(crate) host: String,
     pub(crate) bot: bool,
+    /// What detailed analytics keep of the visitor; `None` while they are
+    /// off.
+    pub(crate) detail: Option<Detail>,
+}
+
+/// The visitor of a click, as detailed analytics keep them.
+pub(crate) struct Detail {
+    /// The address, when the connection or the proxy told one.
+    pub(crate) ip: Option<IpAddr>,
+    /// The `User-Agent`, already capped.
+    pub(crate) user_agent: String,
+    /// SHA-256 of the token the browser reports its screen size with.
+    pub(crate) screen_token: Option<String>,
+}
+
+/// A screen size a browser reported for an earlier click.
+pub(crate) struct Screen {
+    pub(crate) ready: Ready,
+    /// SHA-256 of the token the report came with.
+    pub(crate) token_hash: String,
+    pub(crate) width: i64,
+    pub(crate) height: i64,
+    /// Unix seconds the report came in.
+    pub(crate) at: i64,
+}
+
+/// How long after its click a screen size is still accepted, in seconds.
+pub(crate) const SCREEN_TOKEN_SECONDS: i64 = 300;
+
+/// What waits in the queue.
+pub(crate) enum Job {
+    Click(Pending),
+    Screen(Screen),
 }
 
 /// The queue, with its worker started on first use (inside the runtime).
 pub(crate) struct Clicks {
-    pub(crate) sender: OnceLock<mpsc::Sender<Pending>>,
+    pub(crate) sender: OnceLock<mpsc::Sender<Job>>,
     pub(crate) metrics: Arc<Mutex<Metrics>>,
 }
 
@@ -48,31 +90,89 @@ impl Clicks {
     /// Queues a click; a full queue drops it and counts it as lost. Never
     /// waits for the database.
     pub(crate) async fn count(&self, pending: Pending) {
+        self.offer(Job::Click(pending)).await;
+    }
+
+    /// Queues a reported screen size, behind the click it belongs to.
+    pub(crate) async fn screen(&self, screen: Screen) {
+        self.offer(Job::Screen(screen)).await;
+    }
+
+    async fn offer(&self, job: Job) {
         let sender = self.sender.get_or_init(|| {
             let (sender, receiver) = mpsc::channel(CAPACITY);
             tokio::spawn(work(receiver, self.metrics.clone()));
             sender
         });
-        if sender.try_send(pending).is_err() {
+        if sender.try_send(job).is_err() {
             lost(&self.metrics, None).await;
         }
     }
 }
 
-/// Records queued clicks until every sender is gone. A failure loses that
-/// click only; the worker goes on.
-pub(crate) async fn work(mut receiver: mpsc::Receiver<Pending>, metrics: Arc<Mutex<Metrics>>) {
-    while let Some(pending) = receiver.recv().await {
-        let click = Click {
-            link_id: pending.link_id,
-            at: pending.at,
-            referrer_host: &pending.host,
-            bot: pending.bot,
+/// Records what is queued until every sender is gone. A failure loses
+/// that click only; the worker goes on.
+pub(crate) async fn work(mut receiver: mpsc::Receiver<Job>, metrics: Arc<Mutex<Metrics>>) {
+    while let Some(job) = receiver.recv().await {
+        let recorded = match job {
+            Job::Click(pending) => record(&pending).await,
+            Job::Screen(screen) => screen
+                .ready
+                .db
+                .set_visit_screen(
+                    &screen.token_hash,
+                    screen.width,
+                    screen.height,
+                    screen.at - SCREEN_TOKEN_SECONDS,
+                )
+                .await
+                .map(drop),
         };
-        if let Err(err) = pending.ready.db.record_click(&click).await {
+        if let Err(err) = recorded {
             lost(&metrics, Some(&err.to_string())).await;
         }
     }
+}
+
+/// Counts a click and, with detailed analytics on, keeps its row: the
+/// device, system and browser read from the user agent, and the place the
+/// GeoIP database gives for the address. All of it happens here, after the
+/// redirect was answered.
+async fn record(pending: &Pending) -> Result<(), DbError> {
+    let db = &pending.ready.db;
+    db.record_click(&Click {
+        link_id: pending.link_id,
+        at: pending.at,
+        referrer_host: &pending.host,
+        bot: pending.bot,
+    })
+    .await?;
+    let Some(detail) = &pending.detail else {
+        return Ok(());
+    };
+    let seen = agent::classify(&detail.user_agent);
+    let place = detail
+        .ip
+        .zip(pending.ready.geo.as_deref())
+        .map(|(ip, geo)| geo.place(ip))
+        .unwrap_or_default();
+    let ip = detail.ip.map(|ip| ip.to_string()).unwrap_or_default();
+    db.record_visit(&NewVisit {
+        link_id: pending.link_id,
+        at: pending.at,
+        ip: &ip,
+        user_agent: &detail.user_agent,
+        device: seen.device.as_str(),
+        os: seen.system,
+        browser: seen.browser,
+        referrer_host: &pending.host,
+        bot: pending.bot,
+        country: &place.country,
+        city: &place.city,
+        screen_token: detail.screen_token.as_deref(),
+    })
+    .await
+    .map(drop)
 }
 
 /// Counts a lost click and logs it only now and then, so a flood or a

@@ -22,10 +22,10 @@ A new feature usually adds queries to `hywarp-db` (or a new `<app>-<feature>` cr
 
 `hywarp start` (also the default command):
 
-1. Refuses root (Unix), loads `.env` with the real environment on top
+1. Refuses root (Unix), loads `.env` with the real environment on top, and reads the GeoIP database into memory when `GEOIP_DATABASE` names one
 2. Takes the exclusive lock `run/hywarp.lock`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
 3. With a configuration: connects, runs migrations, and serves the application. Without one: setup mode (below)
-4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions, and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
+4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions and of click rows past their retention (ADR 0022), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
 
 `hywarp service start` runs the same binary with `start` in the background, detached, with its output appended to `logs/hywarp.log` (rotated at 10 MiB, five kept), and waits until it has written its pid, so a server that cannot bind is reported as failed. While a server has the lock but no pid yet it is starting, and `service stop` refuses to signal it. `service stop` sends SIGTERM (Unix) or writes the stop file (Windows), and kills the server after 15 seconds.
 
@@ -44,7 +44,8 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
         /healthz, /readyz
         /api/v1/...      -> extractors -> handler -> Db
         GET /{slug}      -> 302 to a live link's target (410 when taken down or its host is blocked;
-                            the QR code of a mobile-only link for anything but a phone or tablet)
+                            the QR code of a mobile-only link for anything but a phone or tablet;
+                            with detailed analytics on, a browser gets a brief page first, ADR 0022)
         anything else    -> embedded frontend (index.html for app routes)
 ```
 

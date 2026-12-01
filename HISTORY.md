@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-11-30: Detailed analytics, as an opt-in
+
+- [ADR 0022](docs/adr/0022-detailed-analytics.md) amends [ADR 0013](docs/adr/0013-click-statistics.md): with `ANALYTICS_DETAILED=true` each click keeps a row (address, user agent, device, system, browser, referrer host, screen size, and country and city from an optional MMDB file), deleted after `ANALYTICS_RETENTION_DAYS` (90). Off by default, and then nothing changed
+- A browser gets a brief page in place of the `302` that reports its screen size with a one-time token and goes on at once; programs, crawlers and link previews keep the `302`. The destination is only ever escaped HTML, and the page's one script is a constant allowed by its hash
+- Rows are written on the click queue, at most 10 000 per link and day. A visitor is a distinct pair of address and user agent. The QR page of a mobile-only link keeps no row
+- `maxminddb` reads the GeoIP file into memory at start; a file that cannot be read stops the start
+- The statistics dialog became the page `/links/{id}/analytics`, with a date range, breakdowns, the single clicks and a CSV export, for members of the link's workspace only
+
 ## 2026-11-30: The workspace switcher and organization settings
 
 - A switcher at the top of the sidebar chooses the workspace the whole dashboard shows, kept per user in the browser; the Organizations list became the Organization page, with General, Members, Invitations, Activity and Danger zone tabs ([ADR 0023](docs/adr/0023-organization-switcher-and-settings.md))

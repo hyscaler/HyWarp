@@ -270,9 +270,42 @@ export interface LinkTakedown {
 export type LinkStatus =
   'active' | 'expired' | 'disabled' | 'blocked' | 'taken_down'
 
-/** A link's clicks over the last days, in UTC days (no visitor data is kept). */
-export interface LinkStats {
+/** A range of UTC days, both included, each `YYYY-MM-DD`. */
+export interface DayRange {
+  from: string
+  to: string
+}
+
+/** Clicks by people with one value of a breakdown. */
+export interface ClickShare {
+  name: string
+  clicks: number
+}
+
+/** What detailed analytics kept of people's clicks in a range. */
+export interface LinkAnalyticsDetail {
+  /** Single clicks older than this many days are deleted. */
+  retention_days: number
+  /** Whether the installation has a GeoIP database, so places are kept. */
+  location: boolean
+  /** Different pairs of address and user agent. */
+  visitors: number
+  devices: ClickShare[]
+  systems: ClickShare[]
+  browsers: ClickShare[]
+  screens: { width: number; height: number; clicks: number }[]
+  /** By ISO 3166-1 alpha-2 code. */
+  countries: ClickShare[]
+  cities: { city: string; country: string; clicks: number }[]
+}
+
+/** A link's analytics over a range of UTC days. */
+export interface LinkAnalytics {
   link_id: number
+  workspace_id: number
+  slug: string
+  target_url: string
+  deleted: boolean
   /** All time. */
   total: number
   /** First and last day of the range, `YYYY-MM-DD`. */
@@ -283,6 +316,36 @@ export interface LinkStats {
   range_bots: number
   series: { day: string; clicks: number; bots: number }[]
   referrers: { host: string; clicks: number }[]
+  /** `null` while the installation keeps no row per click. */
+  detail: LinkAnalyticsDetail | null
+}
+
+/** One click, as detailed analytics keep it. */
+export interface LinkClick {
+  id: number
+  /** Unix seconds. */
+  at: number
+  /** The visitor's address; empty when unknown. */
+  ip: string
+  user_agent: string
+  /** `phone`, `tablet`, `desktop` or `other`. */
+  device: string
+  system: string
+  browser: string
+  referrer_host: string
+  bot: boolean
+  /** CSS pixels; `null` when the browser did not report them. */
+  screen_width: number | null
+  screen_height: number | null
+  /** ISO 3166-1 alpha-2; empty when unknown. */
+  country: string
+  city: string
+}
+
+/** A page of clicks, newest first; `next` is the `before` of the following page. */
+export interface LinkClicksPage {
+  items: LinkClick[]
+  next: number | null
 }
 
 /** A link's state after one change. */

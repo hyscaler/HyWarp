@@ -110,6 +110,7 @@ The server these start is the same one `service start` runs, so `hywarp service 
 - CAPTCHA: see [CAPTCHA](#captcha-optional) below
 - Metrics: set `METRICS_TOKEN` in `.env` and scrape `/metrics` with `Authorization: Bearer <token>` (docs/API.md)
 - Limits: `LINK_CREATE_PER_HOUR` (default 120) caps the links one user may create per hour; more answers `429` with `Retry-After`
+- Detailed analytics: see [Detailed analytics](#detailed-analytics-optional) below
 - `./hywarp admin reset-password <email>` resets a password and ends that account's sessions
 
 ## CAPTCHA (optional)
@@ -147,6 +148,35 @@ Each provider publishes keys for trying the flow by hand without an account. The
 | `recaptcha` | `6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI` | `6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe` | Always passes, with a warning in the widget |
 
 To check an installation: open `/sign-up` and see the widget, submit once without solving it ("Complete the challenge to continue."), then solve it and sign up. Fail a sign-in three times and see the widget appear on `/sign-in`.
+
+## Detailed analytics (optional)
+
+By default HyWarp counts clicks per link, day and referring site and keeps nothing about the people who click ([ADR 0013](adr/0013-click-statistics.md)). Detailed analytics ([ADR 0022](adr/0022-detailed-analytics.md)) add a row per click and a page per link with visitors, devices, browsers, screen sizes, places and the single clicks.
+
+```
+ANALYTICS_DETAILED=true
+ANALYTICS_RETENTION_DAYS=90                 # 1 to 3650
+GEOIP_DATABASE=data/dbip-city-lite.mmdb     # optional
+```
+
+**Read this before turning it on.** Each click then stores the visitor's full IP address and user agent, with the device, screen size, referring site and, with a GeoIP database, country and city. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
+
+- a privacy notice that says what is collected by its short links, why, and for how long
+- a retention period it can defend. 90 days is a default, not advice; shorter is easier to justify
+- a decision on who may be a member of a workspace, since every member, viewers included, sees the addresses of that workspace's links and can export them
+
+What changes for visitors:
+
+- A browser gets a brief page before the redirect, which reports its screen size and goes on. It adds one request to every click. Crawlers, link previews, scripts and command line clients keep the plain `302`
+- The destination sees the short link host as the referrer, no longer the site the visitor came from
+
+Settings:
+
+- `BEHIND_PROXY` must be right first. Behind a proxy without `BEHIND_PROXY=true`, every click stores the proxy's address
+- `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted for good, every hour. The daily counts stay, so totals and charts survive. The sweep also runs with `ANALYTICS_DETAILED` off, so turning it off lets the kept rows run out; `ANALYTICS_RETENTION_DAYS=1` removes them within a day
+- `GEOIP_DATABASE`: the path of an MMDB file with country or city data, relative to the installation folder or absolute. Without it no location is kept and the page hides that section. HyWarp ships no database and downloads none. [DB-IP Lite](https://db-ip.com/db/lite.php) (free, asks for attribution) and [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) (free account) both work; download the `.mmdb` file, unpack it, and replace it when a new one comes out (monthly for DB-IP Lite), then restart. The file is read into memory when the server starts: a few megabytes for a country database, a hundred or more for a city one. A file that cannot be read stops the start with a message, and `./hywarp config check` shows the same
+- A link keeps at most 10 000 click rows per day; clicks beyond that are counted but leave no row
+- To erase one visitor's rows on request before they age out, delete them from `link_visits` by `ip` in the database; there is no command for it yet
 
 ## Docker (optional)
 

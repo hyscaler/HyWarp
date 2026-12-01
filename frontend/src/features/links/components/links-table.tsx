@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import {
   ChevronLeft,
   ChevronRight,
@@ -40,7 +41,6 @@ type Props = {
   onEdit: (link: ShortLink) => void
   onDelete: (link: ShortLink) => void
   onHistory: (link: ShortLink) => void
-  onStats: (link: ShortLink) => void
   onQr: (link: ShortLink) => void
   /** Filters the list by a tag. */
   onTag: (name: string) => void
@@ -65,7 +65,6 @@ export function LinksTable({
   onEdit,
   onDelete,
   onHistory,
-  onStats,
   onQr,
   onTag,
 }: Props) {
@@ -197,8 +196,13 @@ export function LinksTable({
                 >
                   Edit
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onStats(link)}>
-                  Statistics
+                <DropdownMenuItem asChild>
+                  <Link
+                    to='/links/$id/analytics'
+                    params={{ id: String(link.id) }}
+                  >
+                    Analytics
+                  </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onQr(link)}>
                   QR code

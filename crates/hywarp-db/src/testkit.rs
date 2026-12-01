@@ -150,6 +150,15 @@ impl Db {
             .await
             .unwrap_or_else(|err| unreachable!("{sql}: {err}"));
     }
+
+    /// Reads one text value, which may be `NULL`, with a fixed statement,
+    /// for tests of a column no query answers.
+    pub async fn text_for_tests(&self, sql: &'static str) -> Option<String> {
+        sqlx::query_scalar(sql)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| unreachable!("{sql}: {err}"))
+    }
 }
 
 /// Fails a test that runs SQL only some engines accept (ADR 0004), or whose

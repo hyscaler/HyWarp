@@ -39,7 +39,7 @@ To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on L
 
 ## Planned
 
-- **Short links**: create, edit and delete short links with custom or generated slugs, fast redirects, and click statistics. A link can be mobile only: phones and tablets are redirected, and a desktop sees the QR code of the short link to scan instead ([ADR 0021](docs/adr/0021-mobile-only-links.md))
+- **Short links**: create, edit and delete short links with custom or generated slugs, fast redirects, and click statistics. Detailed analytics per link (visitors, devices, screen sizes, places) are an opt-in of the installation. A link can be mobile only: phones and tablets are redirected, and a desktop sees the QR code of the short link to scan instead ([ADR 0021](docs/adr/0021-mobile-only-links.md))
 - **Personal workspaces and organizations**: every user has a personal workspace and can belong to any number of organizations, joined by invitation only, with Owner, Admin, Member and Viewer roles ([ADR 0011](docs/adr/0011-organizations.md))
 - **API**: create links from scripts and tools with personal API tokens
 

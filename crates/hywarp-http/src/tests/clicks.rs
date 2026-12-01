@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::links::{link, organization, personal};
 use super::*;
+use crate::click_queue::Job;
 
 const TOKEN: &str = "a metrics token of thirty-two chars";
 const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0";
@@ -334,6 +335,7 @@ fn pending(ready: &Ready, link_id: i64) -> crate::click_queue::Pending {
         at: START,
         host: String::new(),
         bot: false,
+        detail: None,
     }
 }
 
@@ -360,7 +362,8 @@ async fn a_full_queue_drops_the_click_and_counts_it() {
     // The first click fits; the other three were lost (the third silently,
     // see `only_now_and_then_is_a_loss_logged`).
     assert_eq!(world.app.inner.metrics.lock().await.click_lost(), 4);
-    assert_eq!(receiver.recv().await.map(|p| p.link_id), Some(1));
+    let first = receiver.recv().await;
+    assert!(matches!(first, Some(Job::Click(pending)) if pending.link_id == 1));
     assert!(receiver.try_recv().is_err());
 }
 
@@ -373,7 +376,7 @@ async fn the_worker_records_what_is_queued_until_the_queue_closes() {
     let ready = world.app.ready_state().await.unwrap();
     let (sender, receiver) = tokio::sync::mpsc::channel(4);
     for _ in 0..3 {
-        sender.send(pending(&ready, id)).await.ok();
+        sender.send(Job::Click(pending(&ready, id))).await.ok();
     }
     drop(sender);
     crate::click_queue::work(receiver, world.app.inner.metrics.clone()).await;

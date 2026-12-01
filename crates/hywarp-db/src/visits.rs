@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Detailed analytics (docs/adr/0022-detailed-analytics.md): one row per
+//! click, written only while an installation has turned them on.
+//!
+//! The rows hold personal data (the visitor's address and user agent), so
+//! they are deleted for good once they are older than the retention the
+//! installation chose. Like the counters of [`crate::Click`] they are
+//! events: no soft delete, no history, no foreign key.
+
+use crate::{Db, DbError};
+
+/// Most rows one link keeps per UTC day. Further clicks that day are still
+/// counted (ADR 0013) but leave no row, so a flood of one link cannot grow
+/// the table without bound.
+pub const MAX_VISITS_PER_DAY: i64 = 10_000;
+
+/// One click to keep a row of. Every text is already validated and capped.
+#[derive(Clone, Copy, Debug)]
+pub struct NewVisit<'a> {
+    /// The link that redirected.
+    pub link_id: i64,
+    /// Unix seconds.
+    pub at: i64,
+    /// The visitor's address; empty when unknown.
+    pub ip: &'a str,
+    /// The `User-Agent`, capped.
+    pub user_agent: &'a str,
+    /// `phone`, `tablet`, `desktop` or `other`.
+    pub device: &'a str,
+    /// The operating system's name.
+    pub os: &'a str,
+    /// The browser's name.
+    pub browser: &'a str,
+    /// The referrer's host; empty when unknown.
+    pub referrer_host: &'a str,
+    /// Whether the visitor looks like a program.
+    pub bot: bool,
+    /// ISO 3166-1 alpha-2; empty when unknown.
+    pub country: &'a str,
+    /// The city's name; empty when unknown.
+    pub city: &'a str,
+    /// SHA-256 of the token the browser reports its screen size with.
+    pub screen_token: Option<&'a str>,
+}
+
+/// A kept click.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Visit {
+    /// Its ID; later clicks have larger ones.
+    pub id: i64,
+    /// Unix seconds.
+    pub clicked_at: i64,
+    /// The visitor's address; empty when unknown.
+    pub ip: String,
+    /// The `User-Agent`.
+    pub user_agent: String,
+    /// `phone`, `tablet`, `desktop` or `other`.
+    pub device: String,
+    /// The operating system.
+    pub os: String,
+    /// The browser.
+    pub browser: String,
+    /// The referrer's host; empty when unknown.
+    pub referrer_host: String,
+    /// 1 for a program, else 0.
+    pub bot: i64,
+    /// The screen's width in CSS pixels, when the browser reported it.
+    pub screen_width: Option<i64>,
+    /// The screen's height.
+    pub screen_height: Option<i64>,
+    /// ISO 3166-1 alpha-2; empty when unknown.
+    pub country: String,
+    /// The city's name; empty when unknown.
+    pub city: String,
+}
+
+/// What people's clicks are counted by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dimension {
+    /// The kind of device.
+    Device,
+    /// The operating system.
+    Os,
+    /// The browser.
+    Browser,
+    /// The country.
+    Country,
+}
+
+/// People's clicks with one value of a [`Dimension`].
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Share {
+    /// The value.
+    pub name: String,
+    /// Its clicks.
+    pub clicks: i64,
+}
+
+/// People's clicks from one city.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct CityClicks {
+    /// The city's name.
+    pub city: String,
+    /// Its country, ISO 3166-1 alpha-2.
+    pub country: String,
+    /// Its clicks.
+    pub clicks: i64,
+}
+
+/// People's clicks from one screen size.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct ScreenClicks {
+    /// CSS pixels.
+    pub width: i64,
+    /// CSS pixels.
+    pub height: i64,
+    /// Its clicks.
+    pub clicks: i64,
+}
+
+/// A link and a range of UTC days, both ends included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisitRange {
+    /// The link.
+    pub link_id: i64,
+    /// The first day.
+    pub from_day: i64,
+    /// The last day.
+    pub to_day: i64,
+}
+
+impl Db {
+    /// Keeps a row of a click, unless its link already has
+    /// [`MAX_VISITS_PER_DAY`] that day; whether it was kept.
+    pub async fn record_visit(&self, visit: &NewVisit<'_>) -> Result<bool, DbError> {
+        let day = visit.at.div_euclid(86_400);
+        sqlx::query(self.sql(
+            "INSERT INTO link_visits (link_id, clicked_at, day, ip, user_agent, device, os, \
+             browser, referrer_host, bot, country, city, screen_token) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 \
+             WHERE (SELECT COUNT(*) FROM link_visits WHERE link_id = $14 AND day = $15) < $16",
+        ))
+        .bind(visit.link_id)
+        .bind(visit.at)
+        .bind(day)
+        .bind(visit.ip)
+        .bind(visit.user_agent)
+        .bind(visit.device)
+        .bind(visit.os)
+        .bind(visit.browser)
+        .bind(visit.referrer_host)
+        .bind(i64::from(visit.bot))
+        .bind(visit.country)
+        .bind(visit.city)
+        .bind(visit.screen_token)
+        .bind(visit.link_id)
+        .bind(day)
+        .bind(MAX_VISITS_PER_DAY)
+        .execute(&self.pool)
+        .await
+        .map(|done| done.rows_affected() > 0)
+        .map_err(DbError::from)
+    }
+
+    /// Writes the screen size a browser reported into the click whose
+    /// token hashes to `token_hash`, if it was made at `since` or later,
+    /// and uses the token up; whether there was such a click.
+    pub async fn set_visit_screen(
+        &self,
+        token_hash: &str,
+        width: i64,
+        height: i64,
+        since: i64,
+    ) -> Result<bool, DbError> {
+        sqlx::query(self.sql(
+            "UPDATE link_visits SET screen_width = $1, screen_height = $2, screen_token = NULL \
+             WHERE screen_token = $3 AND clicked_at >= $4",
+        ))
+        .bind(width)
+        .bind(height)
+        .bind(token_hash)
+        .bind(since)
+        .execute(&self.pool)
+        .await
+        .map(|done| done.rows_affected() > 0)
+        .map_err(DbError::from)
+    }
+
+    /// Deletes, for good, the rows of clicks made before `before`; how
+    /// many.
+    pub async fn delete_visits_before(&self, before: i64) -> Result<u64, DbError> {
+        sqlx::query(self.sql("DELETE FROM link_visits WHERE clicked_at < $1"))
+            .bind(before)
+            .execute(&self.pool)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(DbError::from)
+    }
+
+    /// How many different visitors clicked in `range`: the distinct pairs
+    /// of address and user agent among people's clicks.
+    pub async fn visitors(&self, range: VisitRange) -> Result<i64, DbError> {
+        sqlx::query_scalar(self.sql(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT ip, user_agent FROM link_visits \
+             WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0) AS visitors",
+        ))
+        .bind(range.link_id)
+        .bind(range.from_day)
+        .bind(range.to_day)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// The `limit` values of `dimension` with the most clicks by people in
+    /// `range`, most first; clicks with an empty value are left out.
+    pub async fn visit_shares(
+        &self,
+        dimension: Dimension,
+        range: VisitRange,
+        limit: i64,
+    ) -> Result<Vec<Share>, DbError> {
+        let statement = match dimension {
+            Dimension::Device => {
+                "SELECT device AS name, COUNT(*) AS clicks FROM link_visits \
+                 WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND device <> '' \
+                 GROUP BY device ORDER BY COUNT(*) DESC, device LIMIT $4"
+            }
+            Dimension::Os => {
+                "SELECT os AS name, COUNT(*) AS clicks FROM link_visits \
+                 WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND os <> '' \
+                 GROUP BY os ORDER BY COUNT(*) DESC, os LIMIT $4"
+            }
+            Dimension::Browser => {
+                "SELECT browser AS name, COUNT(*) AS clicks FROM link_visits \
+                 WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND browser <> '' \
+                 GROUP BY browser ORDER BY COUNT(*) DESC, browser LIMIT $4"
+            }
+            Dimension::Country => {
+                "SELECT country AS name, COUNT(*) AS clicks FROM link_visits \
+                 WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND country <> '' \
+                 GROUP BY country ORDER BY COUNT(*) DESC, country LIMIT $4"
+            }
+        };
+        sqlx::query_as::<_, Share>(self.sql(statement))
+            .bind(range.link_id)
+            .bind(range.from_day)
+            .bind(range.to_day)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(DbError::from)
+    }
+
+    /// The `limit` cities with the most clicks by people in `range`, most
+    /// first; clicks without a city are left out.
+    pub async fn visit_cities(
+        &self,
+        range: VisitRange,
+        limit: i64,
+    ) -> Result<Vec<CityClicks>, DbError> {
+        sqlx::query_as::<_, CityClicks>(self.sql(
+            "SELECT city, country, COUNT(*) AS clicks FROM link_visits \
+             WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND city <> '' \
+             GROUP BY city, country ORDER BY COUNT(*) DESC, city, country LIMIT $4",
+        ))
+        .bind(range.link_id)
+        .bind(range.from_day)
+        .bind(range.to_day)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// The `limit` screen sizes with the most clicks by people in `range`,
+    /// most first; clicks whose browser did not report one are left out.
+    pub async fn visit_screens(
+        &self,
+        range: VisitRange,
+        limit: i64,
+    ) -> Result<Vec<ScreenClicks>, DbError> {
+        sqlx::query_as::<_, ScreenClicks>(self.sql(
+            "SELECT screen_width AS width, screen_height AS height, COUNT(*) AS clicks \
+             FROM link_visits WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 \
+             AND screen_width IS NOT NULL AND screen_height IS NOT NULL \
+             GROUP BY screen_width, screen_height \
+             ORDER BY COUNT(*) DESC, screen_width, screen_height LIMIT $4",
+        ))
+        .bind(range.link_id)
+        .bind(range.from_day)
+        .bind(range.to_day)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+
+    /// Up to `limit` clicks in `range` with an ID below `before`, newest
+    /// first, bots included.
+    pub async fn visits(
+        &self,
+        range: VisitRange,
+        before: i64,
+        limit: i64,
+    ) -> Result<Vec<Visit>, DbError> {
+        sqlx::query_as::<_, Visit>(self.sql(
+            "SELECT id, clicked_at, ip, user_agent, device, os, browser, referrer_host, bot, \
+             screen_width, screen_height, country, city FROM link_visits \
+             WHERE link_id = $1 AND day >= $2 AND day <= $3 AND id < $4 \
+             ORDER BY id DESC LIMIT $5",
+        ))
+        .bind(range.link_id)
+        .bind(range.from_day)
+        .bind(range.to_day)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DbError::from)
+    }
+}
+
+#[cfg(test)]
+mod tests;

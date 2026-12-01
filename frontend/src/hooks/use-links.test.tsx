@@ -16,7 +16,8 @@ import {
   useImportLinks,
   useLink,
   useLinkHistory,
-  useLinkStats,
+  useLinkAnalytics,
+  useLinkClicks,
   useLinks,
   useRestoreLink,
   useUpdateLink,
@@ -67,14 +68,15 @@ describe('link hooks', () => {
     await waitFor(() => expect(deleted.result.current.data?.total).toBe(1))
     const history = renderHook(() => useLinkHistory(7), { wrapper })
     await waitFor(() => expect(history.result.current.isSuccess).toBe(true))
-    const stats = renderHook(() => useLinkStats(7, 30), { wrapper })
+    const range = { from: '2023-10-16', to: '2023-11-14' }
+    const stats = renderHook(() => useLinkAnalytics(7, range), { wrapper })
     await waitFor(() => expect(stats.result.current.data?.total).toBe(3))
     expect(fetch.mock.calls.map((_, i) => callOf(fetch, i).url)).toEqual([
       '/api/v1/workspaces',
       '/api/v1/workspaces/4/links?page=1&per_page=20&q=go&tag=Promo',
       '/api/v1/workspaces/4/links/deleted?page=1&per_page=10',
       '/api/v1/links/7/history',
-      '/api/v1/links/7/stats?days=30',
+      '/api/v1/links/7/analytics?from=2023-10-16&to=2023-11-14',
     ])
   })
 
@@ -89,6 +91,39 @@ describe('link hooks', () => {
     })
     expect(links.result.current.fetchStatus).toBe('idle')
     expect(deleted.result.current.fetchStatus).toBe('idle')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('read the clicks of a range a page at a time', async () => {
+    const range = { from: '2023-10-16', to: '2023-11-14' }
+    const fetch = mockFetch(
+      jsonResponse({ items: [{ id: 9 }, { id: 8 }], next: 8 }),
+      jsonResponse({ items: [{ id: 7 }], next: null })
+    )
+    const wrapper = wrapperFor(makeQueryClient())
+    const clicks = renderHook(() => useLinkClicks(7, range, true), { wrapper })
+    await waitFor(() => expect(clicks.result.current.isSuccess).toBe(true))
+    expect(clicks.result.current.hasNextPage).toBe(true)
+    await act(() => clicks.result.current.fetchNextPage())
+    await waitFor(() => expect(clicks.result.current.hasNextPage).toBe(false))
+    const ids = clicks.result.current.data?.pages.flatMap((page) =>
+      page.items.map((item) => item.id)
+    )
+    expect(ids).toEqual([9, 8, 7])
+    expect(fetch.mock.calls.map((_, i) => callOf(fetch, i).url)).toEqual([
+      '/api/v1/links/7/clicks?from=2023-10-16&to=2023-11-14',
+      '/api/v1/links/7/clicks?from=2023-10-16&to=2023-11-14&before=8',
+    ])
+  })
+
+  it('wait for a range, and for detailed analytics', () => {
+    const fetch = mockFetch()
+    const wrapper = wrapperFor(makeQueryClient())
+    const range = { from: '2023-10-16', to: '2023-11-14' }
+    const analytics = renderHook(() => useLinkAnalytics(7, null), { wrapper })
+    const clicks = renderHook(() => useLinkClicks(7, range, false), { wrapper })
+    expect(analytics.result.current.fetchStatus).toBe('idle')
+    expect(clicks.result.current.fetchStatus).toBe('idle')
     expect(fetch).not.toHaveBeenCalled()
   })
 

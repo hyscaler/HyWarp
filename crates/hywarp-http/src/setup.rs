@@ -296,9 +296,13 @@ pub(crate) async fn install(
             }
         })?;
     let public_url = config.server.public_url.as_str().to_string();
+    // A GeoIP database named in the environment is opened when the server
+    // next starts, where a file that cannot be read stops it with a message
+    // (ADR 0022); the wizard itself writes no such setting.
     let ready = Ready {
         db,
         config: Arc::new(config),
+        geo: None,
     };
     let admin = answers.admin.as_ref().map(|admin| admin.email.as_str());
     crate::audit::record(&ready, app.now(), None, "setup.completed", admin, &ip).await;

@@ -1,12 +1,13 @@
 import {
   keepPreviousData,
   skipToken,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { linksApi, workspacesApi } from '@/api/links'
-import type { CreateLinkInput, UpdateLinkInput } from '@/api/types'
+import type { CreateLinkInput, DayRange, UpdateLinkInput } from '@/api/types'
 import { queryKeys } from '@/lib/query-keys'
 
 /** The signed-in user's workspaces, the personal one first. */
@@ -67,12 +68,30 @@ export function useLinkHistory(id: number) {
   })
 }
 
-/** A link's clicks over the last `days` days. */
-export function useLinkStats(id: number, days: number) {
+/** A link's analytics over a range of days; nothing is fetched without a range. */
+export function useLinkAnalytics(id: number, range: DayRange | null) {
   return useQuery({
-    queryKey: queryKeys.linkStats(id, days),
-    queryFn: ({ signal }) => linksApi.stats(id, days, signal),
+    queryKey: queryKeys.linkAnalytics(id, range),
+    queryFn:
+      range === null
+        ? skipToken
+        : ({ signal }) => linksApi.analytics(id, range, signal),
     placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * The clicks kept in a range, newest first, a page at a time. Only fetched
+ * when `enabled`: an installation without detailed analytics has none.
+ */
+export function useLinkClicks(id: number, range: DayRange, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.linkClicks(id, range),
+    queryFn: ({ pageParam, signal }) =>
+      linksApi.clicks(id, range, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next,
+    enabled,
   })
 }
 

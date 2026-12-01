@@ -1344,6 +1344,10 @@ pub use links::{
 
 mod tags;
 pub use tags::{Tag, TagVersion};
+mod visits;
+pub use visits::{
+    CityClicks, Dimension, MAX_VISITS_PER_DAY, NewVisit, ScreenClicks, Share, Visit, VisitRange,
+};
 
 mod organizations;
 pub use organizations::{

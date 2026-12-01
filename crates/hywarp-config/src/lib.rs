@@ -30,6 +30,11 @@ pub const DEFAULT_LINK_CREATE_PER_HOUR: usize = 120;
 /// Largest `LINK_CREATE_PER_HOUR`.
 pub const MAX_LINK_CREATE_PER_HOUR: usize = 1_000_000;
 
+/// Default `ANALYTICS_RETENTION_DAYS`.
+pub const DEFAULT_ANALYTICS_RETENTION_DAYS: u32 = 90;
+/// Largest `ANALYTICS_RETENTION_DAYS`: ten years.
+pub const MAX_ANALYTICS_RETENTION_DAYS: u32 = 3650;
+
 /// A value that must never be printed or logged.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -256,6 +261,53 @@ pub struct Config {
     /// `CAPTCHA_*`: a challenge on the public forms (ADR 0020); without
     /// them it is off and the server calls no CAPTCHA service.
     pub captcha: Option<Captcha>,
+    /// `ANALYTICS_*` and `GEOIP_DATABASE`: what is kept of each click
+    /// (ADR 0022).
+    pub analytics: Analytics,
+}
+
+/// What is kept of each click (ADR 0022). Off by default: then only the
+/// daily counters of ADR 0013 are written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Analytics {
+    /// `ANALYTICS_DETAILED`: keep a row per click with the visitor's
+    /// address, user agent and screen size (default `false`).
+    pub detailed: bool,
+    /// `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted
+    /// (default 90), also the rows kept before `detailed` was turned off.
+    pub retention_days: u32,
+    /// `GEOIP_DATABASE`: an MMDB file that tells the country and city of an
+    /// address; a relative path starts at the installation folder. Without
+    /// it no location is kept.
+    pub geoip_database: Option<PathBuf>,
+}
+
+/// Reads `ANALYTICS_DETAILED`, `ANALYTICS_RETENTION_DAYS` and
+/// `GEOIP_DATABASE`.
+fn analytics<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    home: &Path,
+) -> Result<Analytics, ConfigError> {
+    let invalid = |key: &'static str, reason: String| ConfigError::Invalid { key, reason };
+    let detailed = parse_bool(get("ANALYTICS_DETAILED"))
+        .map_err(|reason| invalid("ANALYTICS_DETAILED", reason))?;
+    let retention_days = match get("ANALYTICS_RETENTION_DAYS") {
+        Some(days) => parse_retention_days(days)
+            .map_err(|reason| invalid("ANALYTICS_RETENTION_DAYS", reason))?,
+        None => DEFAULT_ANALYTICS_RETENTION_DAYS,
+    };
+    let geoip_database = get("GEOIP_DATABASE").map(|path| home.join(path));
+    if geoip_database.is_some() && !detailed {
+        return Err(invalid(
+            "GEOIP_DATABASE",
+            "needs ANALYTICS_DETAILED=true".into(),
+        ));
+    }
+    Ok(Analytics {
+        detailed,
+        retention_days,
+        geoip_database,
+    })
 }
 
 /// Single sign-on with an OpenID Connect provider.
@@ -701,6 +753,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         None => DEFAULT_LINK_CREATE_PER_HOUR,
     };
     let captcha = captcha(get)?;
+    let analytics = analytics(get, home)?;
     Ok(Config {
         database,
         server: Server {
@@ -719,6 +772,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         metrics_token,
         link_create_per_hour,
         captcha,
+        analytics,
     })
 }
 
@@ -728,6 +782,15 @@ pub fn parse_port(port: &str) -> Result<u16, String> {
         .ok()
         .filter(|p| *p != 0)
         .ok_or_else(|| "must be between 1 and 65535".into())
+}
+
+/// Parses `ANALYTICS_RETENTION_DAYS`, 1 to
+/// [`MAX_ANALYTICS_RETENTION_DAYS`].
+pub fn parse_retention_days(days: &str) -> Result<u32, String> {
+    days.parse::<u32>()
+        .ok()
+        .filter(|days| (1..=MAX_ANALYTICS_RETENTION_DAYS).contains(days))
+        .ok_or_else(|| format!("must be between 1 and {MAX_ANALYTICS_RETENTION_DAYS}"))
 }
 
 fn parse_bool(value: Option<&str>) -> Result<bool, String> {

@@ -46,6 +46,7 @@ import { Route as AuthenticatedTokensIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedAdminBlockedHostsIndexRouteImport } from './routes/_authenticated/admin/blocked-hosts/index'
 import { Route as AuthenticatedAdminTakedownsIndexRouteImport } from './routes/_authenticated/admin/takedowns/index'
+import { Route as AuthenticatedLinksIdAnalyticsRouteImport } from './routes/_authenticated/links/$id.analytics'
 import { Route as AuthenticatedLinksIdCreatedRouteImport } from './routes/_authenticated/links/$id.created'
 import { Route as AuthenticatedLinksIdEditRouteImport } from './routes/_authenticated/links/$id.edit'
 
@@ -244,6 +245,12 @@ const AuthenticatedAdminTakedownsIndexRoute =
     path: '/admin/takedowns/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedLinksIdAnalyticsRoute =
+  AuthenticatedLinksIdAnalyticsRouteImport.update({
+    id: '/links/$id/analytics',
+    path: '/links/$id/analytics',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedLinksIdCreatedRoute =
   AuthenticatedLinksIdCreatedRouteImport.update({
     id: '/links/$id/created',
@@ -292,6 +299,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tokens/': typeof AuthenticatedTokensIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
+  '/links/$id/analytics': typeof AuthenticatedLinksIdAnalyticsRoute
   '/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
   '/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
@@ -330,6 +338,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tokens': typeof AuthenticatedTokensIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
+  '/links/$id/analytics': typeof AuthenticatedLinksIdAnalyticsRoute
   '/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
   '/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/admin/blocked-hosts': typeof AuthenticatedAdminBlockedHostsIndexRoute
@@ -372,6 +381,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tokens/': typeof AuthenticatedTokensIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
+  '/_authenticated/links/$id/analytics': typeof AuthenticatedLinksIdAnalyticsRoute
   '/_authenticated/links/$id/created': typeof AuthenticatedLinksIdCreatedRoute
   '/_authenticated/links/$id/edit': typeof AuthenticatedLinksIdEditRoute
   '/_authenticated/admin/blocked-hosts/': typeof AuthenticatedAdminBlockedHostsIndexRoute
@@ -414,6 +424,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/tokens/'
     | '/users/'
+    | '/links/$id/analytics'
     | '/links/$id/created'
     | '/links/$id/edit'
     | '/admin/blocked-hosts/'
@@ -452,6 +463,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/tokens'
     | '/users'
+    | '/links/$id/analytics'
     | '/links/$id/created'
     | '/links/$id/edit'
     | '/admin/blocked-hosts'
@@ -493,6 +505,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/'
     | '/_authenticated/tokens/'
     | '/_authenticated/users/'
+    | '/_authenticated/links/$id/analytics'
     | '/_authenticated/links/$id/created'
     | '/_authenticated/links/$id/edit'
     | '/_authenticated/admin/blocked-hosts/'
@@ -778,6 +791,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminTakedownsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/links/$id/analytics': {
+      id: '/_authenticated/links/$id/analytics'
+      path: '/links/$id/analytics'
+      fullPath: '/links/$id/analytics'
+      preLoaderRoute: typeof AuthenticatedLinksIdAnalyticsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/links/$id/created': {
       id: '/_authenticated/links/$id/created'
       path: '/links/$id/created'
@@ -826,6 +846,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedOrganizationsIndexRoute: typeof AuthenticatedOrganizationsIndexRoute
   AuthenticatedTokensIndexRoute: typeof AuthenticatedTokensIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
+  AuthenticatedLinksIdAnalyticsRoute: typeof AuthenticatedLinksIdAnalyticsRoute
   AuthenticatedLinksIdCreatedRoute: typeof AuthenticatedLinksIdCreatedRoute
   AuthenticatedLinksIdEditRoute: typeof AuthenticatedLinksIdEditRoute
   AuthenticatedAdminBlockedHostsIndexRoute: typeof AuthenticatedAdminBlockedHostsIndexRoute
@@ -843,6 +864,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedOrganizationsIndexRoute: AuthenticatedOrganizationsIndexRoute,
   AuthenticatedTokensIndexRoute: AuthenticatedTokensIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
+  AuthenticatedLinksIdAnalyticsRoute: AuthenticatedLinksIdAnalyticsRoute,
   AuthenticatedLinksIdCreatedRoute: AuthenticatedLinksIdCreatedRoute,
   AuthenticatedLinksIdEditRoute: AuthenticatedLinksIdEditRoute,
   AuthenticatedAdminBlockedHostsIndexRoute:

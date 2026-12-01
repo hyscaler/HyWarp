@@ -315,6 +315,10 @@ criteria = "safe-to-deploy"
 version = "2.14.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.ipnetwork]]
+version = "0.21.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.itoa]]
 version = "1.0.19"
 criteria = "safe-to-deploy"
@@ -349,6 +353,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.log]]
 version = "0.4.35"
+criteria = "safe-to-deploy"
+
+[[exemptions.maxminddb]]
+version = "0.33.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.matchit]]

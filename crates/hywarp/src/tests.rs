@@ -322,7 +322,12 @@ fn config_check() {
         "{}",
         ran.out
     );
-    assert!(ran.out.ends_with("CAPTCHA: off\n"), "{}", ran.out);
+    assert!(
+        ran.out
+            .ends_with("CAPTCHA: off\nAnalytics: daily counters only\n"),
+        "{}",
+        ran.out
+    );
     let env = [
         ("DATABASE_URL", db),
         ("LOG_FORMAT", "text"),
@@ -342,7 +347,7 @@ fn config_check() {
     assert!(ran.out.contains("Logs: text"), "{}", ran.out);
     assert!(ran.out.contains("8080 behind a proxy\n"), "{}", ran.out);
     assert!(
-        ran.out.ends_with(
+        ran.out.contains(
             "CAPTCHA: hcaptcha, site key 10000000-ffff-ffff-ffff-000000000001, secret key ***\n"
         ),
         "{}",
@@ -372,6 +377,51 @@ fn config_check() {
     assert_eq!(
         (ran.code, ran.err.as_str()),
         (1, "error: PORT must be between 1 and 65535.\n")
+    );
+}
+
+/// `config check` says what is kept of each click, and opens the GeoIP
+/// database as the server would.
+#[test]
+fn config_check_of_detailed_analytics() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = ("DATABASE_URL", "sqlite://app.db");
+    let on = ("ANALYTICS_DETAILED", "true");
+    let check = |env: &[(&str, &str)]| hywarp(dir.path(), env, "", &["config", "check"]);
+    let ran = check(&[db, on, ("ANALYTICS_RETENTION_DAYS", "30")]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.ends_with(
+            "Analytics: a row per click with address and user agent, kept 30 days, no location\n"
+        ),
+        "{}",
+        ran.out
+    );
+    hywarp_http::testkit::write_city_database(dir.path());
+    let ran = check(&[db, on, ("GEOIP_DATABASE", "city.mmdb")]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        ran.out.ends_with(
+            "Analytics: a row per click with address and user agent, kept 90 days, \
+             location from a Test-City database\n"
+        ),
+        "{}",
+        ran.out
+    );
+    // A database that is not there, and one named without the setting.
+    let ran = check(&[db, on, ("GEOIP_DATABASE", "none.mmdb")]);
+    let missing = dir.path().join("none.mmdb");
+    let expected = format!(
+        "error: GEOIP_DATABASE: {} cannot be read as an MMDB database: ",
+        missing.display()
+    );
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.starts_with(&expected), "{}", ran.err);
+    assert_eq!(ran.out, "");
+    let ran = check(&[db, ("GEOIP_DATABASE", "city.mmdb")]);
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (1, "error: GEOIP_DATABASE needs ANALYTICS_DETAILED=true.\n")
     );
 }
 
@@ -727,6 +777,7 @@ async fn a_running_server_sweeps_expired_sessions() {
     let ready = Ready {
         db: t.db.clone(),
         config: Arc::new(config.unwrap()),
+        geo: None,
     };
     let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
     let swept = async {
@@ -737,6 +788,112 @@ async fn a_running_server_sweeps_expired_sessions() {
     let swept = tokio::time::timeout(Duration::from_secs(10), swept).await;
     sweeping.abort();
     assert!(swept.is_ok(), "the expired session is still there");
+}
+
+/// A click row of detailed analytics made at `at`, on link 1.
+async fn add_visit(t: &TestDb, at: i64) {
+    let visit = hywarp_db::NewVisit {
+        link_id: 1,
+        at,
+        ip: "203.0.113.5",
+        user_agent: "test",
+        device: "desktop",
+        os: "Linux",
+        browser: "Firefox",
+        referrer_host: "",
+        bot: false,
+        country: "",
+        city: "",
+        screen_token: None,
+    };
+    assert!(t.db.record_visit(&visit).await.unwrap());
+}
+
+/// How many click rows there are.
+async fn visits(t: &TestDb) -> usize {
+    let all = hywarp_db::VisitRange {
+        link_id: 1,
+        from_day: i64::MIN,
+        to_day: i64::MAX,
+    };
+    t.db.visits(all, i64::MAX, 100).await.unwrap().len()
+}
+
+/// Waits, on the real clock, until `expected` click rows are left.
+async fn visits_left(t: &TestDb, expected: usize) -> bool {
+    let left = async {
+        while visits(t).await != expected {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), left)
+        .await
+        .is_ok()
+}
+
+/// The sweep deletes click rows past their retention when the server
+/// starts and then every hour. The hour passes on a paused clock.
+#[tokio::test]
+async fn a_running_server_sweeps_old_click_rows_every_hour() {
+    let t = installed().await;
+    let now = (Runtime::system().clock)();
+    let day = 86_400;
+    // The default retention is 90 days: one row is past it, one is not.
+    add_visit(&t, now - 91 * day).await;
+    add_visit(&t, now - 89 * day).await;
+    let config = hywarp_config::load(t.dir.path(), &HashMap::new()).unwrap();
+    let ready = Ready {
+        db: t.db.clone(),
+        config: Arc::new(config.unwrap()),
+        geo: None,
+    };
+    let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
+    assert!(visits_left(&t, 1).await, "the old row is still there");
+    // Another old row stays until the next sweep, an hour later.
+    add_visit(&t, now - 92 * day).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(visits(&t).await, 2);
+    tokio::time::pause();
+    tokio::time::advance(SWEEP_EVERY - Duration::from_secs(1)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(visits(&t).await, 2, "swept before the hour was over");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let swept = visits_left(&t, 1).await;
+    sweeping.abort();
+    assert!(swept, "the hourly sweep did not delete the old row");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_a_geoip_database() {
+    let t = installed().await;
+    let home = t.dir.path().to_path_buf();
+    hywarp_http::testkit::write_city_database(&home);
+    let env = [
+        ("ANALYTICS_DETAILED", "true"),
+        ("GEOIP_DATABASE", "city.mmdb"),
+    ];
+    let dir = home.clone();
+    let ran = tokio::task::spawn_blocking(move || {
+        serve_once(&dir, &env, "/readyz", r#"{"status":"ready"}"#)
+    })
+    .await
+    .unwrap();
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (0, "", ""));
+    // A database that cannot be read stops the start, with the reason.
+    std::fs::write(home.join("city.mmdb"), b"not a database").unwrap();
+    let dir = home.clone();
+    let ran = tokio::task::spawn_blocking(move || hywarp(&dir, &env, "", &["start"]))
+        .await
+        .unwrap();
+    assert_eq!(ran.code, 1);
+    let expected = format!(
+        "error: GEOIP_DATABASE: {} cannot be read as an MMDB database: ",
+        home.join("city.mmdb").display()
+    );
+    assert!(ran.err.starts_with(&expected), "{}", ran.err);
 }
 
 async fn add_session(t: &TestDb, user_id: i64) {
