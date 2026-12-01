@@ -43,7 +43,7 @@ describe('setup wizard hooks', () => {
       noContent(),
       noContent(),
       noContent(),
-      jsonResponse({ public_url: 'https://app.example.com' })
+      jsonResponse({ public_url: 'https://app.example.com', joined: false })
     )
     const { result, queryClient } = setup(() => ({
       unlock: useSetupUnlock(),

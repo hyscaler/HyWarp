@@ -26,6 +26,7 @@ import {
   useResendInvitation,
   useRestoreOrganization,
   useRevokeInvitation,
+  useSetLinkDefaults,
   useSetLogo,
   useSetMemberRole,
   useTransferOwnership,
@@ -143,6 +144,7 @@ describe('organization mutations', () => {
       jsonResponse({ id: 9 }),
       jsonResponse(org),
       noContent(),
+      jsonResponse(org),
       jsonResponse(org)
     )
     const wrapper = wrapperFor(queryClient)
@@ -199,6 +201,20 @@ describe('organization mutations', () => {
       () => useTransferOwnership(5),
       (h) => h.mutateAsync(2)
     )
+    await run(
+      () => useSetLinkDefaults(5),
+      (h) =>
+        h.mutateAsync({
+          expiry_days: 30,
+          mobile_only: false,
+          members_custom_slugs: true,
+        })
+    )
+    expect(callOf(fetch, 13).body).toEqual({
+      expiry_days: 30,
+      mobile_only: false,
+      members_custom_slugs: true,
+    })
     expect(
       fetch.mock.calls.map((_, i) => [
         callOf(fetch, i).init.method,
@@ -218,6 +234,7 @@ describe('organization mutations', () => {
       ['PUT', '/api/v1/organizations/5/logo'],
       ['DELETE', '/api/v1/organizations/5/logo'],
       ['POST', '/api/v1/organizations/5/transfer'],
+      ['PUT', '/api/v1/organizations/5/link-defaults'],
     ])
   })
 })

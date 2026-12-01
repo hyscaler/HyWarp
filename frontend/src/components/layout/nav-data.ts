@@ -16,11 +16,16 @@ import { type NavGroup } from './types'
 
 export const navGroups: NavGroup[] = [
   {
-    title: 'General',
+    title: 'Workspace',
     items: [
       { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
       linksNavItem,
       organizationNavItem,
+    ],
+  },
+  {
+    title: 'Site admin',
+    items: [
       { title: 'Users', url: '/users', icon: Users, adminOnly: true },
       auditNavItem,
       blockedHostsNavItem,
@@ -29,7 +34,7 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: 'Other',
+    title: 'Account',
     items: [
       {
         title: 'Settings',

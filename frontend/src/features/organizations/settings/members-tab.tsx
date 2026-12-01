@@ -1,15 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { Search } from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Member, Workspace } from '@/api/types'
-import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   canChangeMember,
   canRemoveMember,
   grantableRoles,
 } from '@/lib/permissions'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import {
   useMembers,
   useRemoveMember,
@@ -17,21 +17,30 @@ import {
 } from '@/hooks/use-organizations'
 import { useCurrentUser } from '@/hooks/use-session'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { ListToolbar, SearchField } from '@/components/list/list-toolbar'
+import { RelativeTime } from '@/components/relative-time'
 import { Pager } from '../components/pager'
 import { WorkspaceRoleSelect } from './role-select'
 
 const route = getRouteApi('/_authenticated/organization/')
 const PER_PAGE = 20
+const COLUMNS = 4
 
 /** Who belongs to the organization, a page at a time; admins and owners change roles and remove. */
 export function MembersTab({ organization }: { organization: Workspace }) {
@@ -44,6 +53,19 @@ export function MembersTab({ organization }: { organization: Workspace }) {
   const setRole = useSetMemberRole(organization.id)
   const removeMember = useRemoveMember(organization.id)
   const [query, setQuery] = useState(q)
+  const settled = useDebouncedValue(query).trim()
+  useEffect(() => {
+    if (settled !== q) {
+      navigate({
+        search: (prev) => ({
+          ...prev,
+          q: settled || undefined,
+          page: undefined,
+        }),
+        replace: true,
+      })
+    }
+  }, [settled, q, navigate])
   const [removing, setRemoving] = useState<Member | null>(null)
   const items = members.data?.items ?? []
   const leaving = removing !== null && removing.user_id === me?.id
@@ -51,128 +73,128 @@ export function MembersTab({ organization }: { organization: Workspace }) {
 
   let note: string | null = null
   if (members.isPending) note = 'Loading members...'
-  else if (members.isError) note = 'The members could not be loaded.'
-  else if (items.length === 0) {
+  else if (members.isError) {
+    note = 'The members could not be loaded. Reload the page to try again.'
+  } else if (items.length === 0) {
     note = q
       ? `No member's name or email contains "${q}". Clear the search to see everyone.`
       : 'No members on this page.'
   }
 
   return (
-    <section className='flex flex-col gap-3' aria-labelledby='members-heading'>
+    <section className='flex flex-col gap-4' aria-labelledby='members-heading'>
       <h2 id='members-heading' className='sr-only'>
         Members
       </h2>
-      <form
-        role='search'
-        className='flex w-full max-w-md gap-2'
-        onSubmit={(event) => {
-          event.preventDefault()
-          navigate({
-            search: (prev) => ({
-              ...prev,
-              q: query.trim() || undefined,
-              page: undefined,
-            }),
-          })
-        }}
-      >
-        <Input
-          type='search'
-          placeholder='Search names and emails'
-          aria-label='Search members'
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <Button type='submit' variant='outline'>
-          <Search aria-hidden='true' /> Search
-        </Button>
-      </form>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Joined</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {note && (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className='h-16 text-center text-muted-foreground'
-                >
-                  {note}
-                </TableCell>
-              </TableRow>
-            )}
-            {items.map((member) => {
-              const isSelf = member.user_id === me?.id
-              return (
-                <TableRow key={member.user_id}>
-                  <TableCell className='font-medium'>
-                    {member.name}
-                    {isSelf && (
-                      <span className='ms-1 text-xs text-muted-foreground'>
-                        (you)
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>{member.email}</TableCell>
-                  <TableCell>
-                    {canChangeMember(role, member.role) ? (
-                      <WorkspaceRoleSelect
-                        roles={grantableRoles(role)}
-                        value={member.role}
-                        label={`Role of ${member.name}`}
-                        disabled={setRole.isPending}
-                        onChange={(next) =>
-                          setRole.mutate(
-                            { userId: member.user_id, role: next },
-                            {
-                              onSuccess: () =>
-                                toast.success(`${member.name} is now ${next}.`),
-                              onError: handleServerError,
-                            }
-                          )
-                        }
-                      />
-                    ) : (
-                      <span className='capitalize'>{member.role}</span>
-                    )}
-                  </TableCell>
-                  <TableCell className='text-nowrap'>
-                    {formatTimestamp(member.created_at)}
-                  </TableCell>
-                  <TableCell className='sticky-end text-end'>
-                    {canRemoveMember(role, member.role, isSelf) && (
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => setRemoving(member)}
-                      >
-                        {isSelf ? 'Leave' : 'Remove'}
-                        {!isSelf && (
-                          <span className='sr-only'> {member.name}</span>
+      <ListToolbar
+        search={
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            label='Search members'
+            placeholder='Search names and emails'
+          />
+        }
+      />
+      <ListTable caption={`Members of ${organization.name}`}>
+        <ListHeader>
+          <ListHead>Member</ListHead>
+          <ListHead>Role</ListHead>
+          <ListHead>Joined</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>
+          {note && <ListMessage columns={COLUMNS}>{note}</ListMessage>}
+          {items.map((member) => {
+            const isSelf = member.user_id === me?.id
+            const removable = canRemoveMember(role, member.role, isSelf)
+            return (
+              <ListRow key={member.user_id}>
+                <ListCell kind='primary'>
+                  <div className='flex items-center gap-3'>
+                    <span
+                      aria-hidden='true'
+                      className='hidden size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-medium text-secondary-foreground uppercase sm:flex'
+                    >
+                      {member.name.trim().charAt(0) || member.email.charAt(0)}
+                    </span>
+                    <div className='min-w-0'>
+                      <div className='font-medium'>
+                        {member.name}
+                        {isSelf && (
+                          <span className='ms-1 text-xs font-normal text-muted-foreground'>
+                            (you)
+                          </span>
                         )}
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
+                      </div>
+                      <div className='text-sm wrap-anywhere text-muted-foreground'>
+                        {member.email}
+                      </div>
+                    </div>
+                  </div>
+                </ListCell>
+                <ListCell label='Role'>
+                  {canChangeMember(role, member.role) ? (
+                    <WorkspaceRoleSelect
+                      roles={grantableRoles(role)}
+                      value={member.role}
+                      label={`Role of ${member.name}`}
+                      disabled={setRole.isPending}
+                      onChange={(next) =>
+                        setRole.mutate(
+                          { userId: member.user_id, role: next },
+                          {
+                            onSuccess: () =>
+                              toast.success(`${member.name} is now ${next}.`),
+                            onError: handleServerError,
+                          }
+                        )
+                      }
+                    />
+                  ) : (
+                    <span className='capitalize'>{member.role}</span>
+                  )}
+                </ListCell>
+                <ListCell label='Joined'>
+                  <RelativeTime seconds={member.created_at} />
+                </ListCell>
+                <ListCell kind='actions'>
+                  {removable && (
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          className='size-8 pointer-coarse:size-11'
+                        >
+                          <MoreHorizontal aria-hidden='true' />
+                          <span className='sr-only'>
+                            Actions for {member.name}
+                          </span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end'>
+                        <DropdownMenuItem
+                          variant='destructive'
+                          onClick={() => setRemoving(member)}
+                        >
+                          {isSelf ? 'Leave the organization' : 'Remove'}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </ListCell>
+              </ListRow>
+            )
+          })}
+        </ListBody>
+      </ListTable>
       {members.data && (
         <Pager
           label='Members'
+          noun={['member', 'members']}
           page={page}
           total={members.data.total}
           perPage={members.data.per_page}

@@ -29,7 +29,7 @@ describe('setupApi', () => {
       noContent(),
       noContent(),
       jsonResponse(review),
-      jsonResponse({ public_url: 'https://app.example.com' })
+      jsonResponse({ public_url: 'https://app.example.com', joined: false })
     )
 
     await expect(setupApi.status()).resolves.toEqual({ setup_required: true })
@@ -47,6 +47,7 @@ describe('setupApi', () => {
     await expect(setupApi.review()).resolves.toEqual(review)
     await expect(setupApi.install()).resolves.toEqual({
       public_url: 'https://app.example.com',
+      joined: false,
     })
 
     const calls = fetch.mock.calls.map((_, i) => callOf(fetch, i))

@@ -371,6 +371,7 @@ async fn every_method_reports_failure() {
     let event = NewEvent {
         at: 0,
         actor: None,
+        token: None,
         action: "a",
         target: None,
         ip: None,
@@ -399,6 +400,7 @@ async fn activity_is_kept_per_workspace() {
             db.record_event(&NewEvent {
                 at: NOW + n,
                 actor: Some(&ada),
+                token: None,
                 action,
                 target: Some("link:1"),
                 ip: Some("10.0.0.1"),
@@ -418,6 +420,7 @@ async fn activity_is_kept_per_workspace() {
                     created_at: NOW + 5,
                     created_by: Some(ada.id),
                     created_by_email: Some("ada@example.com".into()),
+                    token_name: None,
                     action: "organization.deleted".into(),
                     target: Some("link:1".into()),
                     detail: None,
@@ -427,6 +430,7 @@ async fn activity_is_kept_per_workspace() {
                     created_at: NOW + 4,
                     created_by: Some(ada.id),
                     created_by_email: Some("ada@example.com".into()),
+                    token_name: None,
                     action: "member.joined".into(),
                     target: Some("link:1".into()),
                     detail: Some("bob@example.com".into()),
@@ -462,6 +466,7 @@ async fn audit_events() {
             db.record_event(&NewEvent {
                 at: NOW + n,
                 actor,
+                token: None,
                 action: "user.created",
                 target: Some("user:7"),
                 ip: Some("10.0.0.1"),
@@ -481,6 +486,7 @@ async fn audit_events() {
                     created_at: NOW + 2,
                     created_by: None,
                     created_by_email: None,
+                    token_name: None,
                     action: "user.created".into(),
                     target: Some("user:7".into()),
                     ip: Some("10.0.0.1".into()),
@@ -490,6 +496,7 @@ async fn audit_events() {
                     created_at: NOW + 1,
                     created_by: Some(ada.id),
                     created_by_email: Some("ada@example.com".into()),
+                    token_name: None,
                     action: "user.created".into(),
                     target: Some("user:7".into()),
                     ip: Some("10.0.0.1".into()),
@@ -503,7 +510,43 @@ async fn audit_events() {
         // Events outlive their users.
         assert!(delete(db, ada.id, &CHANGE).await);
         assert_eq!(db.list_events(10, 0).await.unwrap().1, 2, "{which}");
+        // An organization token's event names the token, as its negated
+        // ID and its name, never a person.
+        db.record_event(&NewEvent {
+            at: NOW + 3,
+            actor: None,
+            token: Some((5, "Deploy")),
+            action: "link.created",
+            target: Some("link:1"),
+            ip: Some("10.0.0.1"),
+            workspace_id: Some(7),
+            detail: Some("promo"),
+        })
+        .await
+        .unwrap();
+        let (events, _) = db.list_events(1, 0).await.unwrap();
+        assert_eq!(
+            (
+                events[0].created_by,
+                events[0].created_by_email.as_deref(),
+                events[0].token_name.as_deref()
+            ),
+            (Some(-5), None, Some("Deploy")),
+            "{which}"
+        );
+        let (activity, _) = db.list_activity(7, 1, 0).await.unwrap();
+        assert_eq!(
+            (activity[0].created_by, activity[0].token_name.as_deref()),
+            (Some(-5), Some("Deploy")),
+            "{which}"
+        );
     }
+}
+
+#[test]
+fn token_actors_are_never_user_ids() {
+    assert_eq!(token_actor(5), -5);
+    assert_eq!(token_actor(1), -1);
 }
 
 #[tokio::test]

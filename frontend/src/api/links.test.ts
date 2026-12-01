@@ -105,6 +105,22 @@ describe('linksApi', () => {
   })
 })
 
+describe('workspacesApi.summary', () => {
+  it('asks for a whole number of days within the bounds', async () => {
+    const fetch = mockFetch(
+      jsonResponse({ links: 0 }),
+      jsonResponse({ links: 0 }),
+      jsonResponse({ links: 0 })
+    )
+    await workspacesApi.summary(4, 30)
+    await workspacesApi.summary(4, 0.5)
+    await workspacesApi.summary(4, 1000)
+    expect(callOf(fetch, 0).url).toBe('/api/v1/workspaces/4/summary?days=30')
+    expect(callOf(fetch, 1).url).toBe('/api/v1/workspaces/4/summary?days=1')
+    expect(callOf(fetch, 2).url).toBe('/api/v1/workspaces/4/summary?days=366')
+  })
+})
+
 describe('linksApi.get', () => {
   it('reads one link', async () => {
     const fetch = mockFetch(jsonResponse({ id: 7, mobile_only: true }))

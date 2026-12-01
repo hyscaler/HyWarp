@@ -19,7 +19,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hywarp_config::Mail;
 use hywarp_db::{
-    Appointment, DbError, Invitation, Logo, Member, NewInvitation, NewOrganization,
+    Appointment, DbError, Invitation, LinkDefaults, Logo, Member, NewInvitation, NewOrganization,
     OrganizationPatch, Resend, SEND_FAILED, SEND_LINK, SEND_PENDING, SEND_SENT, User, Workspace,
     WorkspaceKind, WorkspaceRole,
 };
@@ -281,7 +281,7 @@ async fn organization_as(
 }
 
 /// Admins and owners only.
-async fn managed(authed: &Authed, id: i64) -> Result<Workspace, ApiError> {
+pub(crate) async fn managed(authed: &Authed, id: i64) -> Result<Workspace, ApiError> {
     organization_as(
         authed,
         id,
@@ -298,12 +298,12 @@ async fn owned(authed: &Authed, id: i64) -> Result<Workspace, ApiError> {
 
 /// Records what `authed` did in organization `id`, with a few words on
 /// what it touched for the organization's own log.
-async fn record(authed: &Authed, id: i64, action: &str, target: &str, detail: &str) {
+pub(crate) async fn record(authed: &Authed, id: i64, action: &str, target: &str, detail: &str) {
     let scope = Scope {
         workspace_id: id,
         detail: Some(detail),
     };
-    crate::audit::record_in(authed, scope, action, target).await;
+    crate::audit::record_in(&crate::Actor::from(authed.clone()), scope, action, target).await;
 }
 
 fn parse_role(role: &str) -> Result<WorkspaceRole, ApiError> {
@@ -435,6 +435,84 @@ pub(crate) async fn update(
         "organization updated"
     );
     get_one(authed, Path(id)).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LinkDefaultsBody {
+    expiry_days: Option<i64>,
+    mobile_only: bool,
+    members_custom_slugs: bool,
+}
+
+/// `PUT /api/v1/organizations/{id}/link-defaults`: admins and owners set
+/// what new links in the organization get when their request leaves a
+/// field out (docs/adr/0025-link-defaults.md).
+pub(crate) async fn set_link_defaults(
+    authed: Authed,
+    Path(id): Path<i64>,
+    Body(body): Body<LinkDefaultsBody>,
+) -> Result<Response, ApiError> {
+    managed(&authed, id).await?;
+    if body
+        .expiry_days
+        .is_some_and(|days| !(1..=crate::links::EXPIRY_DAYS_MAX).contains(&days))
+    {
+        return Err(ApiError::field(
+            "expiry_days",
+            format!(
+                "Use a number of days between 1 and {}, or none.",
+                crate::links::EXPIRY_DAYS_MAX
+            ),
+        ));
+    }
+    let defaults = LinkDefaults {
+        expiry_days: body.expiry_days,
+        mobile_only: body.mobile_only,
+        members_custom_slugs: body.members_custom_slugs,
+    };
+    // A personal workspace or one deleted in the meantime changes nothing,
+    // and its event is not recorded.
+    authed
+        .ready
+        .db
+        .set_link_defaults(id, &defaults, &authed.change())
+        .await?
+        .then_some(())
+        .ok_or_else(ApiError::not_found)?;
+    record(
+        &authed,
+        id,
+        "organization.link_defaults_changed",
+        &format!("organization:{id}"),
+        &defaults_detail(&defaults),
+    )
+    .await;
+    tracing::info!(
+        by = authed.user.id,
+        workspace_id = id,
+        "link defaults changed"
+    );
+    get_one(authed, Path(id)).await
+}
+
+/// The link defaults in a few words, for the organization's activity.
+fn defaults_detail(defaults: &LinkDefaults) -> String {
+    let expiry = defaults
+        .expiry_days
+        .map_or("no expiry".to_string(), |days| {
+            format!("expire after {days} days")
+        });
+    let mobile = if defaults.mobile_only {
+        "mobile only"
+    } else {
+        "every device"
+    };
+    let slugs = if defaults.members_custom_slugs {
+        "members choose slugs"
+    } else {
+        "generated slugs for members"
+    };
+    format!("{expiry}, {mobile}, {slugs}")
 }
 
 /// `PUT /api/v1/organizations/{id}/logo`: admins and owners set the logo
@@ -644,6 +722,11 @@ pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Respo
                     "slug": v.slug,
                     "description": v.description,
                     "logo_hash": v.logo_hash,
+                    "link_defaults": {
+                        "expiry_days": v.default_expiry_days,
+                        "mobile_only": v.default_mobile_only.0,
+                        "members_custom_slugs": v.members_custom_slugs.0,
+                    },
                 })
             })
             .collect(),
@@ -707,6 +790,7 @@ pub(crate) async fn activity(
                 "created_at": event.created_at,
                 "created_by": event.created_by,
                 "created_by_email": event.created_by_email,
+                "token_name": event.token_name,
                 "action": event.action,
                 "target": event.target,
                 "detail": event.detail,

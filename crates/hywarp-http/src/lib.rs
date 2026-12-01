@@ -36,6 +36,7 @@ mod brief;
 pub mod captcha;
 mod click_queue;
 pub mod cookies;
+mod dashboard;
 mod email;
 mod error;
 mod geo;
@@ -43,8 +44,10 @@ mod limiter;
 mod links;
 mod links_csv;
 mod metrics;
+mod organization_tokens;
 mod organizations;
 mod outbound;
+mod phone;
 mod qr;
 mod setup;
 mod sso;
@@ -380,6 +383,92 @@ impl Authed {
     }
 }
 
+/// Who acts in a workspace: a user (with a session or a personal token),
+/// or an organization token (docs/adr/0026-organization-tokens.md).
+#[derive(Clone, Debug)]
+pub enum Who {
+    /// A signed-in user, with their role in each workspace.
+    User(User),
+    /// An organization token, with its role in its organization only.
+    Token(hywarp_db::OrganizationToken),
+}
+
+/// Who acts on a request to the links, tags and statistics of a
+/// workspace: the routes an organization token may reach. Every other
+/// route takes [`Authed`], which refuses organization tokens.
+#[derive(Clone, Debug)]
+pub struct Actor {
+    /// Who it is.
+    pub who: Who,
+    /// The application.
+    pub ready: Ready,
+    /// The client address.
+    pub ip: ClientIp,
+    /// Unix seconds when the request came in.
+    pub now: i64,
+}
+
+impl From<Authed> for Actor {
+    fn from(authed: Authed) -> Actor {
+        Actor {
+            who: Who::User(authed.user),
+            ready: authed.ready,
+            ip: authed.ip,
+            now: authed.now,
+        }
+    }
+}
+
+impl Actor {
+    /// What `created_by` and the other `*_by` columns hold for this
+    /// actor: the user's ID, or the token's as [`hywarp_db::token_actor`].
+    pub fn id(&self) -> i64 {
+        match &self.who {
+            Who::User(user) => user.id,
+            Who::Token(token) => hywarp_db::token_actor(token.id),
+        }
+    }
+
+    /// A change made now by this actor (ADR 0009).
+    pub fn change(&self) -> hywarp_db::Change {
+        hywarp_db::Change {
+            at: self.now,
+            by: Some(self.id()),
+        }
+    }
+
+    /// The actor's role in a live workspace; `404` when a user is not a
+    /// member, and for a token in every workspace but its own.
+    pub(crate) async fn role_in(
+        &self,
+        workspace_id: i64,
+    ) -> Result<hywarp_db::WorkspaceRole, ApiError> {
+        match &self.who {
+            Who::User(user) => self
+                .ready
+                .db
+                .workspace_role(workspace_id, user.id)
+                .await?
+                .ok_or_else(ApiError::not_found),
+            Who::Token(token) if token.workspace_id == workspace_id => Ok(token.role),
+            Who::Token(_) => Err(ApiError::not_found()),
+        }
+    }
+}
+
+impl FromRequestParts<App> for Actor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Actor, ApiError> {
+        match tokens::bearer(parts).filter(|token| organization_tokens::is_one(token)) {
+            Some(token) => organization_tokens::authenticate(app, parts, token).await,
+            None => Authed::from_request_parts(parts, app)
+                .await
+                .map(Actor::from),
+        }
+    }
+}
+
 /// A user signed in with a session (never an API token), before the
 /// policy's two-factor check, for the endpoints a user needs to turn it on:
 /// the session, sign-out and TOTP setup.
@@ -405,6 +494,9 @@ impl FromRequestParts<App> for Authed {
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Authed, ApiError> {
         let authed = match tokens::bearer(parts) {
+            Some(token) if organization_tokens::is_one(token) => {
+                return Err(organization_tokens::not_here());
+            }
             Some(token) => tokens::authenticate(app, parts, token).await?,
             None => SignedIn::from_request_parts(parts, app).await?.0,
         };
@@ -676,6 +768,7 @@ pub fn router(app: App) -> Router {
             get(links::list).post(links::create),
         )
         .route("/workspaces/{id}/links/deleted", get(links::deleted))
+        .route("/workspaces/{id}/summary", get(dashboard::summary))
         // The one route that takes more than small JSON: a CSV file.
         .route(
             "/workspaces/{id}/links.csv",
@@ -716,6 +809,18 @@ pub fn router(app: App) -> Router {
             post(organizations::transfer),
         )
         .route("/organizations/{id}/activity", get(organizations::activity))
+        .route(
+            "/organizations/{id}/link-defaults",
+            axum::routing::put(organizations::set_link_defaults),
+        )
+        .route(
+            "/organizations/{id}/tokens",
+            get(organization_tokens::list).post(organization_tokens::create),
+        )
+        .route(
+            "/organizations/{id}/tokens/{token_id}",
+            delete(organization_tokens::revoke),
+        )
         // Takes an image instead of small JSON, up to its own limit.
         .route(
             "/organizations/{id}/logo",

@@ -178,13 +178,21 @@ impl From<i64> for Flag {
     }
 }
 
+/// What a record's `*_by` column holds for a change made by the
+/// organization token `token_id`: its ID negated, which no user ID is
+/// (docs/adr/0026-organization-tokens.md).
+pub fn token_actor(token_id: i64) -> i64 {
+    -token_id
+}
+
 /// Who changed a record, and when (ADR 0009).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
     /// Unix seconds.
     pub at: i64,
-    /// The signed-in user who made it; `None` for a sign-up, the setup
-    /// wizard or the command line.
+    /// The signed-in user who made it, or an organization token as
+    /// [`token_actor`]; `None` for a sign-up, the setup wizard or the
+    /// command line.
     pub by: Option<i64>,
 }
 
@@ -379,6 +387,9 @@ pub struct NewEvent<'a> {
     pub at: i64,
     /// Who did it, when someone signed in did.
     pub actor: Option<&'a User>,
+    /// The organization token that did it, as its ID and name, when one
+    /// did (docs/adr/0026-organization-tokens.md).
+    pub token: Option<(i64, &'a str)>,
     /// What happened, such as `user.created`.
     pub action: &'a str,
     /// What it happened to, such as `user:5`.
@@ -403,6 +414,8 @@ pub struct Activity {
     pub created_by: Option<i64>,
     /// Their email then.
     pub created_by_email: Option<String>,
+    /// The name of the organization token that did it, as it was then.
+    pub token_name: Option<String>,
     /// What happened.
     pub action: String,
     /// What it happened to.
@@ -422,6 +435,8 @@ pub struct Event {
     pub created_by: Option<i64>,
     /// Their email then.
     pub created_by_email: Option<String>,
+    /// The name of the organization token that did it, as it was then.
+    pub token_name: Option<String>,
     /// What happened.
     pub action: String,
     /// What it happened to.
@@ -1284,16 +1299,22 @@ impl Db {
     pub async fn record_event(&self, event: &NewEvent<'_>) -> Result<(), DbError> {
         sqlx::query(self.sql(
             "INSERT INTO audit_events (created_at, created_by, created_by_email, action, target, ip, \
-             workspace_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             workspace_id, detail, token_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         ))
         .bind(event.at)
-        .bind(event.actor.map(|user| user.id))
+        .bind(
+            event
+                .actor
+                .map(|user| user.id)
+                .or(event.token.map(|(id, _)| token_actor(id))),
+        )
         .bind(event.actor.map(|user| user.email.as_str()))
         .bind(event.action)
         .bind(event.target)
         .bind(event.ip)
         .bind(event.workspace_id)
         .bind(event.detail)
+        .bind(event.token.map(|(_, name)| name))
         .execute(&self.pool)
         .await
         .map(drop)
@@ -1303,7 +1324,8 @@ impl Db {
     /// A page of events, newest first, and how many there are.
     pub async fn list_events(&self, limit: i64, offset: i64) -> Result<(Vec<Event>, i64), DbError> {
         let rows = sqlx::query_as::<_, Event>(self.sql(
-            "SELECT id, created_at, created_by, created_by_email, action, target, ip FROM audit_events \
+            "SELECT id, created_at, created_by, created_by_email, token_name, action, target, ip \
+             FROM audit_events \
              ORDER BY id DESC LIMIT $1 OFFSET $2",
         ))
         .bind(limit)
@@ -1328,7 +1350,7 @@ impl Db {
         offset: i64,
     ) -> Result<(Vec<Activity>, i64), DbError> {
         let rows = sqlx::query_as::<_, Activity>(self.sql(
-            "SELECT id, created_at, created_by, created_by_email, action, target, detail \
+            "SELECT id, created_at, created_by, created_by_email, token_name, action, target, detail \
              FROM audit_events WHERE workspace_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3",
         ))
         .bind(workspace_id)
@@ -1354,18 +1376,23 @@ mod clicks;
 pub use clicks::{Click, DayClicks, HostClicks, MAX_HOSTS_PER_DAY};
 mod links;
 pub use links::{
-    Imported, Link, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace, WorkspaceKind,
-    WorkspaceRole,
+    Imported, Link, LinkDefaults, LinkPatch, LinkTarget, LinkVersion, NewLink, Workspace,
+    WorkspaceKind, WorkspaceRole,
 };
 
 mod shared;
 pub use shared::{Installed, SsoPending};
+mod summary;
+pub use summary::TopLink;
 mod tags;
 pub use tags::{Tag, TagVersion};
 mod visits;
 pub use visits::{
     CityClicks, Dimension, MAX_VISITS_PER_DAY, NewVisit, ScreenClicks, Share, Visit, VisitRange,
 };
+
+mod organization_tokens;
+pub use organization_tokens::{NewOrganizationToken, OrganizationToken};
 
 mod organizations;
 pub use organizations::{

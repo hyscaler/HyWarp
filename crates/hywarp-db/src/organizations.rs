@@ -11,8 +11,8 @@
 //! removal, even when two of them run at once, and deleting its last
 //! Owner's account hands it on in the same write.
 
-use crate::links::WorkspaceRow;
-use crate::{Change, Db, DbError, Workspace, WorkspaceKind, WorkspaceRole};
+use crate::links::{WorkspaceRow, workspace_columns};
+use crate::{Change, Db, DbError, LinkDefaults, Workspace, WorkspaceKind, WorkspaceRole};
 
 /// What creating an organization needs, already checked.
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +137,14 @@ pub struct WorkspaceVersion {
     pub description: String,
     /// The SHA-256 of the logo then, in hex.
     pub logo_hash: Option<String>,
+    /// The default expiry in days then (docs/adr/0025-link-defaults.md).
+    pub default_expiry_days: Option<i64>,
+    /// Whether new links were mobile-only by default then.
+    #[sqlx(try_from = "i64")]
+    pub default_mobile_only: crate::Flag,
+    /// Whether Members chose slugs then.
+    #[sqlx(try_from = "i64")]
+    pub members_custom_slugs: crate::Flag,
 }
 
 /// A live member of a workspace.
@@ -379,6 +387,7 @@ impl Db {
                 created_at: change.at,
                 description: String::new(),
                 logo_hash: None,
+                link_defaults: Some(LinkDefaults::default()),
             })
             .map_err(DbError::from)
     }
@@ -418,11 +427,11 @@ impl Db {
 
     /// A live workspace `user_id` is a live member of, with their role.
     pub async fn workspace(&self, id: i64, user_id: i64) -> Result<Option<Workspace>, DbError> {
-        sqlx::query_as::<_, WorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, w.logo_hash \
-             FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
+        sqlx::query_as::<_, WorkspaceRow>(self.sql(concat!(
+            workspace_columns!(),
+            " FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE w.id = $1 AND m.user_id = $2 AND m.deleted_at IS NULL AND w.deleted_at IS NULL",
-        ))
+        )))
         .bind(id)
         .bind(user_id)
         .fetch_optional(&self.pool)
@@ -467,6 +476,39 @@ impl Db {
             .execute(&mut *tx)
             .await?;
             // A personal workspace is not updated, and gets no version.
+            let updated = done.rows_affected() > 0;
+            if updated {
+                self.keep_workspace_version(&mut tx, id, "updated", change)
+                    .await?;
+            }
+            tx.commit().await.map(|()| updated)
+        };
+        updated.await.map_err(DbError::from)
+    }
+
+    /// Sets a live organization's link defaults
+    /// (docs/adr/0025-link-defaults.md); `false` when there is none.
+    pub async fn set_link_defaults(
+        &self,
+        id: i64,
+        defaults: &LinkDefaults,
+        change: &Change,
+    ) -> Result<bool, DbError> {
+        let updated = async {
+            let mut tx = self.pool.begin().await?;
+            let done = sqlx::query(self.sql(
+                "UPDATE workspaces SET default_expiry_days = $1, default_mobile_only = $2, \
+                 members_custom_slugs = $3, updated_at = $4, updated_by = $5 \
+                 WHERE id = $6 AND kind = 'organization' AND deleted_at IS NULL",
+            ))
+            .bind(defaults.expiry_days)
+            .bind(i64::from(defaults.mobile_only))
+            .bind(i64::from(defaults.members_custom_slugs))
+            .bind(change.at)
+            .bind(change.by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
             let updated = done.rows_affected() > 0;
             if updated {
                 self.keep_workspace_version(&mut tx, id, "updated", change)
@@ -654,12 +696,13 @@ impl Db {
         &self,
         user_id: i64,
     ) -> Result<Vec<DeletedWorkspace>, DbError> {
-        sqlx::query_as::<_, DeletedWorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, \
-             w.logo_hash, w.deleted_at, w.deleted_by FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
+        sqlx::query_as::<_, DeletedWorkspaceRow>(self.sql(concat!(
+            workspace_columns!(),
+            ", w.deleted_at, w.deleted_by FROM workspaces w \
+             JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE m.user_id = $1 AND m.role = 'owner' AND m.deleted_at IS NULL \
              AND w.deleted_at IS NOT NULL ORDER BY w.deleted_at DESC, w.id DESC",
-        ))
+        )))
         .bind(user_id)
         .fetch_all(&self.pool)
         .await
@@ -698,7 +741,8 @@ impl Db {
     pub async fn workspace_history(&self, id: i64) -> Result<Vec<WorkspaceVersion>, DbError> {
         sqlx::query_as::<_, WorkspaceVersion>(self.sql(
             "SELECT version, change_type, changed_at, changed_by, name, slug, description, \
-             logo_hash FROM workspaces_history WHERE workspace_id = $1 ORDER BY version",
+             logo_hash, default_expiry_days, default_mobile_only, members_custom_slugs \
+             FROM workspaces_history WHERE workspace_id = $1 ORDER BY version",
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -717,10 +761,11 @@ impl Db {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(self.sql(
             "INSERT INTO workspaces_history (workspace_id, version, change_type, changed_at, \
-             changed_by, kind, name, slug, description, logo_hash) \
+             changed_by, kind, name, slug, description, logo_hash, default_expiry_days, \
+             default_mobile_only, members_custom_slugs) \
              SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM workspaces_history \
-             WHERE workspace_id = $1), $2, $3, $4, kind, name, slug, description, logo_hash \
-             FROM workspaces \
+             WHERE workspace_id = $1), $2, $3, $4, kind, name, slug, description, logo_hash, \
+             default_expiry_days, default_mobile_only, members_custom_slugs FROM workspaces \
              WHERE id = $5 AND deleted_at IS NULL",
         ))
         .bind(id)

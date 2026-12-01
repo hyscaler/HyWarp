@@ -36,7 +36,7 @@ Several servers are supported on PostgreSQL. SQLite stays one server: a server o
 | Password reset requests (per address and per email) | Database | Mail sent to an address of the caller's choosing |
 | Invitations (20 per inviter) and resends (3 per invitation) | Database | Mail sent to addresses of the inviter's choosing |
 | Wrong setup secrets (5 per address) | Memory | Setup mode has no database yet, and each server prints a secret of its own, so a per-server count limits the guesses at that server's secret exactly |
-| Link creation (`LINK_CREATE_PER_HOUR` per user) | Memory | A signed-in user's spam budget: N servers allow N times the links, which is a nuisance limit, not a security one, and link creation should not wait on another write |
+| Link creation (`LINK_CREATE_PER_HOUR` per user, and per organization token, ADR 0026) | Memory | A signed-in user's spam budget: N servers allow N times the links, which is a nuisance limit, not a security one, and link creation should not wait on another write |
 | Screen size reports (60 per address per minute) | Memory | On the visitor's path after a redirect; a report changes one row's screen size and nothing else |
 
 Redirects query nothing new.
@@ -50,7 +50,7 @@ Takedowns need nothing: the redirect reads them in the query it already runs (AD
 ### Migrations and the first install
 
 - sqlx's migrator already takes a PostgreSQL advisory lock (keyed by the database's name) around a migration run and releases it when done. Two servers starting together on a new version: the second waits, then finds every migration applied. A test starts four on one empty database at once. A failed run closes its connection, which ends the lock
-- The first admin is created under an advisory lock of HyWarp's own, on a connection outside the pool that is closed afterwards, so the lock never outlives the install. Install migrates, then takes the lock and creates the admin only when the database has no admin yet. Of two setup wizards installing on one empty database at once, the second waits, finds the first one's admin, creates no account, writes its own `.env` and switches to ready mode: it joined (`"joined": true` in the answer of `POST /api/v1/setup/install`, audit event `setup.joined`, a line in the terminal wizard). Joining grants nothing: the wizard needs the server's one-time secret and the database's URL with its password, and it makes no account. An email that a member of the database has while no admin exists is still refused (`EmailTaken`)
+- The first admin is created under an advisory lock of HyWarp's own, on a connection outside the pool that is closed afterwards, so the lock never outlives the install. Install migrates, then takes the lock and creates the admin only when the database has no admin yet. Of two setup wizards installing on one empty database at once, the second waits, finds the first one's admin, creates no account, writes its own `.env` and switches to ready mode: it joined (`"joined": true` in the answer of `POST /api/v1/setup/install`, audit event `setup.joined`, a closing screen in the browser wizard with a link to sign in, a line in the terminal wizard). Joining grants nothing: the wizard needs the server's one-time secret and the database's URL with its password, and it makes no account. An email that a member of the database has while no admin exists is still refused (`EmailTaken`)
 
 ### What runs on every server
 

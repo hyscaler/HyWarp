@@ -18,6 +18,21 @@ export function useWorkspaces() {
   })
 }
 
+/** A workspace's dashboard figures over the last `days` days; nothing is fetched without a workspace. */
+export function useWorkspaceSummary(
+  workspaceId: number | undefined,
+  days: number
+) {
+  return useQuery({
+    queryKey: queryKeys.workspaceSummary(workspaceId ?? 0, days),
+    queryFn:
+      workspaceId === undefined
+        ? skipToken
+        : ({ signal }) => workspacesApi.summary(workspaceId, days, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
 /** A page of a workspace's live links, with the tag named `tag` if it is not empty; nothing is fetched without a workspace. */
 export function useLinks(
   workspaceId: number | undefined,

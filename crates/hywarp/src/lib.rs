@@ -914,6 +914,7 @@ async fn reset(
     let event = hywarp_db::NewEvent {
         at: change.at,
         actor: None,
+        token: None,
         action: "password.reset",
         target: Some(&email),
         ip: None,

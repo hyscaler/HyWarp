@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { CheckCircle2, Loader2 } from 'lucide-react'
+import { CheckCircle2, Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/api/errors'
 import { useSetupInstall, useSetupReview } from '@/hooks/use-setup'
@@ -20,6 +20,36 @@ const INSTALL_STAGES = [
   'Creating the administrator',
 ]
 
+/**
+ * The last screen when the database had an administrator already: another
+ * server of the installation was set up on it first, so this one joined it
+ * and created no account (docs/adr/0024-several-instances.md).
+ */
+export function StepJoined() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className='flex items-center gap-2'>
+          <Users aria-hidden='true' className='size-5' />
+          Joined an existing installation
+        </CardTitle>
+        <CardDescription>
+          This database was already set up by another server, so this server now
+          serves the same installation. No new administrator was created: sign
+          in with the administrator account the installation already has.
+        </CardDescription>
+      </CardHeader>
+      <CardFooter className='mt-6 justify-end'>
+        <Button asChild>
+          <Link to='/sign-in' replace>
+            Sign in
+          </Link>
+        </Button>
+      </CardFooter>
+    </Card>
+  )
+}
+
 export function StepReview() {
   const navigate = useNavigate()
   const review = useSetupReview()
@@ -27,7 +57,9 @@ export function StepReview() {
 
   function onInstall() {
     install.mutate(undefined, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        // A server that joined stays on its own screen, which says so.
+        if (result.joined) return
         toast.success('Installed. Sign in with the administrator account.')
         navigate({ to: '/sign-in', replace: true })
       },
@@ -43,6 +75,8 @@ export function StepReview() {
         ['Administrator', review.data.admin_email],
       ]
     : []
+
+  if (install.data?.joined) return <StepJoined />
 
   return (
     <Card>

@@ -3,13 +3,13 @@ import {
   DAILY_BARS_MAX,
   MAX_RANGE_DAYS,
   addDays,
-  agentName,
   chartBars,
   countryName,
   deviceName,
   isDay,
   lastDays,
   percent,
+  periodChange,
   placeName,
   presetOf,
   rangeDays,
@@ -152,16 +152,6 @@ describe('names', () => {
     expect(deviceName('watch')).toBe('watch')
   })
 
-  it('name what a click was made with, leaving out what is unknown', () => {
-    const made = (device: string, system: string, browser: string) =>
-      agentName({ device, system, browser })
-    expect(made('phone', 'iOS', 'Safari')).toBe('Phone, iOS, Safari')
-    expect(made('other', 'Android', 'Chrome')).toBe('Android, Chrome')
-    expect(made('desktop', 'Linux', 'Other')).toBe('Desktop, Linux')
-    expect(made('tablet', 'Other', 'Other')).toBe('Tablet')
-    expect(made('other', 'Other', 'Other')).toBe('Unknown')
-  })
-
   it('name the place of a click', () => {
     expect(placeName({ city: 'Bhubaneswar', country: 'IN' }, 'en')).toBe(
       'Bhubaneswar, India'
@@ -169,5 +159,17 @@ describe('names', () => {
     expect(placeName({ city: '', country: 'DE' }, 'en')).toBe('Germany')
     expect(placeName({ city: 'BadTown', country: '' }, 'en')).toBe('BadTown')
     expect(placeName({ city: '', country: '' })).toBe('')
+  })
+})
+
+describe('periodChange', () => {
+  it('compares a count with the period before', () => {
+    expect(periodChange(5, 5)).toEqual({ kind: 'same' })
+    expect(periodChange(0, 0)).toEqual({ kind: 'same' })
+    expect(periodChange(3, 0)).toEqual({ kind: 'new' })
+    expect(periodChange(15, 10)).toEqual({ kind: 'up', percent: 50 })
+    expect(periodChange(5, 10)).toEqual({ kind: 'down', percent: 50 })
+    expect(periodChange(0, 3)).toEqual({ kind: 'down', percent: 100 })
+    expect(periodChange(2, 3)).toEqual({ kind: 'down', percent: 33 })
   })
 })

@@ -6,7 +6,7 @@ import {
   presetOf,
   rangeProblem,
 } from '@/lib/analytics'
-import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -38,18 +38,23 @@ export function AnalyticsRange({ range, today, onChange }: Props) {
         <div
           role='group'
           aria-label='Range ending today'
-          className='flex flex-wrap gap-2'
+          className='inline-flex flex-wrap rounded-lg border bg-card p-0.5'
         >
           {RANGE_PRESETS.map((days) => (
-            <Button
+            <button
               key={days}
-              size='sm'
-              variant={days === preset ? 'default' : 'outline'}
+              type='button'
               aria-pressed={days === preset}
               onClick={() => change(lastDays(days, today))}
+              className={cn(
+                'min-h-8 rounded-md px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11',
+                days === preset
+                  ? 'bg-primary font-medium text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
             >
               {days} days
-            </Button>
+            </button>
           ))}
         </div>
         <div className='flex flex-wrap items-end gap-3'>
