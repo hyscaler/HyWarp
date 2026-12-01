@@ -2,6 +2,11 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: The home page shows this server's own addresses
+
+- The owner asked for the home page's `go.example.com` to come from `.env`, cached. `GET /api/v1/site` now also answers `public_url` and `short_url` (the short-link origin, `PUBLIC_URL` when `SHORT_URL` is unset) with `Cache-Control: public, max-age=300`; in setup mode all fields are `null` and it is `no-store`
+- The home page's API example uses `public_url` (the API lives on the dashboard host, ADR 0014), the sample link of the home page and sign-in panel uses the short-link host; the page's own address stands in while the answer loads, fails or is empty. The drawn QR code is still a picture
+
 ## 2026-12-01: The installation's own pages
 
 - The owner asked for custom HTML pages and folders in a public folder, so hywarp.com can publish a privacy policy before detailed analytics are turned on there ([ADR 0027](docs/adr/0027-public-pages.md))
