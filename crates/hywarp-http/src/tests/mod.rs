@@ -25,6 +25,7 @@ mod dashboard;
 mod edges;
 mod email;
 mod faults;
+mod geo_update;
 mod history;
 mod instances;
 mod link_defaults;
@@ -87,6 +88,7 @@ impl TestClock {
             }),
             totp_policy: TotpPolicy::Optional,
             captcha_verify_url: None,
+            geoip_updates: crate::GeoipUpdates::dbip(),
         };
         (TestClock(now, broken, zeros, counting), runtime)
     }
@@ -304,7 +306,10 @@ impl World {
             crate::testkit::write_city_database(t.dir.path());
         }
         let config = hywarp_config::load(t.dir.path(), &env).unwrap().unwrap();
-        let geo = Geo::configured(&config).unwrap();
+        let geo = Arc::new(crate::GeoIp::new(
+            Geo::configured(&config).unwrap(),
+            config.analytics.geoip_download.is_some(),
+        ));
         let (clock, mut source) = TestClock::new();
         source.totp_policy = policy;
         source.captcha_verify_url = captcha_verify_url;
@@ -317,6 +322,14 @@ impl World {
             source,
         );
         World { app, clock, t }
+    }
+
+    /// The GeoIP database holder the application uses.
+    pub(crate) async fn geo(&self) -> Arc<GeoIp> {
+        match &*self.app.inner.mode.read().await {
+            Mode::Ready(ready) => ready.geo.clone(),
+            Mode::Setup(_) => unreachable!("not set up"),
+        }
     }
 
     pub(crate) fn client(&self) -> Client {

@@ -52,6 +52,13 @@ async fn kept(world: &World, id: i64, expected: usize) -> Vec<Visit> {
     unreachable!("link {id} never had {expected} click rows");
 }
 
+/// The stored addresses of every click row, newest first: no query of
+/// the application answers them.
+async fn addresses(world: &World) -> Vec<String> {
+    let sql = "SELECT ip FROM link_visits ORDER BY id DESC";
+    world.t.db.texts_for_tests(sql).await
+}
+
 /// A world with a member and their link `Launch`, to
 /// `https://example.com/x`.
 async fn launched(env: &[(&str, &str)]) -> (World, Client, i64) {
@@ -225,10 +232,15 @@ async fn a_browser_gets_the_brief_page_and_a_program_the_redirect() {
 
     // Every `GET` kept its row; the `HEAD` none.
     let rows = kept(&world, id, 5).await;
-    let agents: Vec<(&str, &str, i64)> = rows
+    let stored = world
+        .t
+        .db
+        .texts_for_tests("SELECT user_agent FROM link_visits ORDER BY id")
+        .await;
+    let agents: Vec<(&str, &str, i64)> = stored
         .iter()
-        .rev()
-        .map(|row| (row.user_agent.as_str(), row.device.as_str(), row.bot))
+        .zip(rows.iter().rev())
+        .map(|(agent, row)| (agent.as_str(), row.device.as_str(), row.bot))
         .collect();
     assert_eq!(
         agents,
@@ -246,8 +258,6 @@ async fn a_browser_gets_the_brief_page_and_a_program_the_redirect() {
         Visit {
             id: first.id,
             clicked_at: START,
-            ip: "203.0.113.5".into(),
-            user_agent: FIREFOX.into(),
             device: "desktop".into(),
             os: "Linux".into(),
             browser: "Firefox".into(),
@@ -259,6 +269,7 @@ async fn a_browser_gets_the_brief_page_and_a_program_the_redirect() {
             city: String::new(),
         }
     );
+    assert_eq!(addresses(&world).await.last().unwrap(), "203.0.113.5");
     assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, 5);
 }
 
@@ -609,7 +620,7 @@ async fn a_mobile_only_link_keeps_rows_of_phones_only() {
     let rows = kept(&world, id, 2).await;
     assert_eq!(rows[1].device, "phone");
     assert_eq!(rows[1].screen_width, Some(390));
-    assert_eq!(rows[0].ip, "198.51.100.7");
+    assert_eq!(addresses(&world).await[0], "198.51.100.7");
     assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, 2);
 }
 
@@ -677,6 +688,8 @@ async fn counts_visitors_devices_and_places(world: &World) {
         json!({
             "retention_days": 90,
             "location": true,
+            "location_pending": false,
+            "location_attribution": null,
             "visitors": 4,
             "devices": [{"name": "desktop", "clicks": 4}, {"name": "phone", "clicks": 1}],
             "systems": [{"name": "Linux", "clicks": 4}, {"name": "iOS", "clicks": 1}],
@@ -686,8 +699,11 @@ async fn counts_visitors_devices_and_places(world: &World) {
                 {"width": 390, "height": 844, "clicks": 1},
             ],
             "countries": [{"name": "IN", "clicks": 2}, {"name": "DE", "clicks": 1}],
+            "countries_all": [{"name": "IN", "clicks": 2}, {"name": "DE", "clicks": 1}],
+            // Where a city is, to a tenth of a degree, when its record
+            // said; never for a single click below.
             "cities": [
-                {"city": "Bhubaneswar", "country": "IN", "clicks": 2},
+                {"city": "Bhubaneswar", "country": "IN", "clicks": 2, "lat": 20.3, "lon": 85.8},
                 {"city": "BadTown", "country": "", "clicks": 1},
             ],
         })
@@ -730,8 +746,6 @@ async fn counts_visitors_devices_and_places(world: &World) {
         json!({
             "id": items[0]["id"],
             "at": START,
-            "ip": "2001:db8::1",
-            "user_agent": FIREFOX,
             "device": "desktop",
             "system": "Linux",
             "browser": "Firefox",
@@ -747,10 +761,9 @@ async fn counts_visitors_devices_and_places(world: &World) {
         (&items[1]["bot"], &items[1]["device"], &items[1]["system"]),
         (&json!(true), &json!("other"), &json!("Other"))
     );
-    assert_eq!(
-        (&items[1]["ip"], &items[1]["country"]),
-        (&json!("192.0.2.200"), &json!(""))
-    );
+    assert_eq!(items[1]["country"], "");
+    // The rows were kept from these addresses, which no answer holds.
+    assert_eq!(addresses(world).await[..2], ["2001:db8::1", "192.0.2.200"]);
     assert_eq!(
         (&items[2]["country"], &items[2]["city"]),
         (&json!(""), &json!("BadTown"))
@@ -766,11 +779,14 @@ async fn counts_visitors_devices_and_places(world: &World) {
     assert_eq!(items[5]["referrer_host"], "news.example");
     assert_eq!(items[5]["city"], "Bhubaneswar");
     assert_eq!(items[5]["screen_width"], 1920);
+    assert_eq!(items[5].get("lat"), None);
+    assert_eq!(items[5].get("lon"), None);
 }
 
 #[tokio::test]
 async fn without_a_geoip_database_no_place_is_kept_or_shown() {
-    let (world, mut ada, id) = launched(&ON).await;
+    let off = [("ANALYTICS_DETAILED", "true"), ("GEOIP_DOWNLOAD", "false")];
+    let (world, mut ada, id) = launched(&off).await;
     visit(&world, "203.0.113.5", &[("user-agent", FIREFOX)]).await;
     let rows = kept(&world, id, 1).await;
     assert_eq!((rows[0].country.as_str(), rows[0].city.as_str()), ("", ""));
@@ -782,9 +798,88 @@ async fn without_a_geoip_database_no_place_is_kept_or_shown() {
         .await;
     let json = get(&mut ada, id, "analytics").await.json();
     assert_eq!(json["detail"]["location"], false);
+    assert_eq!(json["detail"]["location_pending"], false);
     assert_eq!(json["detail"]["visitors"], 1);
     assert_eq!(json["detail"]["countries"], json!([]));
     assert_eq!(json["detail"]["cities"], json!([]));
+}
+
+#[tokio::test]
+async fn the_map_gets_every_country_and_the_list_ten() {
+    let (world, mut ada, id) = launched(&WITH_PLACES).await;
+    // Twelve countries, the first with the most clicks.
+    world
+        .t
+        .db
+        .execute_raw_for_tests(
+            "INSERT INTO link_visits (link_id, clicked_at, day, ip, country) \
+             SELECT (SELECT MAX(id) FROM links), 1700000000, 19675, '', code FROM \
+             (SELECT 'AA' AS code UNION ALL SELECT 'AA' UNION ALL SELECT 'AB' \
+             UNION ALL SELECT 'AC' UNION ALL SELECT 'AD' UNION ALL SELECT 'AE' \
+             UNION ALL SELECT 'AF' UNION ALL SELECT 'AG' UNION ALL SELECT 'AH' \
+             UNION ALL SELECT 'AI' UNION ALL SELECT 'AJ' UNION ALL SELECT 'AK' \
+             UNION ALL SELECT 'AL') AS codes",
+        )
+        .await;
+    let detail = get(&mut ada, id, "analytics?from=2023-11-14&to=2023-11-14")
+        .await
+        .json()["detail"]
+        .clone();
+    let names = |field: &str| -> Vec<String> {
+        detail[field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|share| share["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let all = names("countries_all");
+    assert_eq!(all.len(), 12, "{all:?}");
+    assert_eq!(all[0], "AA");
+    assert_eq!(detail["countries_all"][0]["clicks"], 2);
+    assert_eq!(names("countries"), all[..10]);
+}
+
+#[tokio::test]
+async fn places_wait_for_the_downloaded_database_and_credit_it() {
+    let (world, mut ada, id) = launched(&ON).await;
+    visit(&world, "203.0.113.5", &[("user-agent", FIREFOX)]).await;
+    let rows = kept(&world, id, 1).await;
+    assert_eq!(rows[0].city, "");
+    // Until the download is in place no place is kept, and the page is
+    // told one is coming.
+    let detail = get(&mut ada, id, "analytics").await.json()["detail"].clone();
+    assert_eq!(
+        (
+            &detail["location"],
+            &detail["location_pending"],
+            &detail["location_attribution"]
+        ),
+        (&json!(false), &json!(true), &Value::Null)
+    );
+    // A download replaces the database while the server runs.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dbip.mmdb");
+    std::fs::write(&path, crate::testkit::dbip_city_database()).unwrap();
+    let geo = Geo::open(&path).unwrap();
+    assert!(geo.by_dbip());
+    world.geo().await.replace(geo).await;
+    visit(&world, "203.0.113.5", &[("user-agent", FIREFOX)]).await;
+    let rows = kept(&world, id, 2).await;
+    assert_eq!(rows[0].city, "Bhubaneswar");
+    let detail = get(&mut ada, id, "analytics").await.json()["detail"].clone();
+    assert_eq!(
+        (
+            &detail["location"],
+            &detail["location_pending"],
+            &detail["location_attribution"]
+        ),
+        (&json!(true), &json!(false), &json!("db-ip"))
+    );
+    assert_eq!(
+        detail["cities"],
+        json!([{"city": "Bhubaneswar", "country": "IN", "clicks": 1, "lat": 20.3, "lon": 85.8}])
+    );
 }
 
 #[tokio::test]
@@ -799,9 +894,8 @@ async fn an_address_that_is_none_is_kept_empty() {
         &forwarded("203.0.113.5, not-an-address"),
     )
     .await;
-    let rows = kept(&world, id, 2).await;
-    let addresses: Vec<&str> = rows.iter().map(|row| row.ip.as_str()).collect();
-    assert_eq!(addresses, ["", "203.0.113.5"]);
+    kept(&world, id, 2).await;
+    assert_eq!(addresses(&world).await, ["", "203.0.113.5"]);
 }
 
 #[tokio::test]
@@ -937,20 +1031,23 @@ async fn clicks_are_paged() {
 async fn clicks_are_exported_as_csv() {
     let (world, mut ada, id) = launched(&WITH_PLACES).await;
     six_clicks(&world, id).await;
-    // A user agent a spreadsheet would run, and one with a comma.
-    visit(
-        &world,
-        "203.0.113.5",
-        &[("user-agent", "=HYPERLINK(\"x\")")],
-    )
-    .await;
-    visit(
-        &world,
-        "203.0.113.5",
-        &[("user-agent", "Mozilla/5.0 (KHTML, like Gecko)")],
-    )
-    .await;
+    // A referrer host cannot hold a formula or a comma (it is a validated
+    // host), so rows as an older version or a hand could have left them: a
+    // city a spreadsheet would run, and one with a comma.
+    visit(&world, "203.0.113.5", &[("user-agent", "curl/8.5.0")]).await;
+    visit(&world, "203.0.113.5", &[("user-agent", "curl/8.5.0")]).await;
     kept(&world, id, 8).await;
+    let db = &world.t.db;
+    db.execute_raw_for_tests(
+        "UPDATE link_visits SET city = 'Frankfurt, Main' \
+         WHERE id = (SELECT MAX(id) FROM link_visits)",
+    )
+    .await;
+    db.execute_raw_for_tests(
+        "UPDATE link_visits SET city = '=HYPERLINK(\"x\")' \
+         WHERE id = (SELECT MAX(id) - 1 FROM link_visits)",
+    )
+    .await;
     let answer = get(&mut ada, id, "clicks.csv").await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(
@@ -967,29 +1064,20 @@ async fn clicks_are_exported_as_csv() {
     assert_eq!(lines.len(), 10, "{file}");
     assert_eq!(
         lines[0],
-        "\u{feff}time,address,device,system,browser,referrer,bot,screen_width,screen_height,\
-         country,city,user_agent"
+        "\u{feff}time,device,system,browser,referrer,bot,screen_width,screen_height,country,city"
     );
     assert_eq!(
         lines[1],
-        "2023-11-14T22:13:20Z,203.0.113.5,other,Other,Other,,false,,,IN,Bhubaneswar,\
-         \"Mozilla/5.0 (KHTML, like Gecko)\""
+        "2023-11-14T22:13:20Z,other,Other,Other,,true,,,IN,\"Frankfurt, Main\""
     );
     assert_eq!(
         lines[2],
-        "2023-11-14T22:13:20Z,203.0.113.5,other,Other,Other,,false,,,IN,Bhubaneswar,\
-         \"'=HYPERLINK(\"\"x\"\")\""
+        "2023-11-14T22:13:20Z,other,Other,Other,,true,,,IN,\"'=HYPERLINK(\"\"x\"\")\""
     );
-    assert_eq!(
-        lines[4],
-        "2023-11-14T22:13:20Z,192.0.2.200,other,Other,Other,,true,,,,,curl/8.5.0"
-    );
+    assert_eq!(lines[4], "2023-11-14T22:13:20Z,other,Other,Other,,true,,,,");
     assert_eq!(
         lines[8],
-        format!(
-            "2023-11-14T22:13:20Z,203.0.113.5,desktop,Linux,Firefox,news.example,false,1920,\
-             1080,IN,Bhubaneswar,{FIREFOX}"
-        )
+        "2023-11-14T22:13:20Z,desktop,Linux,Firefox,news.example,false,1920,1080,IN,Bhubaneswar"
     );
     assert_eq!(lines[9], "");
     // Only the asked days.
@@ -1037,7 +1125,7 @@ async fn only_members_see_the_clicks() {
         for client in [&mut ada, &mut bob] {
             let answer = get(client, id, what).await;
             assert_eq!(answer.status, StatusCode::OK, "{what}");
-            assert!(text(&answer).contains("203.0.113.5") || what == "analytics");
+            assert!(text(&answer).contains("Firefox"), "{what}");
         }
         // Nobody else: a site admin and another user get `404` as for a
         // link that is not there, and a visitor is not signed in.
@@ -1064,10 +1152,118 @@ async fn only_members_see_the_clicks() {
         (&json!(true), &json!(1))
     );
     assert_eq!(
-        get(&mut bob, id, "clicks").await.json()["items"][0]["ip"],
-        "203.0.113.5"
+        get(&mut bob, id, "clicks").await.json()["items"][0]["browser"],
+        "Firefox"
     );
     problem(&get(&mut eve, id, "clicks").await, StatusCode::NOT_FOUND);
+}
+
+/// What no answer may hold: the addresses and user agents of the clicks
+/// below, whole or in part, and a field that would carry one.
+const NEVER_ANSWERED: [&str; 12] = [
+    "203.0.113",
+    "198.51.100",
+    "2001:db8",
+    "Mozilla",
+    "Gecko",
+    "AppleWebKit",
+    "curl",
+    "PrivateAgent",
+    "\"ip\"",
+    "user_agent",
+    "address",
+    "agent",
+];
+
+#[tokio::test]
+async fn no_role_is_answered_an_address_or_a_user_agent() {
+    for world in World::every_engine(&WITH_PLACES).await {
+        nobody_is_answered_an_address_or_a_user_agent(&world).await;
+    }
+}
+
+async fn nobody_is_answered_an_address_or_a_user_agent(world: &World) {
+    let (mut owner, owner_user) = world.signed_in("owner@example.com", Role::Member).await;
+    let (admin, admin_user) = world.signed_in("admin@example.com", Role::Member).await;
+    let (member, member_user) = world.signed_in("member@example.com", Role::Member).await;
+    let (viewer, viewer_user) = world.signed_in("viewer@example.com", Role::Member).await;
+    // A site admin who is a member, and one who is not.
+    let (site_admin, site_user) = world.signed_in("site@example.com", Role::Admin).await;
+    let (mut outsider, _) = world.signed_in("root@example.com", Role::Admin).await;
+    let org = organization(
+        world,
+        &[
+            (&owner_user, "owner"),
+            (&admin_user, "admin"),
+            (&member_user, "member"),
+            (&viewer_user, "viewer"),
+            (&site_user, "owner"),
+        ],
+    )
+    .await;
+    let id = link(&mut owner, org, "Launch").await;
+    visit(world, "203.0.113.5", &browser(FIREFOX)).await;
+    visit(world, "198.51.100.7", &browser(IPHONE)).await;
+    visit(world, "[2001:db8::1]", &[("user-agent", "curl/8.5.0")]).await;
+    let private = [("user-agent", "PrivateAgent/9.9 (build 42)")];
+    visit(world, "203.0.113.5", &private).await;
+    kept(world, id, 4).await;
+    // The rows do hold them: the answers below leave them out.
+    assert_eq!(
+        addresses(world).await,
+        ["203.0.113.5", "2001:db8::1", "198.51.100.7", "203.0.113.5"]
+    );
+    let agents = "SELECT user_agent FROM link_visits ORDER BY id";
+    assert_eq!(
+        world.t.db.texts_for_tests(agents).await,
+        [FIREFOX, IPHONE, "curl/8.5.0", "PrivateAgent/9.9 (build 42)"]
+    );
+    let roles = [
+        ("owner", owner),
+        ("admin", admin),
+        ("member", member),
+        ("viewer", viewer),
+        ("site admin", site_admin),
+    ];
+    for (role, mut client) in roles {
+        for what in [
+            "analytics",
+            "clicks",
+            "clicks?limit=1",
+            "clicks.csv",
+            "stats",
+        ] {
+            let answer = get(&mut client, id, what).await;
+            assert_eq!(answer.status, StatusCode::OK, "{role} {what}");
+            let body = text(&answer);
+            // The answer is the real one: it names the range or a place.
+            assert!(
+                body.contains("2023-11-14") || body.contains("Bhubaneswar"),
+                "{role} {what}: {body}"
+            );
+            for never in NEVER_ANSWERED {
+                assert!(!body.contains(never), "{role} {what} has {never}: {body}");
+            }
+        }
+        // The workspace's dashboard counts its visitors from them too.
+        let path = format!("/api/v1/workspaces/{org}/summary");
+        let answer = client.call(Method::GET, &path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{role} summary");
+        let body = text(&answer);
+        assert!(body.contains("\"visitors\":3"), "{role}: {body}");
+        for never in NEVER_ANSWERED {
+            assert!(!body.contains(never), "{role} summary has {never}: {body}");
+        }
+    }
+    // A site admin without membership gets nothing at all.
+    for what in ["analytics", "clicks", "clicks.csv"] {
+        let answer = get(&mut outsider, id, what).await;
+        let body = text(&answer);
+        problem(&answer, StatusCode::NOT_FOUND);
+        for never in NEVER_ANSWERED {
+            assert!(!body.contains(never), "outsider {what} has {never}: {body}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1113,7 +1309,7 @@ async fn old_rows_are_deleted_and_the_counters_stay() {
     assert_eq!(world.app.sweep_visits().await, Ok(1));
     let left = rows(&world, id).await;
     assert_eq!(left.len(), 1);
-    assert_eq!(left[0].ip, "198.51.100.7");
+    assert_eq!(addresses(&world).await, ["198.51.100.7"]);
     world.clock.advance(1);
     assert_eq!(world.app.sweep_visits().await, Ok(1));
     assert_eq!(world.app.sweep_visits().await, Ok(0));
@@ -1265,9 +1461,17 @@ fn the_geoip_database_is_read_with_care() {
     let at = |country: &str, city: &str| Place {
         country: country.into(),
         city: city.into(),
+        ..Place::default()
     };
-    assert_eq!(place("203.0.113.5"), at("IN", "Bhubaneswar"));
-    assert_eq!(place("203.0.113.255"), at("IN", "Bhubaneswar"));
+    // A position is kept to a tenth of a degree.
+    let bhubaneswar = Place {
+        lat_tenths: Some(203),
+        lon_tenths: Some(858),
+        ..at("IN", "Bhubaneswar")
+    };
+    assert_eq!(place("203.0.113.5"), bhubaneswar);
+    assert_eq!(place("203.0.113.255"), bhubaneswar);
+    assert!(!geo.by_dbip());
     // A code in lower case, and no city.
     assert_eq!(place("198.51.100.7"), at("DE", ""));
     // A code that is none, and a name with a control character and spaces.
@@ -1339,4 +1543,26 @@ fn places_are_cleaned() {
     let long = "é".repeat(CITY_MAX + 5);
     assert_eq!(city_name(&long).chars().count(), CITY_MAX);
     assert_eq!(city_name(&"é".repeat(CITY_MAX)).chars().count(), CITY_MAX);
+}
+
+#[test]
+fn positions_are_rounded_to_a_tenth_of_a_degree() {
+    use crate::geo::tenths;
+    for (lat, lon, kept) in [
+        (Some(20.2961), Some(85.8245), (Some(203), Some(858))),
+        (Some(-33.8688), Some(151.2093), (Some(-339), Some(1512))),
+        (Some(0.04), Some(-0.05), (Some(0), Some(-1))),
+        (Some(90.0), Some(-180.0), (Some(900), Some(-1800))),
+        (Some(-90.0), Some(180.0), (Some(-900), Some(1800))),
+        // One coordinate alone, or out of range, is no position.
+        (Some(20.0), None, (None, None)),
+        (None, Some(85.0), (None, None)),
+        (Some(90.1), Some(0.0), (None, None)),
+        (Some(-90.1), Some(0.0), (None, None)),
+        (Some(0.0), Some(180.1), (None, None)),
+        (Some(0.0), Some(-180.1), (None, None)),
+        (Some(f64::NAN), Some(0.0), (None, None)),
+    ] {
+        assert_eq!(tenths(lat, lon), kept, "{lat:?} {lon:?}");
+    }
 }

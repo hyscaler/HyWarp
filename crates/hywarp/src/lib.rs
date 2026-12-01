@@ -68,7 +68,7 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Account recovery.
+    /// Account recovery, and erasing a visitor's clicks.
     Admin {
         #[command(subcommand)]
         command: AdminCommand,
@@ -116,6 +116,13 @@ enum AdminCommand {
         /// Also turn off two-factor sign-in, for a lost authenticator.
         #[arg(long)]
         disable_totp: bool,
+    },
+    /// Delete every click row detailed analytics kept of one visitor's
+    /// address. The daily click counts stay.
+    EraseVisitor {
+        /// The visitor's IPv4 or IPv6 address.
+        #[arg(long)]
+        address: String,
     },
 }
 
@@ -239,6 +246,9 @@ pub fn run(ctx: Context<'_>) -> u8 {
             let mut term = Term::new(input, &mut *out);
             block(reset_password(&site, &mut term, &email, disable_totp)).map(Reply::text)
         }
+        Command::Admin {
+            command: AdminCommand::EraseVisitor { address },
+        } => block(erase_visitor(&site, &address)).map(Reply::text),
         Command::Service { command } => service(command, &site, out),
     };
     let written = result.and_then(|reply| {
@@ -327,12 +337,17 @@ fn describe_analytics(config: &Config, geo: Option<&hywarp_http::Geo>) -> String
     if !analytics.detailed {
         return "daily counters only".into();
     }
-    let location = geo.map_or_else(
-        || "no location".to_string(),
-        |geo| format!("location from a {} database", geo.kind()),
-    );
+    let location = match (geo, &analytics.geoip_download) {
+        (Some(geo), _) => format!("location from a {} database", geo.kind()),
+        (None, Some(dir)) => format!(
+            "location from DB-IP's free database, downloaded to {} and refreshed monthly",
+            dir.display()
+        ),
+        (None, None) => "no location".to_string(),
+    };
     format!(
-        "a row per click with address and user agent, kept {} days, {location}",
+        "a row per click with address and user agent (shown to nobody), kept {} days, \
+         {location}",
         analytics.retention_days
     )
 }
@@ -525,18 +540,23 @@ async fn run_server(
     // The lock of a SQLite database is held until the server stops.
     let (app, address, _sqlite_lock) = match config {
         Some(config) => {
-            // A GeoIP database that cannot be read stops the start: the
-            // administrator named it and expects locations (ADR 0022).
+            // A GeoIP database the administrator named that cannot be read
+            // stops the start: they expect locations (ADR 0022). One the
+            // server downloads is fetched and loaded in the background, and
+            // a failure there is only logged.
             let geo = hywarp_http::Geo::configured(&config)?;
+            let downloads = config.analytics.geoip_download.is_some();
             let db = open(&config).await?;
             let lock = sqlite_lock(&config.database)?;
             let address = SocketAddr::new(config.server.bind_host, config.server.port);
             let ready = Ready {
                 db,
                 config: Arc::new(config),
-                geo,
+                geo: Arc::new(hywarp_http::GeoIp::new(geo, downloads)),
             };
-            (App::ready(ready, Runtime::system()), address, lock)
+            let runtime = Runtime::system();
+            hywarp_http::update_geoip(&ready, &runtime);
+            (App::ready(ready, runtime), address, lock)
         }
         None => {
             let (address, url, secret) = setup_access(site.env)?;
@@ -931,6 +951,57 @@ async fn reset(
     };
     Ok(format!(
         "Password changed for {email}. Sessions ended: {ended}.{totp}\n"
+    ))
+}
+
+/// The two ways the click rows may hold `address`: as it is written, and
+/// as a socket that takes both IP versions writes an IPv4 address
+/// (`::ffff:203.0.113.5`). An IPv6 address of no IPv4 one has one way, given
+/// twice.
+fn stored_forms(address: IpAddr) -> [String; 2] {
+    let other = match address {
+        IpAddr::V4(v4) => IpAddr::V6(v4.to_ipv6_mapped()),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+    };
+    [address.to_string(), other.to_string()]
+}
+
+/// `hywarp admin erase-visitor`.
+async fn erase_visitor(site: &Site<'_>, address: &str) -> Result<String, String> {
+    let config = server_config(site)?;
+    let address: IpAddr = address.trim().parse().map_err(|_| {
+        "That is not an IP address. Write it like 203.0.113.5 or 2001:db8::1.".to_string()
+    })?;
+    let db = open(&config).await?;
+    let outcome = erase(&db, address).await;
+    db.close().await;
+    outcome
+}
+
+async fn erase(db: &Db, address: IpAddr) -> Result<String, String> {
+    let [given, other] = stored_forms(address);
+    let erased = db
+        .delete_visits_from(&given, &other)
+        .await
+        .map_err(|err| format!("Cannot erase the click rows: {err}."))?;
+    // The count only: an event naming the address would keep what was
+    // asked to be erased.
+    let target = format!("click rows: {erased}");
+    let event = hywarp_db::NewEvent {
+        at: hywarp_http::system_clock()(),
+        actor: None,
+        action: "visitor.erased",
+        target: Some(&target),
+        ip: None,
+        workspace_id: None,
+        detail: None,
+        token: None,
+    };
+    if let Err(err) = db.record_event(&event).await {
+        tracing::warn!(%err, "audit event not recorded");
+    }
+    Ok(format!(
+        "Click rows erased: {erased}. The daily click counts stay as they are.\n"
     ))
 }
 

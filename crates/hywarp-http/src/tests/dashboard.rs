@@ -47,6 +47,8 @@ async fn placed(world: &World, link: i64, days_ago: i64, ip: &str, bot: bool, co
             bot,
             country,
             city: "",
+            lat_tenths: None,
+            lon_tenths: None,
             screen_token: None,
         })
         .await

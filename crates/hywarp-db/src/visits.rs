@@ -7,6 +7,9 @@
 //! they are deleted for good once they are older than the retention the
 //! installation chose. Like the counters of [`crate::Click`] they are
 //! events: no soft delete, no history, no foreign key.
+//!
+//! The address and the user agent are written and counted, never read
+//! back: no query here answers either, so no route can show them.
 
 use crate::{Db, DbError};
 
@@ -40,21 +43,23 @@ pub struct NewVisit<'a> {
     pub country: &'a str,
     /// The city's name; empty when unknown.
     pub city: &'a str,
+    /// The latitude of the place, in tenths of a degree; `None` when
+    /// unknown.
+    pub lat_tenths: Option<i64>,
+    /// The longitude, in tenths of a degree.
+    pub lon_tenths: Option<i64>,
     /// SHA-256 of the token the browser reports its screen size with.
     pub screen_token: Option<&'a str>,
 }
 
-/// A kept click.
+/// A kept click, as the members of its link's workspace may see it:
+/// without the visitor's address and user agent.
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub struct Visit {
     /// Its ID; later clicks have larger ones.
     pub id: i64,
     /// Unix seconds.
     pub clicked_at: i64,
-    /// The visitor's address; empty when unknown.
-    pub ip: String,
-    /// The `User-Agent`.
-    pub user_agent: String,
     /// `phone`, `tablet`, `desktop` or `other`.
     pub device: String,
     /// The operating system.
@@ -106,6 +111,10 @@ pub struct CityClicks {
     pub country: String,
     /// Its clicks.
     pub clicks: i64,
+    /// Where it is, in tenths of a degree, when its clicks' places said.
+    pub lat_tenths: Option<i64>,
+    /// Where it is, in tenths of a degree.
+    pub lon_tenths: Option<i64>,
 }
 
 /// People's clicks from one screen size.
@@ -137,9 +146,9 @@ impl Db {
         let day = visit.at.div_euclid(86_400);
         sqlx::query(self.sql(
             "INSERT INTO link_visits (link_id, clicked_at, day, ip, user_agent, device, os, \
-             browser, referrer_host, bot, country, city, screen_token) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 \
-             WHERE (SELECT COUNT(*) FROM link_visits WHERE link_id = $14 AND day = $15) < $16",
+             browser, referrer_host, bot, country, city, lat_tenths, lon_tenths, screen_token) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15 \
+             WHERE (SELECT COUNT(*) FROM link_visits WHERE link_id = $16 AND day = $17) < $18",
         ))
         .bind(visit.link_id)
         .bind(visit.at)
@@ -153,6 +162,8 @@ impl Db {
         .bind(i64::from(visit.bot))
         .bind(visit.country)
         .bind(visit.city)
+        .bind(visit.lat_tenths)
+        .bind(visit.lon_tenths)
         .bind(visit.screen_token)
         .bind(visit.link_id)
         .bind(day)
@@ -192,6 +203,19 @@ impl Db {
     pub async fn delete_visits_before(&self, before: i64) -> Result<u64, DbError> {
         sqlx::query(self.sql("DELETE FROM link_visits WHERE clicked_at < $1"))
             .bind(before)
+            .execute(&self.pool)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(DbError::from)
+    }
+
+    /// Deletes, for good, every click row of one visitor: the rows whose
+    /// address is `address` or `mapped`, the same address as a dual-stack
+    /// socket writes it. Both are compared as stored; how many rows went.
+    pub async fn delete_visits_from(&self, address: &str, mapped: &str) -> Result<u64, DbError> {
+        sqlx::query(self.sql("DELETE FROM link_visits WHERE ip = $1 OR ip = $2"))
+            .bind(address)
+            .bind(mapped)
             .execute(&self.pool)
             .await
             .map(|done| done.rows_affected())
@@ -254,14 +278,15 @@ impl Db {
     }
 
     /// The `limit` cities with the most clicks by people in `range`, most
-    /// first; clicks without a city are left out.
+    /// first, with where they are; clicks without a city are left out.
     pub async fn visit_cities(
         &self,
         range: VisitRange,
         limit: i64,
     ) -> Result<Vec<CityClicks>, DbError> {
         sqlx::query_as::<_, CityClicks>(self.sql(
-            "SELECT city, country, COUNT(*) AS clicks FROM link_visits \
+            "SELECT city, country, COUNT(*) AS clicks, MAX(lat_tenths) AS lat_tenths, \
+             MAX(lon_tenths) AS lon_tenths FROM link_visits \
              WHERE link_id = $1 AND day >= $2 AND day <= $3 AND bot = 0 AND city <> '' \
              GROUP BY city, country ORDER BY COUNT(*) DESC, city, country LIMIT $4",
         ))
@@ -306,7 +331,7 @@ impl Db {
         limit: i64,
     ) -> Result<Vec<Visit>, DbError> {
         sqlx::query_as::<_, Visit>(self.sql(
-            "SELECT id, clicked_at, ip, user_agent, device, os, browser, referrer_host, bot, \
+            "SELECT id, clicked_at, device, os, browser, referrer_host, bot, \
              screen_width, screen_height, country, city FROM link_visits \
              WHERE link_id = $1 AND day >= $2 AND day <= $3 AND id < $4 \
              ORDER BY id DESC LIMIT $5",

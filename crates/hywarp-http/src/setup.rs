@@ -302,7 +302,7 @@ pub(crate) async fn install(
     let ready = Ready {
         db: installed.db,
         config: Arc::new(installed.config),
-        geo: None,
+        geo: Arc::new(crate::GeoIp::none()),
     };
     // A server that joined an installation another one made created no
     // admin (docs/adr/0024-several-instances.md).

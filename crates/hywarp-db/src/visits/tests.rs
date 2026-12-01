@@ -23,6 +23,8 @@ fn visit(at: i64, ip: &'static str) -> NewVisit<'static> {
         bot: false,
         country: "",
         city: "",
+        lat_tenths: None,
+        lon_tenths: None,
         screen_token: None,
     }
 }
@@ -47,6 +49,8 @@ fn city(city: &str, country: &str, clicks: i64) -> CityClicks {
         city: city.into(),
         country: country.into(),
         clicks,
+        lat_tenths: None,
+        lon_tenths: None,
     }
 }
 
@@ -72,9 +76,13 @@ async fn seed(db: &Db) {
         ..visit(NOW, "203.0.113.9")
     };
     for kept in [
+        // One of a city's rows knows where it is, as a database of an
+        // older month may not have.
         NewVisit {
             country: "IN",
             city: "Bhubaneswar",
+            lat_tenths: Some(203),
+            lon_tenths: Some(858),
             referrer_host: "news.example",
             screen_token: Some("token-a"),
             ..visit(NOW, "203.0.113.5")
@@ -152,8 +160,6 @@ async fn clicks_are_kept_and_counted_by_what_they_say() {
             Visit {
                 id: first.id,
                 clicked_at: NOW,
-                ip: "203.0.113.5".into(),
-                user_agent: FIREFOX.into(),
                 device: "desktop".into(),
                 os: "Linux".into(),
                 browser: "Firefox".into(),
@@ -168,6 +174,16 @@ async fn clicks_are_kept_and_counted_by_what_they_say() {
         );
         let times: Vec<i64> = rows.iter().map(|row| row.clicked_at - NOW).collect();
         assert_eq!(times, [2 * SECONDS, SECONDS, 3, 2, 0, 1, 0], "{which}");
+        // The address and the user agent are stored as given.
+        assert_eq!(
+            db.texts_for_tests(
+                "SELECT ip || ' ' || user_agent FROM link_visits WHERE link_id = 7 \
+                 ORDER BY id LIMIT 1"
+            )
+            .await,
+            [format!("203.0.113.5 {FIREFOX}")],
+            "{which}"
+        );
         assert_eq!(rows.iter().map(|row| row.bot).sum::<i64>(), 1, "{which}");
         // Pages: below an ID, at most so many; the range has both ends.
         let page = db.visits(all, rows[2].id, 2).await.unwrap();
@@ -234,7 +250,11 @@ async fn clicks_are_kept_and_counted_by_what_they_say() {
         assert_eq!(
             db.visit_cities(all, 10).await.unwrap(),
             [
-                city("Bhubaneswar", "IN", 2),
+                CityClicks {
+                    lat_tenths: Some(203),
+                    lon_tenths: Some(858),
+                    ..city("Bhubaneswar", "IN", 2)
+                },
                 city("Cuttack", "IN", 1),
                 city("Springfield", "DE", 1),
                 city("Springfield", "US", 1),
@@ -242,8 +262,8 @@ async fn clicks_are_kept_and_counted_by_what_they_say() {
             "{which}"
         );
         assert_eq!(
-            db.visit_cities(all, 1).await.unwrap(),
-            [city("Bhubaneswar", "IN", 2)]
+            db.visit_cities(all, 1).await.unwrap()[0].lon_tenths,
+            Some(858)
         );
         assert_eq!(
             db.visit_cities(range(DAY + 1, DAY + 1), 10).await.unwrap(),
@@ -368,6 +388,50 @@ async fn old_clicks_are_deleted_for_good() {
 }
 
 #[tokio::test]
+async fn one_visitor_is_erased_by_address() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = format!("{:?}", db.backend().kind());
+        seed(db).await;
+        // The same visitor as a dual-stack socket writes the address.
+        keep(db, visit(NOW + 4, "::ffff:203.0.113.5")).await;
+        let addresses = || db.texts_for_tests("SELECT ip FROM link_visits ORDER BY id");
+        assert_eq!(addresses().await.len(), 9, "{which}");
+        // Nobody has this one.
+        assert_eq!(
+            db.delete_visits_from("192.0.2.9", "::ffff:192.0.2.9").await,
+            Ok(0)
+        );
+        assert_eq!(addresses().await.len(), 9, "{which}");
+        // Both forms go, on every link; other visitors stay.
+        assert_eq!(
+            db.delete_visits_from("203.0.113.5", "::ffff:203.0.113.5")
+                .await,
+            Ok(4),
+            "{which}"
+        );
+        assert_eq!(
+            addresses().await,
+            [
+                "203.0.113.9",
+                "2001:db8::7",
+                "198.51.100.1",
+                "198.51.100.2",
+                ""
+            ],
+            "{which}"
+        );
+        // An address with one form is given twice.
+        assert_eq!(
+            db.delete_visits_from("2001:db8::7", "2001:db8::7").await,
+            Ok(1),
+            "{which}"
+        );
+        assert_eq!(addresses().await.len(), 4, "{which}");
+    }
+}
+
+#[tokio::test]
 async fn a_link_keeps_only_so_many_clicks_a_day() {
     for t in testkit::all().await {
         let db = &t.db;
@@ -413,6 +477,7 @@ async fn every_method_reports_failure() {
     failed(db.record_visit(&visit(NOW, "")).await.map(drop));
     failed(db.set_visit_screen("a", 1, 1, 0).await.map(drop));
     failed(db.delete_visits_before(NOW).await.map(drop));
+    failed(db.delete_visits_from("a", "b").await.map(drop));
     failed(db.visitors(all).await.map(drop));
     failed(db.visit_shares(Dimension::Device, all, 1).await.map(drop));
     failed(db.visit_cities(all, 1).await.map(drop));

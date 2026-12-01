@@ -99,6 +99,8 @@ async fn placed(db: &Db, link_id: i64, at: i64, ip: &str, bot: bool, country: &s
             bot,
             country,
             city: "",
+            lat_tenths: None,
+            lon_tenths: None,
             screen_token: None,
         })
         .await

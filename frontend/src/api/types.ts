@@ -304,16 +304,22 @@ export interface ClickShare {
 export interface LinkAnalyticsDetail {
   /** Single clicks older than this many days are deleted. */
   retention_days: number
-  /** Whether the installation has a GeoIP database, so places are kept. */
+  /** Whether a GeoIP database is in use, so places are kept. */
   location: boolean
+  /** Whether the installation downloads its GeoIP database and it is not in place yet. */
+  location_pending: boolean
+  /** `db-ip` when the places come from DB-IP's database, whose licence asks for a link to it. */
+  location_attribution: 'db-ip' | null
   /** Different pairs of address and user agent. */
   visitors: number
   devices: ClickShare[]
   systems: ClickShare[]
   browsers: ClickShare[]
   screens: { width: number; height: number; clicks: number }[]
-  /** By ISO 3166-1 alpha-2 code. */
+  /** The 10 countries with most clicks, by ISO 3166-1 alpha-2 code. */
   countries: ClickShare[]
+  /** Every country with clicks by people, most first, for the map. */
+  countries_all: ClickShare[]
   cities: CityShare[]
 }
 
@@ -376,14 +382,11 @@ export interface LinkAnalytics {
   detail: LinkAnalyticsDetail | null
 }
 
-/** One click, as detailed analytics keep it. */
+/** One click as members may see it: never the visitor's address or user agent. */
 export interface LinkClick {
   id: number
   /** Unix seconds. */
   at: number
-  /** The visitor's address; empty when unknown. */
-  ip: string
-  user_agent: string
   /** `phone`, `tablet`, `desktop` or `other`. */
   device: string
   system: string

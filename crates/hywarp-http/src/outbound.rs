@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The calls the server makes to other services over HTTP: the single
-//! sign-on provider (ADR 0010) and, when one is configured, the CAPTCHA
-//! provider (ADR 0020). One request, one answer: a time limit, a size
+//! sign-on provider (ADR 0010), when one is configured the CAPTCHA
+//! provider (ADR 0020), and DB-IP for its free GeoIP database (ADR 0022).
+//! One request, one answer: a time limit, a size
 //! limit, and no redirect is ever followed, so an answer comes from the
 //! address that was asked or not at all.
 
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::http::Request;
+use axum::http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -36,15 +37,30 @@ pub(crate) async fn fetch(
     timeout: Duration,
     max: usize,
 ) -> Result<Bytes, String> {
+    found(request, timeout, max)
+        .await
+        .and_then(|body| body.ok_or(format!("the provider answered {}", StatusCode::NOT_FOUND)))
+}
+
+/// [`fetch`], with `404` as `None`: for a file that may not be published
+/// yet.
+pub(crate) async fn found(
+    request: Request<Full<Bytes>>,
+    timeout: Duration,
+    max: usize,
+) -> Result<Option<Bytes>, String> {
     tokio::time::timeout(timeout, async {
         let response = client().request(request).await.map_err(fail)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         if !response.status().is_success() {
             return Err(format!("the provider answered {}", response.status()));
         }
         Limited::new(response.into_body(), max)
             .collect()
             .await
-            .map(|body| body.to_bytes())
+            .map(|body| Some(body.to_bytes()))
             .map_err(fail)
     })
     .await

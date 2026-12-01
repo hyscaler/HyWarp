@@ -388,22 +388,39 @@ fn config_check_of_detailed_analytics() {
     let db = ("DATABASE_URL", "sqlite://app.db");
     let on = ("ANALYTICS_DETAILED", "true");
     let check = |env: &[(&str, &str)]| hywarp(dir.path(), env, "", &["config", "check"]);
-    let ran = check(&[db, on, ("ANALYTICS_RETENTION_DAYS", "30")]);
+    let ran = check(&[
+        db,
+        on,
+        ("ANALYTICS_RETENTION_DAYS", "30"),
+        ("GEOIP_DOWNLOAD", "false"),
+    ]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(
         ran.out.ends_with(
-            "Analytics: a row per click with address and user agent, kept 30 days, no location\n"
+            "Analytics: a row per click with address and user agent (shown to nobody), \
+             kept 30 days, no location\n"
         ),
         "{}",
         ran.out
     );
+    // By default the server downloads DB-IP's database; checking the
+    // configuration fetches nothing.
+    let ran = check(&[db, on]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let expected = format!(
+        "kept 90 days, location from DB-IP's free database, downloaded to {} and \
+         refreshed monthly\n",
+        dir.path().join("data/geoip").display()
+    );
+    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    assert!(!dir.path().join("data/geoip").exists());
     hywarp_http::testkit::write_city_database(dir.path());
     let ran = check(&[db, on, ("GEOIP_DATABASE", "city.mmdb")]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(
         ran.out.ends_with(
-            "Analytics: a row per click with address and user agent, kept 90 days, \
-             location from a Test-City database\n"
+            "Analytics: a row per click with address and user agent (shown to nobody), \
+             kept 90 days, location from a Test-City database\n"
         ),
         "{}",
         ran.out
@@ -434,6 +451,7 @@ fn root_is_refused() {
         &["setup"],
         &["migrate"],
         &["admin", "reset-password", "a@b.co"],
+        &["admin", "erase-visitor", "--address", "203.0.113.5"],
         &["service", "start"],
         &["service", "restart"],
     ] {
@@ -811,7 +829,7 @@ async fn a_running_server_sweeps_expired_sessions() {
     let ready = Ready {
         db: t.db.clone(),
         config: Arc::new(config.unwrap()),
-        geo: None,
+        geo: Arc::new(hywarp_http::GeoIp::none()),
     };
     let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
     let swept = async {
@@ -838,9 +856,159 @@ async fn add_visit(t: &TestDb, at: i64) {
         bot: false,
         country: "",
         city: "",
+        lat_tenths: None,
+        lon_tenths: None,
         screen_token: None,
     };
     assert!(t.db.record_visit(&visit).await.unwrap());
+}
+
+/// A click row on link 1 from `ip`.
+async fn add_visit_from(t: &TestDb, ip: &str) {
+    let visit = hywarp_db::NewVisit {
+        link_id: 1,
+        at: 1_700_000_000,
+        ip,
+        user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0",
+        device: "desktop",
+        os: "Linux",
+        browser: "Firefox",
+        referrer_host: "",
+        bot: false,
+        country: "",
+        city: "",
+        lat_tenths: None,
+        lon_tenths: None,
+        screen_token: None,
+    };
+    assert!(t.db.record_visit(&visit).await.unwrap());
+}
+
+/// Runs `admin erase-visitor` with `args` in a blocking thread.
+async fn erase_visitor(t: &TestDb, args: &[&str]) -> Ran {
+    let home = t.dir.path().to_path_buf();
+    let args: Vec<String> = ["admin", "erase-visitor"]
+        .iter()
+        .chain(args)
+        .map(|s| s.to_string())
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        hywarp(&home, &[], "", &args)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_visitor_is_erased_on_request() {
+    let t = installed().await;
+    for ip in [
+        "203.0.113.5",
+        "::ffff:203.0.113.5",
+        "198.51.100.7",
+        "2001:db8::1",
+        "203.0.113.50",
+    ] {
+        add_visit_from(&t, ip).await;
+    }
+    let erased = |count: usize| {
+        format!("Click rows erased: {count}. The daily click counts stay as they are.\n")
+    };
+    // An IPv4 address goes in both the forms a socket writes it.
+    let ran = erase_visitor(&t, &["--address", " 203.0.113.5 "]).await;
+    assert_eq!((ran.code, ran.err.as_str()), (0, ""));
+    assert_eq!(ran.out, erased(2));
+    assert_eq!(visits(&t).await, 3);
+    // An IPv6 address in another spelling, and an IPv4 one written mapped.
+    let ran = erase_visitor(&t, &["--address", "2001:DB8:0::1"]).await;
+    assert_eq!(ran.out, erased(1));
+    let ran = erase_visitor(&t, &["--address", "::ffff:198.51.100.7"]).await;
+    assert_eq!(ran.out, erased(1));
+    let ran = erase_visitor(&t, &["--address", "192.0.2.1"]).await;
+    assert_eq!(ran.out, erased(0));
+    assert_eq!(visits(&t).await, 1);
+    // The audit log says what was done and how much, never to whom.
+    let (events, _) = t.db.list_events(10, 0).await.unwrap();
+    let logged: Vec<(&str, Option<&str>, Option<&str>)> = events
+        .iter()
+        .map(|e| (e.action.as_str(), e.target.as_deref(), e.ip.as_deref()))
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            ("visitor.erased", Some("click rows: 0"), None),
+            ("visitor.erased", Some("click rows: 1"), None),
+            ("visitor.erased", Some("click rows: 1"), None),
+            ("visitor.erased", Some("click rows: 2"), None),
+        ]
+    );
+    // What is not an address is refused before the database is opened.
+    for wrong in ["203.0.113", "203.0.113.5/32", "example.com", ""] {
+        let ran = erase_visitor(&t, &["--address", wrong]).await;
+        assert_eq!(
+            (ran.code, ran.err.as_str()),
+            (
+                1,
+                "error: That is not an IP address. Write it like 203.0.113.5 or 2001:db8::1.\n"
+            ),
+            "{wrong}"
+        );
+    }
+    assert_eq!(visits(&t).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn erasing_a_visitor_that_fails() {
+    let t = installed().await;
+    add_visit_from(&t, "203.0.113.5").await;
+    // An audit event that cannot be written does not undo the erasure.
+    t.db.execute_raw_for_tests(
+        "CREATE TRIGGER f BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'fault'); END",
+    )
+    .await;
+    let ran = erase_visitor(&t, &["--address", "203.0.113.5"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(visits(&t).await, 0);
+    add_visit_from(&t, "203.0.113.5").await;
+    t.db.execute_raw_for_tests(
+        "CREATE TRIGGER g BEFORE DELETE ON link_visits BEGIN SELECT RAISE(ABORT, 'fault'); END",
+    )
+    .await;
+    let ran = erase_visitor(&t, &["--address", "203.0.113.5"]).await;
+    assert_eq!(ran.code, 1);
+    assert!(
+        ran.err.starts_with("error: Cannot erase the click rows: "),
+        "{}",
+        ran.err
+    );
+    assert_eq!(visits(&t).await, 1);
+    // Without an installation there is nothing to erase.
+    let empty = tempfile::tempdir().unwrap();
+    let ran = hywarp(
+        empty.path(),
+        &[],
+        "",
+        &["admin", "erase-visitor", "--address", "203.0.113.5"],
+    );
+    assert_eq!(ran.err, format!("error: {NOT_SET_UP}\n"));
+    // A database that cannot be opened.
+    let blocker = empty.path().join("a-file");
+    std::fs::write(&blocker, b"").unwrap();
+    let url = format!("sqlite://{}/hywarp.db", blocker.display());
+    let ran = hywarp(
+        empty.path(),
+        &[("DATABASE_URL", &url)],
+        "",
+        &["admin", "erase-visitor", "--address", "203.0.113.5"],
+    );
+    assert_eq!(ran.code, 1);
+    assert!(
+        ran.err
+            .starts_with("error: Cannot connect to the database: "),
+        "{}",
+        ran.err
+    );
 }
 
 /// How many click rows there are.
@@ -879,7 +1047,7 @@ async fn a_running_server_sweeps_old_click_rows_every_hour() {
     let ready = Ready {
         db: t.db.clone(),
         config: Arc::new(config.unwrap()),
-        geo: None,
+        geo: Arc::new(hywarp_http::GeoIp::none()),
     };
     let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
     assert!(visits_left(&t, 1).await, "the old row is still there");

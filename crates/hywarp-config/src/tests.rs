@@ -823,6 +823,7 @@ fn detailed_analytics_are_off_by_default() {
         detailed: false,
         retention_days: DEFAULT_ANALYTICS_RETENTION_DAYS,
         geoip_database: None,
+        geoip_download: None,
     };
     assert_eq!(analytics_env(dir.path(), &[]), Ok(off.clone()));
     assert_eq!(DEFAULT_ANALYTICS_RETENTION_DAYS, 90);
@@ -834,6 +835,7 @@ fn detailed_analytics_are_off_by_default() {
                 ("ANALYTICS_DETAILED", ""),
                 ("ANALYTICS_RETENTION_DAYS", " "),
                 ("GEOIP_DATABASE", ""),
+                ("GEOIP_DOWNLOAD", ""),
             ]
         ),
         Ok(off)
@@ -841,6 +843,30 @@ fn detailed_analytics_are_off_by_default() {
     // The retention also applies to rows kept before it was turned off.
     let kept = analytics_env(dir.path(), &[("ANALYTICS_RETENTION_DAYS", "7")]).unwrap();
     assert_eq!((kept.detailed, kept.retention_days), (false, 7));
+    // Nothing is downloaded while they are off, whatever it says.
+    let off = analytics_env(dir.path(), &[("GEOIP_DOWNLOAD", "true")]).unwrap();
+    assert_eq!(off.geoip_download, None);
+}
+
+#[test]
+fn the_geoip_database_is_downloaded_unless_named_or_turned_off() {
+    let dir = home();
+    let on = |extra: &[(&str, &str)]| {
+        let mut pairs = vec![("ANALYTICS_DETAILED", "true")];
+        pairs.extend_from_slice(extra);
+        analytics_env(dir.path(), &pairs).unwrap()
+    };
+    let downloaded = Some(dir.path().join("data/geoip"));
+    assert_eq!(GEOIP_DOWNLOAD_DIR, "data/geoip");
+    assert_eq!(on(&[]).geoip_download, downloaded);
+    assert_eq!(on(&[("GEOIP_DOWNLOAD", "true")]).geoip_download, downloaded);
+    assert_eq!(on(&[("GEOIP_DOWNLOAD", "false")]).geoip_download, None);
+    // A file the administrator names is used as it is.
+    let named = on(&[("GEOIP_DATABASE", "city.mmdb")]);
+    assert_eq!(
+        (named.geoip_database, named.geoip_download),
+        (Some(dir.path().join("city.mmdb")), None)
+    );
 }
 
 #[test]
@@ -891,6 +917,10 @@ fn analytics_settings_that_are_refused() {
         (
             vec![("GEOIP_DATABASE", "city.mmdb")],
             "GEOIP_DATABASE needs ANALYTICS_DETAILED=true.",
+        ),
+        (
+            vec![("GEOIP_DOWNLOAD", "never")],
+            "GEOIP_DOWNLOAD must be true or false.",
         ),
         (
             vec![

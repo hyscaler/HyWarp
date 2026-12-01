@@ -261,8 +261,7 @@ pub struct Config {
     /// `CAPTCHA_*`: a challenge on the public forms (ADR 0020); without
     /// them it is off and the server calls no CAPTCHA service.
     pub captcha: Option<Captcha>,
-    /// `ANALYTICS_*` and `GEOIP_DATABASE`: what is kept of each click
-    /// (ADR 0022).
+    /// `ANALYTICS_*` and `GEOIP_*`: what is kept of each click (ADR 0022).
     pub analytics: Analytics,
 }
 
@@ -277,13 +276,21 @@ pub struct Analytics {
     /// (default 90), also the rows kept before `detailed` was turned off.
     pub retention_days: u32,
     /// `GEOIP_DATABASE`: an MMDB file that tells the country and city of an
-    /// address; a relative path starts at the installation folder. Without
-    /// it no location is kept.
+    /// address; a relative path starts at the installation folder.
     pub geoip_database: Option<PathBuf>,
+    /// Where the server keeps the DB-IP database it downloads and
+    /// refreshes itself: `data/geoip` in the installation folder, with
+    /// detailed analytics on, no `GEOIP_DATABASE` and `GEOIP_DOWNLOAD` not
+    /// `false`. `None` when nothing is downloaded.
+    pub geoip_download: Option<PathBuf>,
 }
 
-/// Reads `ANALYTICS_DETAILED`, `ANALYTICS_RETENTION_DAYS` and
-/// `GEOIP_DATABASE`.
+/// The folder of the downloaded GeoIP database, in the installation
+/// folder.
+pub const GEOIP_DOWNLOAD_DIR: &str = "data/geoip";
+
+/// Reads `ANALYTICS_DETAILED`, `ANALYTICS_RETENTION_DAYS`,
+/// `GEOIP_DATABASE` and `GEOIP_DOWNLOAD`.
 fn analytics<'a>(
     get: impl Fn(&str) -> Option<&'a str>,
     home: &Path,
@@ -303,10 +310,20 @@ fn analytics<'a>(
             "needs ANALYTICS_DETAILED=true".into(),
         ));
     }
+    // Downloading is on unless turned off; an unset value is not `false`.
+    let download = match get("GEOIP_DOWNLOAD") {
+        Some(value) => {
+            parse_bool(Some(value)).map_err(|reason| invalid("GEOIP_DOWNLOAD", reason))?
+        }
+        None => true,
+    };
+    let geoip_download =
+        (detailed && download && geoip_database.is_none()).then(|| home.join(GEOIP_DOWNLOAD_DIR));
     Ok(Analytics {
         detailed,
         retention_days,
         geoip_database,
+        geoip_download,
     })
 }
 

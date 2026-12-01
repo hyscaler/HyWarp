@@ -40,6 +40,7 @@ mod dashboard;
 mod email;
 mod error;
 mod geo;
+mod geo_update;
 mod limiter;
 mod links;
 mod links_csv;
@@ -59,7 +60,8 @@ mod users;
 
 pub use brief::{SCREEN_REPORT_MAX, SCREEN_SIDE_MAX, SCREEN_TOKEN_LEN, parse_screen_report};
 pub use error::ApiError;
-pub use geo::{Geo, Place};
+pub use geo::{Geo, GeoIp, Place};
+pub use geo_update::{GeoipUpdates, update_geoip};
 use limiter::Limiter;
 
 /// The application's display name, for TOTP labels.
@@ -130,6 +132,9 @@ pub struct Runtime {
     /// provider's own address. Only tests set it, to a provider of their
     /// own; no setting reaches it.
     pub captcha_verify_url: Option<String>,
+    /// Where and how often the GeoIP database is downloaded, when the
+    /// server downloads its own. Only tests change it.
+    pub geoip_updates: GeoipUpdates,
 }
 
 impl Runtime {
@@ -140,6 +145,7 @@ impl Runtime {
             random: Arc::new(hywarp_auth::fill_random),
             totp_policy: TOTP_POLICY,
             captcha_verify_url: None,
+            geoip_updates: GeoipUpdates::dbip(),
         }
     }
 }
@@ -151,9 +157,9 @@ pub struct Ready {
     pub db: Db,
     /// The configuration.
     pub config: Arc<Config>,
-    /// The GeoIP database of `GEOIP_DATABASE`, opened when the server
-    /// starts (ADR 0022); `None` without one.
-    pub geo: Option<Arc<Geo>>,
+    /// The GeoIP database in use (ADR 0022): the one of `GEOIP_DATABASE`,
+    /// opened when the server starts, or the one it downloads.
+    pub geo: Arc<GeoIp>,
 }
 
 enum Mode {

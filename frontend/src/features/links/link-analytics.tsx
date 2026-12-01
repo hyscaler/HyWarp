@@ -171,6 +171,15 @@ export function LinkAnalytics({ id }: { id: number }) {
           )}
           <Figures items={figures} />
 
+          {detail?.location_pending && (
+            <Part id='locations' title='Where people clicked'>
+              <p className='rounded-xl border bg-card p-4 text-sm text-muted-foreground sm:p-5'>
+                Countries and cities show once the location database has
+                downloaded, usually within minutes of the server starting.
+                Clicks made before then have no place.
+              </p>
+            </Part>
+          )}
           {detail?.location && (
             <Part
               id='locations'
@@ -179,7 +188,7 @@ export function LinkAnalytics({ id }: { id: number }) {
             >
               <div className='grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
                 <LazyWorldMap
-                  countries={detail.countries}
+                  countries={detail.countries_all}
                   cities={detail.cities}
                   label={`People's clicks per country from ${data.from} to ${data.to}`}
                 />
@@ -204,6 +213,17 @@ export function LinkAnalytics({ id }: { id: number }) {
                   />
                 </div>
               </div>
+              {detail.location_attribution === 'db-ip' && (
+                <p className='text-xs text-muted-foreground'>
+                  <a
+                    href='https://db-ip.com'
+                    className='underline underline-offset-4'
+                    rel='noreferrer'
+                  >
+                    IP Geolocation by DB-IP
+                  </a>
+                </p>
+              )}
             </Part>
           )}
 
@@ -263,7 +283,7 @@ export function LinkAnalytics({ id }: { id: number }) {
             <Part
               id='recent-clicks'
               title='Recent clicks'
-              note={`Single clicks are deleted after ${detail.retention_days} days. The counts above stay.`}
+              note={`Single clicks are deleted after ${detail.retention_days} days. The counts above stay. Visitors' addresses are never shown.`}
               action={
                 <Button asChild variant='outline'>
                   <a href={linksApi.clicksExportUrl(id, range)} download>
@@ -286,8 +306,9 @@ export function LinkAnalytics({ id }: { id: number }) {
                   This installation counts clicks per day and referring site,
                   and keeps nothing about visitors. Whoever runs it can set{' '}
                   <code>ANALYTICS_DETAILED=true</code> in its <code>.env</code>{' '}
-                  file to keep a row per click: address, browser, device, screen
-                  size and, with a GeoIP database, country and city.
+                  file to keep a row per click: browser, device, screen size,
+                  country and city. The visitor's address is kept to count
+                  visitors by, and is never shown.
                 </p>
                 <p>
                   Addresses are personal data in many countries. The deployment

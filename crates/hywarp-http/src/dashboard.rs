@@ -89,8 +89,8 @@ pub(crate) async fn summary(
         Value::Null
     };
     // People's clicks per country, for the map: only with a GeoIP
-    // database, which is what places clicks.
-    let countries = if detailed && authed.ready.geo.is_some() {
+    // database in use, which is what places clicks.
+    let countries = if detailed && authed.ready.geo.current().await.is_some() {
         let shares = db.workspace_countries(workspace_id, from, to).await?;
         let shares: Vec<Value> = shares
             .iter()
