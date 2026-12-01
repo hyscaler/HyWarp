@@ -406,6 +406,17 @@ fn check_expiry(expires_at: i64, now: i64) -> Result<(), ApiError> {
     }
 }
 
+/// `422` on `slug` when an entry of the public folder has that name
+/// (docs/adr/0027-public-pages.md): the answer of a reserved name, since
+/// the entry would hide the link.
+pub(crate) fn check_public(public: &crate::public::Entries, slug: &str) -> Result<(), ApiError> {
+    if public.takes(slug) {
+        Err(ApiError::field("slug", hywarp_links::SLUG_RESERVED))
+    } else {
+        Ok(())
+    }
+}
+
 /// `403` unless `role` may choose a link's slug in a workspace with
 /// `defaults`: Admins and Owners always, Members when the organization
 /// lets them (docs/adr/0025-link-defaults.md).
@@ -475,7 +486,9 @@ pub(crate) async fn create(
         body.title.as_deref(),
     )?;
     let defaults = defaults_of(&authed, workspace_id).await?;
-    if slug.is_some() {
+    let public = crate::public::entries(&app, &authed.ready).await;
+    if let Some(slug) = &slug {
+        check_public(&public, slug)?;
         may_choose_slug(role, &defaults)?;
     }
     let target_url = target_url.unwrap_or_default();
@@ -504,7 +517,7 @@ pub(crate) async fn create(
         mobile_only: body.mobile_only.unwrap_or(defaults.mobile_only),
         tags: &tags,
     };
-    let (link, created) = insert(&app, &authed, workspace_id, slug, &fresh).await?;
+    let (link, created) = insert(&app, &authed, (workspace_id, &public), slug, &fresh).await?;
     record(&authed, "link.created", &link).await;
     record_new_tags(&authed, &created).await;
     let by = authed.id();
@@ -526,12 +539,13 @@ struct Fresh<'a> {
     tags: &'a [String],
 }
 
-/// Inserts a link with `slug`, or with a generated slug that is free; the
-/// link and the IDs of the tags it created.
+/// Inserts a link with `slug`, or with a generated slug that is free and
+/// that no entry of the public folder has; the link and the IDs of the
+/// tags it created.
 async fn insert(
     app: &App,
     authed: &Actor,
-    workspace_id: i64,
+    (workspace_id, public): (i64, &crate::public::Entries),
     slug: Option<String>,
     fresh: &Fresh<'_>,
 ) -> Result<(Link, Vec<i64>), ApiError> {
@@ -540,6 +554,9 @@ async fn insert(
             Some(slug) => slug.clone(),
             None => hywarp_links::generate_slug(&app.random()?),
         };
+        if public.takes(&candidate) {
+            continue;
+        }
         let created = authed
             .ready
             .db
@@ -614,7 +631,8 @@ pub(crate) async fn update(
         body.target_url.as_deref(),
         body.title.as_deref(),
     )?;
-    if slug.as_ref().is_some_and(|slug| *slug != link.slug) {
+    if let Some(slug) = slug.as_ref().filter(|slug| **slug != link.slug) {
+        check_public(&*crate::public::entries(&app, &authed.ready).await, slug)?;
         may_choose_slug(role, &defaults_of(&authed, link.workspace_id).await?)?;
     }
     let tags = body.tags.as_deref().map(check_tags).transpose()?;
@@ -825,6 +843,12 @@ fn link_path(path: &str) -> Option<(&str, bool)> {
 /// the frontend starts with a reserved name, so none is ever taken for an
 /// unknown slug (docs/adr/0014-short-link-domain.md).
 pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> Response {
+    // The public folder before short links: a slug it has is refused, and
+    // a link made before its entry appeared is hidden by it
+    // (docs/adr/0027-public-pages.md).
+    if let Some(answer) = crate::public::serve(&app, crate::public::asked(&req)).await {
+        return answer;
+    }
     let named = matches!(*req.method(), Method::GET | Method::HEAD)
         .then(|| link_path(req.uri().path()))
         .flatten()
@@ -891,7 +915,7 @@ pub(crate) async fn redirect_or_asset(State(app): State<App>, req: Request) -> R
 /// through, `GET` or `HEAD`; the
 /// dashboard, the API and every asset answer `404` there, so no cookie and
 /// no application lives on that domain. Other hosts pass untouched.
-pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next) -> Response {
+pub(crate) async fn short_host(State(app): State<App>, mut req: Request, next: Next) -> Response {
     let short = match app.ready_state().await {
         Ok(ready) => ready
             .config
@@ -923,6 +947,9 @@ pub(crate) async fn short_host(State(app): State<App>, req: Request, next: Next)
     if !(screen || read && (health || slug)) {
         return ApiError::not_found().into_response();
     }
+    // A slug path here is a short link or nothing, never a file of the
+    // public folder (docs/adr/0027-public-pages.md).
+    req.extensions_mut().insert(crate::public::ShortHost);
     next.run(req).await
 }
 

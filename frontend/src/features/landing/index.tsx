@@ -4,6 +4,7 @@ import { Check, ExternalLink, Minus } from 'lucide-react'
 import { Logo } from '@/assets/logo'
 import { SIGN_IN_PATH } from '@/lib/paths'
 import { cn } from '@/lib/utils'
+import { usePrivacyUrl } from '@/hooks/use-site'
 import { Button } from '@/components/ui/button'
 import { ProductShowcase } from '@/components/brand/product-showcase'
 import { WarpField } from '@/components/brand/warp'
@@ -385,6 +386,7 @@ function Start() {
 }
 
 function Footer() {
+  const privacy = usePrivacyUrl()
   return (
     <footer className='border-t'>
       <div
@@ -415,6 +417,11 @@ function Footer() {
           <Button variant='ghost' asChild>
             <Link to={SIGN_IN_PATH}>Sign in</Link>
           </Button>
+          {privacy && (
+            <Button variant='ghost' asChild>
+              <a href={privacy}>Privacy</a>
+            </Button>
+          )}
         </nav>
       </div>
     </footer>

@@ -206,7 +206,7 @@ GEOIP_DATABASE=                             # optional: a file of your own inste
 
 **Read this before turning it on.** Each click then stores the visitor's full IP address and user agent, with the device, screen size, referring site and, with a GeoIP database, country and city. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
 
-- a privacy notice that says what is collected by its short links, why, and for how long
+- a privacy notice that says what is collected by its short links, why, and for how long. HyWarp can publish it from its own folder and link to it from the brief page and the sign-up form: see [Your own pages](#your-own-pages)
 - a retention period it can defend. 90 days is a default, not advice; shorter is easier to justify
 - a way to answer a request to erase one person's data (below)
 
@@ -240,6 +240,44 @@ To erase a person's click rows on request before they age out, ask them for the 
 ```
 
 It accepts IPv4 and IPv6 in any usual spelling, deletes every click row with that address on every link (an IPv4 address also as an IPv6 socket writes it, `::ffff:203.0.113.5`), prints how many rows went, and writes a `visitor.erased` audit event with the count and not the address. The daily counts stay, as with retention. Behind a proxy without `BEHIND_PROXY=true` the rows hold the proxy's address, so this finds nothing
+
+## Your own pages
+
+Files in a `public/` folder in the installation folder are served as they are, on the dashboard host ([ADR 0027](adr/0027-public-pages.md)). Use it for a privacy policy, terms or an imprint; there is no other web server to run.
+
+```
+public/
+  privacy/
+    index.html        answers /privacy, /privacy/ and /privacy/index.html
+    style.css         /privacy/style.css
+  terms.html          /terms.html
+  logo.png            /logo.png
+```
+
+```
+PUBLIC_DIR=public         # the default; relative to this folder, or absolute; empty turns it off
+PUBLIC_SCRIPTS=false      # the default: no script runs on these pages
+PRIVACY_URL=/privacy      # optional: a path here or an https:// address
+```
+
+- **Edits show at once.** Files are read at each request. A new or removed top-level entry counts within 5 seconds
+- **What wins.** The application's own paths come first: the API, `/healthz`, `/readyz`, `/metrics`, the dashboard's pages and its files (`/`, `/index.html`, `/assets/`, `/images/`, `/theme-init.js`). A top-level entry named like one of them is not served, and the log says so. The reserved names `about`, `docs`, `help`, `privacy`, `static` and `terms` are left to your pages. Then your files, then short links
+- **Slugs.** A link cannot take the name of a top-level entry (`about-us` for `public/about-us/`, in any case): it is refused as reserved. A link made before you added such an entry is hidden by it, and the log warns at start and when the folder changes; rename the link or the entry
+- **The short host** (`SHORT_URL`) serves none of these files
+- **Names.** Only letters, digits, `.`, `-` and `_`; nothing that starts with a dot (`.well-known` included), no spaces. Other names are not served. A path ending in `/` asks for that folder's `index.html`; there are no directory listings
+- **Links.** Symbolic links and junctions inside the folder are never followed; copy the files in. The folder itself may be a link
+- **Types.** `html`, `htm`, `css`, `js`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `ico`, `txt`, `pdf`, `woff2`, `json` and `xml` are served with their type; anything else is a download. At most 8 MiB a file. Browsers may keep a file for 5 minutes
+- **Use paths from the root** in your pages (`/privacy/style.css`, not `style.css`): `/privacy` and `/privacy/` serve the same page, and a relative path reads differently from each
+
+The pages share the dashboard's address, so a script on them could read what the API answers a signed-in visitor. That is why they run no script by default: their Content Security Policy is
+
+```
+default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+Styles, images and fonts from this server work, and inline styles too. Forms, frames, plugins and anything from another site do not. `PUBLIC_SCRIPTS=true` lets script files from this server run (`<script src="/privacy/app.js">`); inline scripts never do. Turn it on only for scripts you wrote or checked, since they run with the rights of whoever is signed in.
+
+`PRIVACY_URL` puts a Privacy link on the home page, in the dashboard's sidebar, under the sign-up form and on the brief page of detailed analytics. A path such as `/privacy` is made absolute on `PUBLIC_URL` for the brief page, which may be on the short host. `./hywarp config check` shows the folder, whether it is there, whether scripts run, and the link.
 
 ## Docker (optional)
 

@@ -43,6 +43,8 @@ Install migrates the chosen database, creates the admin, writes `.env` last and 
 TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check -> router
         /healthz, /readyz
         /api/v1/...      -> extractors -> handler -> Db
+        GET /{entry}/... -> a file of the public folder, on the dashboard host, unless the
+                            frontend has a file or route of that name (ADR 0027)
         GET /{slug}      -> 302 to a live link's target (410 when taken down or its host is blocked;
                             the QR code of a mobile-only link for anything but a phone or tablet;
                             with detailed analytics on, a browser gets a brief page first, ADR 0022)

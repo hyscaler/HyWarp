@@ -352,6 +352,28 @@ fn describe_analytics(config: &Config, geo: Option<&hywarp_http::Geo>) -> String
     )
 }
 
+/// Where the installation's own pages come from, and its privacy policy
+/// (ADR 0027), in two lines.
+fn describe_pages(config: &Config) -> String {
+    let pages = &config.pages;
+    let folder = match &pages.public_dir {
+        None => "off".to_string(),
+        Some(dir) if !dir.is_dir() => {
+            format!("{} (not there, so nothing is served)", dir.display())
+        }
+        Some(dir) => {
+            let scripts = if pages.scripts {
+                "scripts of this origin run"
+            } else {
+                "no scripts"
+            };
+            format!("{}, {scripts}", dir.display())
+        }
+    };
+    let privacy = pages.privacy_url.as_deref().unwrap_or("not set");
+    format!("Public pages: {folder}\nPrivacy policy: {privacy}\n")
+}
+
 /// A summary that is safe to show: no passwords.
 fn describe(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
     let server = &config.server;
@@ -382,8 +404,10 @@ fn describe(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
          Logs: {format}, level {level}\n\
          Sessions last {hours} hours without use\n\
          CAPTCHA: {captcha}\n\
-         Analytics: {analytics}\n",
+         Analytics: {analytics}\n\
+         {pages}",
         analytics = describe_analytics(config, geo),
+        pages = describe_pages(config),
         database = config.database.masked(),
         address = SocketAddr::new(server.bind_host, server.port),
         url = server.public_url.as_str(),
@@ -586,6 +610,7 @@ async fn run_server(
     // has logged so, and `service stop` never signals one whose signal
     // handlers are not in place yet.
     lock.announce().map_err(service_error)?;
+    app.read_public_folder().await;
     tokio::spawn(sweep(app.clone()));
     let paths = site.paths.clone();
     let shutdown = async move {

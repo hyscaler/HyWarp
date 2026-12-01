@@ -14,6 +14,8 @@ Last updated: 2026-12-01
 
 **Detailed analytics, as an opt-in** ([ADR 0022](docs/adr/0022-detailed-analytics.md), HISTORY.md, 2026-11-30): with `ANALYTICS_DETAILED=true` each click keeps a row for `ANALYTICS_RETENTION_DAYS`, browsers pass a brief page that reports the screen size, and a link has an analytics page with visitors, devices, places, the single clicks and a CSV export. Off by default, and then ADR 0013 holds unchanged. Since 2026-12-01 (ADR 0022 amendment) no route, page or export shows anyone a visitor's address or user agent, whatever their role; `hywarp admin erase-visitor --address <ip>` erases one visitor's rows on request; the server downloads DB-IP's free city database into `data/geoip/` and refreshes it monthly in the background (`GEOIP_DOWNLOAD=false` turns that off), with DB-IP's credit under the map; the city breakdown carries each city's position to a tenth of a degree for the map's dots; and the map shades every country with clicks (`countries_all`).
 
+**The installation's own pages** ([ADR 0027](docs/adr/0027-public-pages.md), HISTORY.md, 2026-12-01): files in `public/` (`PUBLIC_DIR`) are served on the dashboard host, `public/privacy/index.html` at `/privacy`, so an installation can publish its privacy policy before it turns on detailed analytics. The application's paths come first, a slug that an entry has is refused, the short host serves none of them, links and junctions are never followed, and the pages run no script unless `PUBLIC_SCRIPTS=true`. `PRIVACY_URL` puts a Privacy link on the home page, the dashboard, the sign-up form and the brief page.
+
 **Several servers on one PostgreSQL database** ([ADR 0024](docs/adr/0024-several-instances.md), HISTORY.md, 2026-12-01): single sign-on, the limits on guesses and mail, and the blocked hosts' version are in the database, so any request may reach any server; a blocked host reaches every server within 5 seconds. Migrations and the first admin run under advisory locks. SQLite stays one server. Tested with two `App`s on one database on both engines, and with two real servers behind a round-robin.
 
 ## Open setup steps
@@ -28,6 +30,8 @@ Last updated: 2026-12-01
 
 - Try the world map with a mouse wheel, a trackpad pinch and a touch screen pinch, and by keyboard with a screen reader; headless Chrome only clicked its buttons and pressed its keys
 - Approve or replace the new mark (`frontend/src/assets/logo.tsx` and `frontend/public/images/favicon*`), and look at the new home page and signed-out pages in Firefox and Safari, on a real phone, with a screen reader, and with a CAPTCHA widget in the form: they were checked in headless Chrome only, with the API stubbed
+
+- Publish hywarp.com's privacy policy in its `public/` folder and set `PRIVACY_URL` before detailed analytics are turned on there; look at the Privacy links in Firefox, Safari and on a phone (checked in headless Chrome only). Try a public folder on Windows, where junctions are refused by the same check but no test could make one
 
 - Run several servers behind a real load balancer on separate machines, with single sign-on and a CAPTCHA configured, and upgrade them one by one: the two-server check ran on one machine with a round-robin by hand (docs/DEPLOYMENT.md, "Several instances")
 

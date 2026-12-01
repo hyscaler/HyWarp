@@ -99,9 +99,10 @@ async fn answer(
         .then(|| app.random::<16>().ok())
         .flatten()
         .map(|bytes| hywarp_auth::encode_token(&bytes));
+    let privacy = crate::public::privacy_link(&ready);
     let page = token
         .as_deref()
-        .and_then(|token| brief_page(&found.target_url, token));
+        .and_then(|token| brief_page(&found.target_url, token, privacy.as_deref()));
     let detail = detailed.then(|| Detail {
         ip,
         user_agent: agent::capped_user_agent(user_agent.unwrap_or_default()),
@@ -121,13 +122,21 @@ async fn answer(
 /// Without scripts the page goes on through its `<noscript>` refresh; when
 /// the script is blocked or fails, through the one second refresh; and
 /// when a browser honours neither, the visitor follows the link, which
-/// shows after a moment. It is never cached and never indexed.
-pub(crate) fn brief_page(target: &str, token: &str) -> Option<Response> {
+/// shows after a moment. It is never cached and never indexed. With
+/// `privacy`, the address of the privacy policy, it links to that too
+/// (docs/adr/0027-public-pages.md).
+pub(crate) fn brief_page(target: &str, token: &str, privacy: Option<&str>) -> Option<Response> {
     if !(target.starts_with("https://") || target.starts_with("http://")) {
         return None;
     }
     let target = escape(target);
     let token = escape(token);
+    let privacy = privacy.map_or_else(String::new, |url| {
+        format!(
+            "<p class=\"note\"><a href=\"{}\" rel=\"noreferrer\">Privacy</a></p>\n",
+            escape(url)
+        )
+    });
     let page = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
@@ -140,7 +149,7 @@ pub(crate) fn brief_page(target: &str, token: &str) -> Option<Response> {
          <p class=\"note\">This short link goes to</p>\n\
          <p class=\"target\">{target}</p>\n\
          <a class=\"go\" id=\"go\" data-t=\"{token}\" href=\"{target}\" rel=\"nofollow\">Continue to this address</a>\n\
-         </main>\n<script>{SCRIPT}</script>\n</body>\n</html>\n",
+         {privacy}</main>\n<script>{SCRIPT}</script>\n</body>\n</html>\n",
         style = page_style!(),
     );
     Some(

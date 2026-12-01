@@ -336,11 +336,11 @@ async fn only_web_addresses_get_a_page() {
         " https://example.com/",
         "",
     ] {
-        assert!(brief_page(target, "token").is_none(), "{target}");
+        assert!(brief_page(target, "token", None).is_none(), "{target}");
     }
-    assert!(brief_page("http://example.com/", "token").is_some());
+    assert!(brief_page("http://example.com/", "token", None).is_some());
     // A token is escaped like the destination, whatever it holds.
-    let page = brief_page("https://example.com/", "\"><b>").unwrap();
+    let page = brief_page("https://example.com/", "\"><b>", None).unwrap();
     let body = axum::body::to_bytes(page.into_body(), 1 << 20)
         .await
         .unwrap();

@@ -324,7 +324,7 @@ fn config_check() {
     );
     assert!(
         ran.out
-            .ends_with("CAPTCHA: off\nAnalytics: daily counters only\n"),
+            .contains("CAPTCHA: off\nAnalytics: daily counters only\nPublic pages: "),
         "{}",
         ran.out
     );
@@ -380,6 +380,45 @@ fn config_check() {
     );
 }
 
+/// `config check` says where the installation's own pages come from and
+/// where its privacy policy is (ADR 0027).
+#[test]
+fn config_check_of_public_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = ("DATABASE_URL", "sqlite://app.db");
+    let check = |env: &[(&str, &str)]| hywarp(dir.path(), env, "", &["config", "check"]);
+    let public = dir.path().join("public");
+    let ran = check(&[db]);
+    let expected = format!(
+        "Public pages: {} (not there, so nothing is served)\nPrivacy policy: not set\n",
+        public.display()
+    );
+    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    std::fs::create_dir(&public).unwrap();
+    let ran = check(&[db, ("PRIVACY_URL", "/privacy")]);
+    let expected = format!(
+        "Public pages: {}, no scripts\nPrivacy policy: /privacy\n",
+        public.display()
+    );
+    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    let ran = check(&[db, ("PUBLIC_SCRIPTS", "true")]);
+    let expected = format!(
+        "Public pages: {}, scripts of this origin run\n",
+        public.display()
+    );
+    assert!(ran.out.contains(&expected), "{}", ran.out);
+    let ran = check(&[db, ("PUBLIC_DIR", "")]);
+    assert!(ran.out.contains("Public pages: off\n"), "{}", ran.out);
+    let ran = check(&[db, ("PRIVACY_URL", "http://example.com/privacy")]);
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            1,
+            "error: PRIVACY_URL must be a path on this server such as /privacy, or an https:// address.\n"
+        )
+    );
+}
+
 /// `config check` says what is kept of each click, and opens the GeoIP
 /// database as the server would.
 #[test]
@@ -396,7 +435,7 @@ fn config_check_of_detailed_analytics() {
     ]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(
-        ran.out.ends_with(
+        ran.out.contains(
             "Analytics: a row per click with address and user agent (shown to nobody), \
              kept 30 days, no location\n"
         ),
@@ -412,13 +451,13 @@ fn config_check_of_detailed_analytics() {
          refreshed monthly\n",
         dir.path().join("data/geoip").display()
     );
-    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    assert!(ran.out.contains(&expected), "{}", ran.out);
     assert!(!dir.path().join("data/geoip").exists());
     hywarp_http::testkit::write_city_database(dir.path());
     let ran = check(&[db, on, ("GEOIP_DATABASE", "city.mmdb")]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(
-        ran.out.ends_with(
+        ran.out.contains(
             "Analytics: a row per click with address and user agent (shown to nobody), \
              kept 90 days, location from a Test-City database\n"
         ),

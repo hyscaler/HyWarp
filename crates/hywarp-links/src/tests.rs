@@ -713,3 +713,125 @@ fn tag_sets() {
     assert!(check_tags(&eleven).is_err());
     assert!(check_tags(&names(&["ok", ""])).is_err());
 }
+
+/// The page names are reserved, so no slug takes them, and the
+/// application answers every other reserved name itself.
+#[test]
+fn page_names_are_reserved_and_left_to_pages() {
+    for page in PAGE_NAMES {
+        assert!(is_reserved(page), "{page}");
+        assert!(!is_app_path(page), "{page}");
+        assert!(!is_app_path(&page.to_ascii_uppercase()), "{page}");
+    }
+    for app in ["dashboard", "API", "sign-in", "assets", "healthz", "404"] {
+        assert!(is_app_path(app), "{app}");
+    }
+    // A name that is not reserved is no path of the application's.
+    assert!(!is_app_path("contact"));
+}
+
+#[test]
+fn public_names() {
+    for good in [
+        "privacy",
+        "index.html",
+        "logo.PNG",
+        "a",
+        "site-v2_final.min.css",
+        "a.b.c",
+        "com10",
+        "console.log",
+        "lpt",
+        "nullable",
+        &"a".repeat(PUBLIC_NAME_MAX),
+    ] {
+        assert!(is_public_name(good), "{good}");
+    }
+    for bad in [
+        "",
+        ".",
+        "..",
+        "...",
+        ".env",
+        ".git",
+        ".well-known",
+        "index.html.",
+        "a b",
+        "a/b",
+        "a\\b",
+        "c:",
+        "C:a",
+        "file.txt::$DATA",
+        "PROGRA~1",
+        "a%2e",
+        "a\0b",
+        "é",
+        "a*",
+        "a?",
+        "con",
+        "CON",
+        "Nul.txt",
+        "aux.html",
+        "prn",
+        "com1",
+        "COM9.log",
+        "lpt0",
+        "conin$",
+        &"a".repeat(PUBLIC_NAME_MAX + 1),
+    ] {
+        assert!(!is_public_name(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn public_paths() {
+    assert_eq!(public_path("/privacy"), Some((vec!["privacy"], false)));
+    assert_eq!(public_path("/privacy/"), Some((vec!["privacy"], true)));
+    assert_eq!(
+        public_path("/assets/img/logo.png"),
+        Some((vec!["assets", "img", "logo.png"], false))
+    );
+    let deepest = "/a".repeat(PUBLIC_DEPTH_MAX);
+    assert_eq!(public_path(&deepest).unwrap().0.len(), PUBLIC_DEPTH_MAX);
+    let longest = ["a", "b", "c", "d"]
+        .map(|c| format!("/{}", c.repeat(PUBLIC_NAME_MAX)))
+        .concat();
+    assert_eq!(longest.len(), PUBLIC_PATH_MAX);
+    assert!(public_path(&longest).is_some());
+    for bad in [
+        "",
+        "/",
+        "//",
+        "privacy",
+        "/privacy//",
+        "//privacy",
+        "/privacy//index.html",
+        "/../etc/passwd",
+        "/privacy/../../.env",
+        "/privacy/./index.html",
+        "/privacy/%2e%2e/%2e%2e/.env",
+        "/%2e%2e%2f.env",
+        "/privacy%2F..%2F..%2F.env",
+        "/..%5c..%5c.env",
+        "/privacy\\..\\..\\.env",
+        "/C:/Windows/win.ini",
+        "/c:",
+        "/\\\\server\\share",
+        "/privacy/index.html%00.png",
+        "/privacy/index.html\0.png",
+        "/.env",
+        "/privacy/.git/config",
+        "/privacy/.htaccess",
+        "/privacy/index.html::$DATA",
+        "/PRIVAC~1/index.html",
+        "/con/index.html",
+        "/privacy/aux.html",
+        "/%c0%ae%c0%ae/.env",
+        "/privacy/\u{2215}etc",
+        &format!("{deepest}/a"),
+        // One byte too long, though every name is good.
+        &format!("{longest}/"),
+    ] {
+        assert_eq!(public_path(bad), None, "{bad:?}");
+    }
+}

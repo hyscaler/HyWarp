@@ -11,6 +11,7 @@ import { type SignUpValues, signUpSchema } from '@/lib/validation'
 import { useTheme } from '@/context/theme-provider'
 import { useCaptcha } from '@/hooks/use-captcha'
 import { useSignUp } from '@/hooks/use-sign-up'
+import { usePrivacyUrl } from '@/hooks/use-site'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -43,6 +44,7 @@ export function SignUp() {
   const signUp = useSignUp()
   const { resolvedTheme } = useTheme()
   const captcha = useCaptcha('always', resolvedTheme)
+  const privacy = usePrivacyUrl()
   const [sent, setSent] = useState(false)
   const form = useForm<SignUpValues>({
     resolver: zodResolver(signUpSchema),
@@ -248,6 +250,13 @@ export function SignUp() {
                   Sign in
                 </Link>
               </p>
+              {privacy && (
+                <p className='text-sm text-muted-foreground'>
+                  <a href={privacy} className='underline'>
+                    Privacy
+                  </a>
+                </p>
+              )}
             </CardFooter>
           </form>
         </Form>

@@ -121,9 +121,11 @@ export function renderPage(component: () => React.ReactNode) {
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   return render(
-    <ThemeProvider>
-      {/* The app registers its own route tree as the router's type */}
-      <RouterProvider router={router as never} />
-    </ThemeProvider>
+    <QueryClientProvider client={makeQueryClient()}>
+      <ThemeProvider>
+        {/* The app registers its own route tree as the router's type */}
+        <RouterProvider router={router as never} />
+      </ThemeProvider>
+    </QueryClientProvider>
   )
 }
