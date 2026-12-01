@@ -356,6 +356,19 @@ async fn geolite2_is_fetched_through_one_redirect_and_kept_current() {
         Checked::Fetched
     );
     assert_eq!(asked(&served).len(), 4);
+    // A database of exactly the cap is taken: the text files and headers
+    // around it do not count against it.
+    let size = crate::testkit::geolite2_city_database(now as u64).len() as u64;
+    let exact = GeoipUpdates {
+        max_database: size,
+        ..updates.clone()
+    };
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(
+        check(&GeoIp::new(None, true), other.path(), &account, &exact, now).await,
+        Checked::Fetched
+    );
+    asked(&served);
     let logged = logs.take();
     assert!(logged.contains("GeoIP database not loaded"), "{logged}");
     assert!(logged.contains("GeoIP database updated"), "{logged}");
