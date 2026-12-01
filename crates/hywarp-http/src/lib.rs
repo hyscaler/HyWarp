@@ -49,6 +49,7 @@ mod organization_tokens;
 mod organizations;
 mod outbound;
 mod phone;
+mod public;
 mod qr;
 mod setup;
 mod sso;
@@ -185,6 +186,9 @@ struct Inner {
     /// few seconds for changes made on other servers
     /// (docs/adr/0016-abuse-controls.md, docs/adr/0024-several-instances.md).
     blocklist: RwLock<Option<abuse::Cached>>,
+    /// The top-level entries of the public folder, read again every few
+    /// seconds (docs/adr/0027-public-pages.md).
+    public: RwLock<Option<public::Cached>>,
     started_at: i64,
     runtime: Runtime,
     installed: watch::Sender<Option<Ready>>,
@@ -214,6 +218,7 @@ impl App {
                 clicks: click_queue::Clicks::new(metrics.clone()),
                 metrics,
                 blocklist: RwLock::new(None),
+                public: RwLock::new(None),
                 started_at: (runtime.clock)(),
                 runtime,
                 installed: watch::channel(None).0,
@@ -303,6 +308,16 @@ impl App {
             .delete_rate_attempts_before(now - limiter::WINDOW)
             .await?;
         Ok(sessions + sign_ons + attempts)
+    }
+
+    /// Reads the public folder's top-level entries and logs what they hide
+    /// (docs/adr/0027-public-pages.md); the binary calls this when it
+    /// starts, so a conflict shows before the first request. Nothing in
+    /// setup mode.
+    pub async fn read_public_folder(&self) {
+        if let Ok(ready) = self.ready_state().await {
+            public::entries(self, &ready).await;
+        }
     }
 
     /// Deletes the click rows of detailed analytics that are older than
@@ -748,6 +763,7 @@ pub fn router(app: App) -> Router {
         .route("/auth/sign-up", post(auth::sign_up))
         .route("/auth/captcha", get(captcha::status))
         .route("/auth/sso", get(sso::status))
+        .route("/site", get(public::site))
         .route("/auth/sso/start", get(sso::start))
         .route("/auth/sso/callback", get(sso::callback))
         .route("/auth/password/forgot", post(email::forgot))

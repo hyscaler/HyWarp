@@ -15,7 +15,7 @@ async fn make(client: &mut Client, org: i64, body: Value) -> Answer {
 }
 
 /// A new token of `org` in `role`, made by `client`: its ID and secret.
-async fn token(client: &mut Client, org: i64, role: &str) -> (i64, String) {
+pub(super) async fn token(client: &mut Client, org: i64, role: &str) -> (i64, String) {
     let made = make(
         client,
         org,
@@ -31,7 +31,7 @@ async fn token(client: &mut Client, org: i64, role: &str) -> (i64, String) {
 }
 
 /// What `secret` is answered on `method path`, with no cookie.
-async fn with(
+pub(super) async fn with(
     world: &World,
     secret: &str,
     method: Method,

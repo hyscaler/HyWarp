@@ -346,11 +346,16 @@ fn check_row(
     })
 }
 
-/// A generated slug that no other link of the import has.
-fn fresh(app: &App, used: &mut HashSet<String>) -> Result<String, ApiError> {
+/// A generated slug that no other link of the import has, and no entry of
+/// the public folder (docs/adr/0027-public-pages.md).
+fn fresh(
+    app: &App,
+    public: &crate::public::Entries,
+    used: &mut HashSet<String>,
+) -> Result<String, ApiError> {
     for _ in 0..links::ATTEMPTS {
         let slug = hywarp_links::generate_slug(&app.random()?);
-        if used.insert(slug.clone()) {
+        if !public.takes(&slug) && used.insert(slug.clone()) {
             return Ok(slug);
         }
     }
@@ -397,6 +402,7 @@ pub(crate) async fn import(
         return Ok(refused(&problems));
     }
     let blocklist = crate::abuse::blocklist(&app, &authed.ready).await?;
+    let public = crate::public::entries(&app, &authed.ready).await;
     let defaults = links::defaults_of(&authed, workspace_id).await?;
     let choose_slugs = links::may_choose_slug(role, &defaults).is_ok();
     let mut rows = Vec::new();
@@ -416,6 +422,13 @@ pub(crate) async fn import(
             problems.push(Problem::new(row.row, Some("slug"), SLUGS_FOR_ADMINS));
         }
         if let Some(slug) = &row.slug {
+            if public.takes(slug) {
+                problems.push(Problem::new(
+                    row.row,
+                    Some("slug"),
+                    hywarp_links::SLUG_RESERVED,
+                ));
+            }
             match seen.get(slug) {
                 Some(first) => problems.push(Problem::new(
                     row.row,
@@ -462,7 +475,7 @@ pub(crate) async fn import(
     for row in &rows {
         let slug = match &row.slug {
             Some(slug) => slug.clone(),
-            None => fresh(&app, &mut used)?,
+            None => fresh(&app, &public, &mut used)?,
         };
         slugs.push(slug);
     }
@@ -502,7 +515,7 @@ pub(crate) async fn import(
                         problems.push(Problem::new(row.row, Some("slug"), SLUG_TAKEN));
                     } else {
                         // A generated slug someone has: another one.
-                        *slot = fresh(&app, &mut used)?;
+                        *slot = fresh(&app, &public, &mut used)?;
                     }
                 }
                 if !problems.is_empty() {
