@@ -1094,13 +1094,16 @@ async fn a_running_server_sweeps_old_click_rows_every_hour() {
     add_visit(&t, now - 92 * day).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(visits(&t).await, 2);
+    // A minute short of the hour. Once the clock is resumed it runs in real
+    // time again, so the margin must outlast a slow runner's query: a
+    // second was not enough on Windows.
     tokio::time::pause();
-    tokio::time::advance(SWEEP_EVERY - Duration::from_secs(1)).await;
+    tokio::time::advance(SWEEP_EVERY - Duration::from_secs(60)).await;
     tokio::time::resume();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(visits(&t).await, 2, "swept before the hour was over");
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::advance(Duration::from_secs(60)).await;
     tokio::time::resume();
     let swept = visits_left(&t, 1).await;
     sweeping.abort();
