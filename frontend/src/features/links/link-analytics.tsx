@@ -138,7 +138,7 @@ export function LinkAnalytics({ id }: { id: number }) {
     figures.push({
       label: 'Visitors',
       value: detail.visitors,
-      note: 'Different addresses and browsers',
+      note: 'Each address and browser once a day',
     })
   }
 
@@ -320,9 +320,9 @@ export function LinkAnalytics({ id }: { id: number }) {
                   This installation counts clicks per day and referring site,
                   and keeps nothing about visitors. Whoever runs it can set{' '}
                   <code>ANALYTICS_DETAILED=true</code> in its <code>.env</code>{' '}
-                  file to keep a row per click: browser, device, screen size,
-                  country and city. The visitor's address is kept to count
-                  visitors by, and is never shown.
+                  file to keep a row per click: browser, device, country, city
+                  and, outside Europe, screen size. The visitor's address is
+                  kept for a limited time and never shown.
                 </p>
                 <p>
                   Addresses are personal data in many countries. The deployment

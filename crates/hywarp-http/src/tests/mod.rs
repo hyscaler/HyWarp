@@ -40,6 +40,7 @@ mod org_tokens;
 mod organization_settings;
 mod organizations;
 mod policy;
+mod privacy;
 mod public;
 mod setup_flow;
 mod sign_up;

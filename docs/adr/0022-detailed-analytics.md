@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-30
 - Amends: [ADR 0013](0013-click-statistics.md)
+- Amended: 2026-12-01, three times (sections below); the last one keeps the screen size to visitors outside Europe, honours privacy signals and blanks addresses and user agents before the rows end
 
 ## Context
 
@@ -167,6 +168,46 @@ The owner asked for a zoomable world map of where links are clicked.
 - **Shapes.** Natural Earth's Admin 0 countries at 1:110m (public domain), as the TopoJSON of the world-atlas package (ISC), rewritten once to key each country by its ISO 3166-1 alpha-2 code, the code the API answers, and without Antarctica: `frontend/src/assets/world/countries-110m.json`, 37 KB gzipped. Kosovo, which Natural Earth gives no numeric code, is keyed `XK` as GeoIP databases name it; Northern Cyprus and Somaliland have no code and draw as countries without clicks. Countries too small for this scale (Singapore, Malta, most island states) are listed under the map with their clicks rather than dropped
 - **Libraries.** `d3-geo` (the Natural Earth projection and the paths), `d3-zoom` and `d3-selection` (wheel, drag and pinch), `topojson-client` (the shapes), all ISC, small and long established. The map and its shapes load only with the first page that shows one
 - **Use.** Wheel, pinch and drag zoom and pan it, as do the buttons beside it (zoom in, zoom out, the whole world). Focused, the arrow keys pan it and plus and minus zoom it. Countries with clicks and city dots take the keyboard focus and name themselves with their count; hovering or focusing one writes its name and count under the map, announced politely. Nothing animates, so reduced motion needs no case of its own. The colours are mixed from `--primary`, `--card` and `--muted-foreground` with `color-mix`, so both themes follow and no token was added
+
+## Amendment, 2026-12-01: running it lawfully in Europe
+
+### Context
+
+The owner wants hywarp.com to keep detailed analytics while staying within the GDPR and the EU ePrivacy Directive, and a privacy policy is being written that describes exactly what the server does. Three things fell short. The brief page runs a script that reads the screen size from the visitor's device, which Art. 5(3) of the ePrivacy Directive allows only with consent or when strictly necessary, and analytics is neither. Browsers that send a privacy signal were treated like any other. And the raw address and user agent of a click were kept as long as its row, though only unique visitors needed them.
+
+### Decision
+
+**The screen size only from outside Europe.** `ANALYTICS_SCREEN` decides who gets the brief page:
+
+- `outside-europe`, the default. Before the page is chosen, the visitor's country is looked up in the GeoIP database in memory (no outbound call). A browser located in one of `SCREEN_CONSENT_COUNTRIES` (`hywarp_http::geo`) gets the plain `302` and its click keeps a row without a screen size. So does a browser whose place is unknown: no database yet (the download is still under way, or none is configured), no address, or an address the database does not know. Only a browser placed in a known country outside the list gets the page
+- `everywhere`: every browser, as before this amendment. Only for an operator who has a consent basis of their own, such as a consent banner on the pages that carry the links; HyWarp asks for no consent itself
+- `never`: no brief page at all; every click is the plain `302`
+- **The list** is one constant with a test: the 27 member states of the EU, Iceland, Liechtenstein and Norway, the United Kingdom and Switzerland, as the owner named them. Also on it, as places GeoIP databases name apart from the state they belong to: the Aland Islands and France's outermost regions (French Guiana, Guadeloupe, Martinique, Mayotte, Reunion, Saint Martin), which are EU territory; Svalbard and Jan Mayen (Norway); and Gibraltar, Guernsey, Jersey and the Isle of Man, whose own data protection laws follow the GDPR. Adding a place costs a screen size there and nothing else, so doubt was settled towards the list
+- **Cost.** The lookup decodes the country of the record alone. On DB-IP's November 2026 city database (127 MB in memory), a million lookups of random IPv4 addresses, each with the read lock and the `Arc` clone the redirect takes, averaged 0.76 microseconds, with a median of 0.68 and a 99th percentile of 1.9 microseconds (release build, one core of a build machine). The redirect itself takes about 2 ms over loopback, so the lookup is under a thousandth of it. Only browsers that would get the page are looked up; programs and `HEAD` never are
+- A place is a guess from the address: a visitor from Germany on a VPN that exits in India gets the page. The rule follows where the address is, which is what the server can know without asking
+
+**Privacy signals.** With `ANALYTICS_HONOUR_GPC` on (the default), a request with `Sec-GPC: 1` (Global Privacy Control) or `DNT: 1` (Do Not Track), compared after trimming spaces, is counted in the daily counters of ADR 0013 and nothing more: no click row, so no address, user agent, device, place, screen size or visitor key, and no brief page. It applies to every client, programs included: a header is a request, whoever sends it, and the counters still mark the click as a bot's when it looks like one. The answer is the same `302` any program gets. `ANALYTICS_HONOUR_GPC=false` treats the headers like any other. As a consequence the breakdowns and visitors describe the clicks without a signal, while the totals and the chart count every click.
+
+**Raw identifiers end sooner than the row.** A click row is kept for `ANALYTICS_RETENTION_DAYS` (default 90) as before, but the hourly sweep blanks its `ip` and `user_agent` once it is older than `ANALYTICS_IDENTIFIER_DAYS` (default 30; 1 to the retention, and the retention itself when that is shorter). Device, system, browser, place, screen size and referrer host stay, so every breakdown and the clicks list answer as before.
+
+**Unique visitors by a key of the day.** So that blanking changes no count, each new row keeps `visitor` (migration 0019): the SHA-256, in hex, of the day's secret, the address and the user agent. The secret is 32 random bytes per UTC day in `visitor_salts`, made by the first server that needs it and shared by every server of an installation through the database (of two made at once, the database keeps one and both servers use it), and cached in the click worker's memory. The sweep deletes a day's secret once the day after it is over too, so a click queued at midnight still finds it. After that no key of that day can be made again from an address and a user agent: the key tells clicks of one day apart and no longer leads back to a person.
+
+- **What is counted.** A visitor is a distinct key of the day among people's clicks, and the visitors of a range are the sum over its days: the same person on three days counts three times. Before this amendment a person counted once in a range of any length. A key per range would need one secret for the whole range, which is the long-lived identifier this amendment avoids; one key a day is what Plausible and similar tools count, and the count of a day, a week or a month no longer changes when the identifiers are blanked
+- **Rows kept before the migration** have no key. They are counted by their address and user agent, per day, while they have them; once blanked, the rows of one day without a key count as one visitor. They reach the end of their retention within 90 days of the upgrade by default, so the approximation ends by itself
+- The trade-offs of the address and user agent (a phone changing network counts twice, a household behind one router once) hold for the key as they did for the pair
+- Without a secret (randomness or the database failing) a row is not written and counts as a lost click, as any row that cannot be written; the counter is written first, so the total is right
+
+**Erasing one visitor.** `hywarp admin erase-visitor` still deletes the rows whose `ip` matches. Rows older than `ANALYTICS_IDENTIFIER_DAYS` have none and are not found: they hold no address, user agent or key that can be made again, so for those clicks there is nothing left that the server can tie to the person asking. The command's answer says so after the count ("Clicks older than 30 days keep no address, so none of them can be found by one."), and an answer to the person can say the same: rows from the last `ANALYTICS_IDENTIFIER_DAYS` days were erased, older ones keep no address.
+
+**`hywarp config check`** ends with a `Privacy:` block of these settings and the audit log's ([ADR 0028](0028-audit-retention.md)), worded so an operator can paste it into a policy.
+
+### Consequences
+
+- With the defaults, a visitor in the EEA, the UK or Switzerland is never asked for anything by their browser: no script runs for analytics, and the click is the plain `302`. Only the request the browser sends anyway is read
+- Without a GeoIP database nobody gets the brief page under the default, so a new installation reads no screen size until its first DB-IP download is in place
+- "Every redirect to a browser costs one more round trip" now holds for browsers outside Europe only
+- Unique visitors mean visitor-days. The page and the API say what is counted
+- docs/DEPLOYMENT.md, "Running it under the GDPR", says what these settings do and what an operator still has to do
 
 ## Amendment, 2026-12-01: MaxMind GeoLite2 City with a license key
 

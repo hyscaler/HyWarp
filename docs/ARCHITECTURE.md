@@ -25,7 +25,7 @@ A new feature usually adds queries to `hywarp-db` (or a new `<app>-<feature>` cr
 1. Refuses root (Unix), loads `.env` with the real environment on top, and reads the GeoIP database into memory when `GEOIP_DATABASE` names one. With detailed analytics on and no such file, a background task loads the DB-IP database in `data/geoip/` and downloads a new month's when one is out, or MaxMind's GeoLite2 City when `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` are set (ADR 0022); the start never waits for it
 2. Takes the exclusive lock `run/hywarp.lock`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
 3. With a configuration: connects, runs migrations, on SQLite locks `<file>.lock` (ADR 0024), and serves the application. Without one: setup mode (below)
-4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions, ended single sign-ons, old rate limit attempts and click rows past their retention (ADR 0022), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
+4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions, ended single sign-ons, old rate limit attempts, click rows past their retention and the addresses and user agents in them past theirs, the secrets of past days' visitor keys (ADR 0022), and audit events and their addresses past theirs (ADR 0028), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight
 
 `hywarp service start` runs the same binary with `start` in the background, detached, with its output appended to `logs/hywarp.log` (rotated at 10 MiB, five kept), and waits until it has written its pid, so a server that cannot bind is reported as failed. While a server has the lock but no pid yet it is starting, and `service stop` refuses to signal it. `service stop` sends SIGTERM (Unix) or writes the stop file (Windows), and kills the server after 15 seconds.
 
@@ -47,7 +47,8 @@ TCP -> access_log -> security_headers -> body limit (64 KiB) -> short host check
                             frontend has a file or route of that name (ADR 0027)
         GET /{slug}      -> 302 to a live link's target (410 when taken down or its host is blocked;
                             the QR code of a mobile-only link for anything but a phone or tablet;
-                            with detailed analytics on, a browser gets a brief page first, ADR 0022)
+                            with detailed analytics on, a browser outside Europe gets a brief page
+                            first, ADR 0022)
         anything else    -> embedded frontend (index.html for app routes)
 ```
 

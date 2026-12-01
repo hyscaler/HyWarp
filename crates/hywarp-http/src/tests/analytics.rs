@@ -12,25 +12,33 @@ use super::links::{create, link, organization, personal};
 use super::*;
 use crate::brief::{BRIEF_CSP, SCREEN_MAX, SCREEN_PATH, SCRIPT, brief_page};
 
-const TOKEN: &str = "a metrics token of thirty-two chars";
-const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0";
+pub(super) const TOKEN: &str = "a metrics token of thirty-two chars";
+pub(super) const FIREFOX: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0";
 const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) \
      AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
-const HTML: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
-const ON: [(&str, &str); 1] = [("ANALYTICS_DETAILED", "true")];
-const WITH_PLACES: [(&str, &str); 2] = [
+pub(super) const HTML: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
+/// Detailed analytics, and the brief page for every browser wherever it
+/// is: the tests of the page and of the rows. The default, outside Europe
+/// only, has tests of its own.
+pub(super) const ON: [(&str, &str); 2] = [
     ("ANALYTICS_DETAILED", "true"),
+    ("ANALYTICS_SCREEN", "everywhere"),
+];
+const WITH_PLACES: [(&str, &str); 3] = [
+    ("ANALYTICS_DETAILED", "true"),
+    ("ANALYTICS_SCREEN", "everywhere"),
     ("GEOIP_DATABASE", "city.mmdb"),
 ];
-const DAY: i64 = 86_400;
+pub(super) const DAY: i64 = 86_400;
 
 /// A browser following a link.
-fn browser(agent: &'static str) -> [(&'static str, &'static str); 2] {
+pub(super) fn browser(agent: &'static str) -> [(&'static str, &'static str); 2] {
     [("user-agent", agent), ("accept", HTML)]
 }
 
 /// Every click row of a link, newest first.
-async fn rows(world: &World, id: i64) -> Vec<Visit> {
+pub(super) async fn rows(world: &World, id: i64) -> Vec<Visit> {
     let all = VisitRange {
         link_id: id,
         from_day: i64::MIN,
@@ -41,7 +49,7 @@ async fn rows(world: &World, id: i64) -> Vec<Visit> {
 
 /// Rows are written after the redirect is answered: waits until the link
 /// has `expected` of them.
-async fn kept(world: &World, id: i64, expected: usize) -> Vec<Visit> {
+pub(super) async fn kept(world: &World, id: i64, expected: usize) -> Vec<Visit> {
     for _ in 0..500 {
         let rows = rows(world, id).await;
         if rows.len() == expected {
@@ -54,14 +62,14 @@ async fn kept(world: &World, id: i64, expected: usize) -> Vec<Visit> {
 
 /// The stored addresses of every click row, newest first: no query of
 /// the application answers them.
-async fn addresses(world: &World) -> Vec<String> {
+pub(super) async fn addresses(world: &World) -> Vec<String> {
     let sql = "SELECT ip FROM link_visits ORDER BY id DESC";
     world.t.db.texts_for_tests(sql).await
 }
 
 /// A world with a member and their link `Launch`, to
 /// `https://example.com/x`.
-async fn launched(env: &[(&str, &str)]) -> (World, Client, i64) {
+pub(super) async fn launched(env: &[(&str, &str)]) -> (World, Client, i64) {
     let world = World::with_env(env).await;
     let (ada, id) = launch(&world).await;
     (world, ada, id)
@@ -76,7 +84,7 @@ async fn launch(world: &World) -> (Client, i64) {
 }
 
 /// Follows `/Launch` from `ip` with `headers`.
-async fn visit(world: &World, ip: &'static str, headers: &[(&str, &str)]) -> Answer {
+pub(super) async fn visit(world: &World, ip: &'static str, headers: &[(&str, &str)]) -> Answer {
     let mut visitor = world.client();
     visitor.ip = ip;
     visitor
@@ -84,12 +92,12 @@ async fn visit(world: &World, ip: &'static str, headers: &[(&str, &str)]) -> Ans
         .await
 }
 
-fn text(answer: &Answer) -> String {
+pub(super) fn text(answer: &Answer) -> String {
     String::from_utf8(answer.bytes.clone()).unwrap()
 }
 
 /// The token a brief page carries.
-fn token_of(answer: &Answer) -> String {
+pub(super) fn token_of(answer: &Answer) -> String {
     assert_eq!(answer.status, StatusCode::OK);
     let page = text(answer);
     let (_, rest) = page.split_once("data-t=\"").unwrap();
@@ -98,7 +106,7 @@ fn token_of(answer: &Answer) -> String {
 
 /// Reports a screen size as the brief page does: a string, so the browser
 /// sends it as plain text.
-async fn report(world: &World, ip: &'static str, body: &str) -> Answer {
+pub(super) async fn report(world: &World, ip: &'static str, body: &str) -> Answer {
     let mut visitor = world.client();
     visitor.ip = ip;
     let body = ("text/plain;charset=UTF-8", body.as_bytes().to_vec());
@@ -107,11 +115,11 @@ async fn report(world: &World, ip: &'static str, body: &str) -> Answer {
         .await
 }
 
-fn size(token: &str, width: i64, height: i64) -> String {
+pub(super) fn size(token: &str, width: i64, height: i64) -> String {
     json!({"t": token, "w": width, "h": height}).to_string()
 }
 
-async fn get(client: &mut Client, id: i64, what: &str) -> Answer {
+pub(super) async fn get(client: &mut Client, id: i64, what: &str) -> Answer {
     let path = format!("/api/v1/links/{id}/{what}");
     client.call(Method::GET, &path, None).await
 }
@@ -364,7 +372,7 @@ async fn only_web_addresses_get_a_page() {
 }
 
 /// The stored token hash of the newest click.
-async fn stored_token(world: &World) -> Option<String> {
+pub(super) async fn stored_token(world: &World) -> Option<String> {
     world
         .t
         .db
@@ -374,15 +382,16 @@ async fn stored_token(world: &World) -> Option<String> {
 
 #[tokio::test]
 async fn without_randomness_a_browser_gets_the_redirect() {
-    let (world, _ada, id) = launched(&ON).await;
+    let (world, _ada, id) = launched(&[ON[0], ON[1], ("METRICS_TOKEN", TOKEN)]).await;
     world.clock.break_randomness();
     let answer = visit(&world, "203.0.113.5", &browser(FIREFOX)).await;
     assert_eq!(answer.status, StatusCode::FOUND);
     assert_eq!(answer.header(header::LOCATION), "https://example.com/x");
-    // The click is kept all the same, without a token.
-    let rows = kept(&world, id, 1).await;
-    assert_eq!(rows[0].browser, "Firefox");
-    assert_eq!(stored_token(&world).await, None);
+    // The click is counted; without a secret of the day to make the
+    // visitor's key with, its row is lost.
+    lost(&world, 1).await;
+    assert_eq!(world.t.db.link(id).await.unwrap().unwrap().clicks, 1);
+    assert_eq!(rows(&world, id).await, []);
 }
 
 #[tokio::test]
@@ -535,10 +544,7 @@ async fn reports_are_limited_per_address() {
 
 #[tokio::test]
 async fn the_short_host_takes_the_report_and_nothing_else_new() {
-    let env = [
-        ("ANALYTICS_DETAILED", "true"),
-        ("SHORT_URL", "https://s.example"),
-    ];
+    let env = [ON[0], ON[1], ("SHORT_URL", "https://s.example")];
     let (world, _ada, id) = launched(&env).await;
     let on = [
         ("host", "s.example"),
@@ -1283,7 +1289,7 @@ async fn addresses_never_reach_the_log() {
     for what in ["analytics", "clicks", "clicks.csv"] {
         assert_eq!(get(&mut ada, id, what).await.status, StatusCode::OK);
     }
-    assert_eq!(world.app.sweep_visits().await, Ok(0));
+    assert_eq!(world.app.sweep_visits().await, Ok((0, 0)));
     let lines = logged();
     assert!(
         lines.iter().any(|line| line.contains("clicks exported")),
@@ -1308,17 +1314,19 @@ async fn old_rows_are_deleted_and_the_counters_stay() {
     visit(&world, "198.51.100.7", &browser(FIREFOX)).await;
     kept(&world, id, 2).await;
     // Two days to the second: nothing is older than that yet.
+    // The identifiers are kept as long as the rows, at most: they go with
+    // them.
     world.clock.advance(2 * DAY - 1);
-    assert_eq!(world.app.sweep_visits().await, Ok(0));
+    assert_eq!(world.app.sweep_visits().await, Ok((0, 0)));
     // A second later the first click is, and a second after that both.
     world.clock.advance(1);
-    assert_eq!(world.app.sweep_visits().await, Ok(1));
+    assert_eq!(world.app.sweep_visits().await, Ok((1, 0)));
     let left = rows(&world, id).await;
     assert_eq!(left.len(), 1);
     assert_eq!(addresses(&world).await, ["198.51.100.7"]);
     world.clock.advance(1);
-    assert_eq!(world.app.sweep_visits().await, Ok(1));
-    assert_eq!(world.app.sweep_visits().await, Ok(0));
+    assert_eq!(world.app.sweep_visits().await, Ok((1, 0)));
+    assert_eq!(world.app.sweep_visits().await, Ok((0, 0)));
     assert_eq!(rows(&world, id).await, []);
     // The totals of ADR 0013 are kept for good.
     let json = get(&mut ada, id, "analytics?from=2023-11-14").await.json();
@@ -1341,18 +1349,19 @@ async fn rows_kept_before_it_was_turned_off_still_reach_their_end() {
              SELECT id, 1700000000, 19675, '203.0.113.5' FROM links",
         )
         .await;
-    // The default: 90 days.
+    // The defaults: the address goes after 30 days, the row after 90.
     world.clock.advance(90 * DAY);
-    assert_eq!(world.app.sweep_visits().await, Ok(0));
+    assert_eq!(world.app.sweep_visits().await, Ok((0, 1)));
+    assert_eq!(addresses(&world).await, [""]);
     world.clock.advance(1);
-    assert_eq!(world.app.sweep_visits().await, Ok(1));
+    assert_eq!(world.app.sweep_visits().await, Ok((1, 0)));
     assert_eq!(rows(&world, id).await, []);
     // A failing database is reported to the caller.
     world.t.db.close().await;
     assert!(world.app.sweep_visits().await.is_err());
 }
 
-async fn lost(world: &World, expected: u64) {
+pub(super) async fn lost(world: &World, expected: u64) {
     let bearer = format!("Bearer {TOKEN}");
     let mut scraper = world.client();
     for _ in 0..500 {
@@ -1369,7 +1378,7 @@ async fn lost(world: &World, expected: u64) {
 
 #[tokio::test]
 async fn a_row_that_cannot_be_written_does_not_fail_the_answer() {
-    let env = [("ANALYTICS_DETAILED", "true"), ("METRICS_TOKEN", TOKEN)];
+    let env = [ON[0], ON[1], ("METRICS_TOKEN", TOKEN)];
     let (world, _ada, id) = launched(&env).await;
     world
         .t

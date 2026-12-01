@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use hywarp_config::{Config, LogFormat};
+use hywarp_config::{Config, LogFormat, ScreenRule};
 use hywarp_db::Db;
 use hywarp_http::{App, Ready, Runtime};
 use hywarp_service::{Paths, Spawn, Started, Status};
@@ -379,6 +379,58 @@ fn describe_pages(config: &Config) -> String {
     format!("Public pages: {folder}\nPrivacy policy: {privacy}\n")
 }
 
+/// The settings a privacy policy describes, in one block an operator can
+/// copy (ADR 0022, ADR 0028).
+fn describe_privacy(config: &Config) -> String {
+    let analytics = &config.analytics;
+    let audit = &config.audit;
+    let collected = if analytics.detailed {
+        let screen = match analytics.screen {
+            ScreenRule::OutsideEurope => {
+                "outside-europe: read only from visitors the GeoIP database places outside \
+                 the EEA, the United Kingdom and Switzerland; an unknown place counts as Europe"
+            }
+            ScreenRule::Everywhere => {
+                "everywhere: read from every browser, which needs a consent basis of your own"
+            }
+            ScreenRule::Never => "never: read from no visitor",
+        };
+        let signals = if analytics.honour_gpc {
+            "honoured: a click with Sec-GPC: 1 or DNT: 1 is counted and keeps no row"
+        } else {
+            "ignored"
+        };
+        format!(
+            "  Detailed analytics: on, a row per click\n\
+             \x20 Screen size: {screen}\n\
+             \x20 Privacy signals: {signals}\n"
+        )
+    } else {
+        "  Detailed analytics: off, daily counters only\n".to_string()
+    };
+    format!(
+        "Privacy:\n\
+         {collected}\
+         \x20 Click rows: deleted after {rows}\n\
+         \x20 Addresses and user agents of click rows: blanked after {identifiers}\n\
+         \x20 Audit events: deleted after {events}\n\
+         \x20 Addresses of audit events: cleared after {ips}\n",
+        rows = period(analytics.retention_days),
+        identifiers = period(analytics.identifier_days),
+        events = period(audit.retention_days),
+        ips = period(audit.ip_days),
+    )
+}
+
+/// A number of days in words: `1 day`, `30 days`.
+fn period(days: u32) -> String {
+    if days == 1 {
+        "1 day".into()
+    } else {
+        format!("{days} days")
+    }
+}
+
 /// A summary that is safe to show: no passwords.
 fn describe(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
     let server = &config.server;
@@ -410,9 +462,11 @@ fn describe(config: &Config, geo: Option<&hywarp_http::Geo>) -> String {
          Sessions last {hours} hours without use\n\
          CAPTCHA: {captcha}\n\
          Analytics: {analytics}\n\
-         {pages}",
+         {pages}\
+         {privacy}",
         analytics = describe_analytics(config, geo),
         pages = describe_pages(config),
+        privacy = describe_privacy(config),
         database = config.database.masked(),
         address = SocketAddr::new(server.bind_host, server.port),
         url = server.public_url.as_str(),
@@ -629,8 +683,10 @@ async fn run_server(
     served
 }
 
-/// Removes expired sessions, and the click rows of detailed analytics
-/// past their retention (ADR 0022), now and every [`SWEEP_EVERY`].
+/// Removes expired sessions, the click rows of detailed analytics past
+/// their retention and the identifiers in them past theirs (ADR 0022), and
+/// the audit events and their addresses past theirs (ADR 0028), now and
+/// every [`SWEEP_EVERY`].
 async fn sweep(app: App) {
     let mut every = tokio::time::interval(SWEEP_EVERY);
     loop {
@@ -638,8 +694,10 @@ async fn sweep(app: App) {
         // Setup mode has nothing to sweep.
         let removed = app.sweep().await.unwrap_or(0);
         tracing::debug!(removed, "expired sessions removed");
-        let removed = app.sweep_visits().await.unwrap_or(0);
-        tracing::debug!(removed, "old click rows removed");
+        let (removed, blanked) = app.sweep_visits().await.unwrap_or((0, 0));
+        tracing::debug!(removed, blanked, "old click rows removed or blanked");
+        let (removed, cleared) = app.sweep_audit().await.unwrap_or((0, 0));
+        tracing::debug!(removed, cleared, "old audit events removed or cleared");
     }
 }
 
@@ -1003,12 +1061,14 @@ async fn erase_visitor(site: &Site<'_>, address: &str) -> Result<String, String>
         "That is not an IP address. Write it like 203.0.113.5 or 2001:db8::1.".to_string()
     })?;
     let db = open(&config).await?;
-    let outcome = erase(&db, address).await;
+    let outcome = erase(&db, address, config.analytics.identifier_days).await;
     db.close().await;
     outcome
 }
 
-async fn erase(db: &Db, address: IpAddr) -> Result<String, String> {
+/// Erases the click rows of `address`. Rows older than `identifier_days`
+/// have no address left to be found by, and the answer says so.
+async fn erase(db: &Db, address: IpAddr, identifier_days: u32) -> Result<String, String> {
     let [given, other] = stored_forms(address);
     let erased = db
         .delete_visits_from(&given, &other)
@@ -1031,7 +1091,9 @@ async fn erase(db: &Db, address: IpAddr) -> Result<String, String> {
         tracing::warn!(%err, "audit event not recorded");
     }
     Ok(format!(
-        "Click rows erased: {erased}. The daily click counts stay as they are.\n"
+        "Click rows erased: {erased}. The daily click counts stay as they are. \
+         Clicks older than {} keep no address, so none of them can be found by one.\n",
+        period(identifier_days)
     ))
 }
 

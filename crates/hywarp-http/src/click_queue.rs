@@ -10,19 +10,19 @@
 //! click offered to a full queue is dropped and counted as lost.
 //!
 //! With detailed analytics on (docs/adr/0022-detailed-analytics.md) the
-//! worker also keeps a row of the click, and the screen size a browser
-//! reports afterwards goes through the same queue, so it always finds its
-//! row written.
+//! worker also keeps a row of the click, with the visitor's key of the day,
+//! and the screen size a browser reports afterwards goes through the same
+//! queue, so it always finds its row written.
 
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
-use hywarp_db::{Click, DbError, NewVisit};
+use hywarp_db::{Click, NewVisit};
 use hywarp_links::agent;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::Ready;
 use crate::metrics::Metrics;
+use crate::{Random, Ready};
 
 /// Clicks that can wait for the worker: about a hundred kilobytes of memory
 /// (about a megabyte with detailed analytics, which queue the user agent
@@ -77,13 +77,16 @@ pub(crate) enum Job {
 pub(crate) struct Clicks {
     pub(crate) sender: OnceLock<mpsc::Sender<Job>>,
     pub(crate) metrics: Arc<Mutex<Metrics>>,
+    /// Where the secrets of the days come from.
+    random: Random,
 }
 
 impl Clicks {
-    pub(crate) fn new(metrics: Arc<Mutex<Metrics>>) -> Clicks {
+    pub(crate) fn new(metrics: Arc<Mutex<Metrics>>, random: Random) -> Clicks {
         Clicks {
             sender: OnceLock::new(),
             metrics,
+            random,
         }
     }
 
@@ -101,7 +104,7 @@ impl Clicks {
     async fn offer(&self, job: Job) {
         let sender = self.sender.get_or_init(|| {
             let (sender, receiver) = mpsc::channel(CAPACITY);
-            tokio::spawn(work(receiver, self.metrics.clone()));
+            tokio::spawn(work(receiver, self.metrics.clone(), self.random.clone()));
             sender
         });
         if sender.try_send(job).is_err() {
@@ -110,12 +113,41 @@ impl Clicks {
     }
 }
 
+/// The secret of the UTC day the worker made visitor keys with last.
+struct Salt {
+    random: Random,
+    day: Option<(i64, String)>,
+}
+
+impl Salt {
+    /// The secret of `day`: the one in memory, or the one the database
+    /// keeps for every server, made of fresh random bytes if it has none.
+    async fn of(&mut self, db: &hywarp_db::Db, day: i64, now: i64) -> Result<&str, String> {
+        if self.day.as_ref().is_none_or(|(known, _)| *known != day) {
+            let mut bytes = [0u8; 32];
+            (self.random)(&mut bytes).map_err(|err| err.to_string())?;
+            let candidate = hywarp_auth::encode_token(&bytes);
+            let salt = db
+                .visitor_salt(day, &candidate, now)
+                .await
+                .map_err(|err| err.to_string())?;
+            self.day = Some((day, salt));
+        }
+        Ok(self.day.as_ref().map_or("", |(_, salt)| salt.as_str()))
+    }
+}
+
 /// Records what is queued until every sender is gone. A failure loses
 /// that click only; the worker goes on.
-pub(crate) async fn work(mut receiver: mpsc::Receiver<Job>, metrics: Arc<Mutex<Metrics>>) {
+pub(crate) async fn work(
+    mut receiver: mpsc::Receiver<Job>,
+    metrics: Arc<Mutex<Metrics>>,
+    random: Random,
+) {
+    let mut salt = Salt { random, day: None };
     while let Some(job) = receiver.recv().await {
         let recorded = match job {
-            Job::Click(pending) => record(&pending).await,
+            Job::Click(pending) => record(&pending, &mut salt).await,
             Job::Screen(screen) => screen
                 .ready
                 .db
@@ -126,19 +158,20 @@ pub(crate) async fn work(mut receiver: mpsc::Receiver<Job>, metrics: Arc<Mutex<M
                     screen.at - SCREEN_TOKEN_SECONDS,
                 )
                 .await
-                .map(drop),
+                .map(drop)
+                .map_err(|err| err.to_string()),
         };
         if let Err(err) = recorded {
-            lost(&metrics, Some(&err.to_string())).await;
+            lost(&metrics, Some(&err)).await;
         }
     }
 }
 
 /// Counts a click and, with detailed analytics on, keeps its row: the
-/// device, system and browser read from the user agent, and the place the
-/// GeoIP database gives for the address. All of it happens here, after the
-/// redirect was answered.
-async fn record(pending: &Pending) -> Result<(), DbError> {
+/// device, system and browser read from the user agent, the place the
+/// GeoIP database gives for the address, and the visitor's key of the day.
+/// All of it happens here, after the redirect was answered.
+async fn record(pending: &Pending, salt: &mut Salt) -> Result<(), String> {
     let db = &pending.ready.db;
     db.record_click(&Click {
         link_id: pending.link_id,
@@ -146,7 +179,8 @@ async fn record(pending: &Pending) -> Result<(), DbError> {
         referrer_host: &pending.host,
         bot: pending.bot,
     })
-    .await?;
+    .await
+    .map_err(|err| err.to_string())?;
     let Some(detail) = &pending.detail else {
         return Ok(());
     };
@@ -159,6 +193,9 @@ async fn record(pending: &Pending) -> Result<(), DbError> {
         .map(|(ip, geo)| geo.place(ip))
         .unwrap_or_default();
     let ip = detail.ip.map(|ip| ip.to_string()).unwrap_or_default();
+    let day = pending.at.div_euclid(86_400);
+    let salt = salt.of(db, day, pending.at).await?;
+    let visitor = visitor_key(salt, &ip, &detail.user_agent);
     db.record_visit(&NewVisit {
         link_id: pending.link_id,
         at: pending.at,
@@ -174,9 +211,20 @@ async fn record(pending: &Pending) -> Result<(), DbError> {
         lat_tenths: place.lat_tenths,
         lon_tenths: place.lon_tenths,
         screen_token: detail.screen_token.as_deref(),
+        visitor: &visitor,
     })
     .await
     .map(drop)
+    .map_err(|err| err.to_string())
+}
+
+/// The key one visitor has on one UTC day: the SHA-256, in hex, of the
+/// day's secret, the address and the user agent, a line each (neither
+/// holds a line break). The same visitor has another key the next day, and
+/// once the day's secret is deleted no key of that day can be made again
+/// from an address and a user agent.
+pub(crate) fn visitor_key(salt: &str, ip: &str, user_agent: &str) -> String {
+    hywarp_auth::digest_hex(format!("{salt}\n{ip}\n{user_agent}").as_bytes())
 }
 
 /// Counts a lost click and logs it only now and then, so a flood or a

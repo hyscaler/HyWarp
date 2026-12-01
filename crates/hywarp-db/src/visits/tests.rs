@@ -26,6 +26,7 @@ fn visit(at: i64, ip: &'static str) -> NewVisit<'static> {
         lat_tenths: None,
         lon_tenths: None,
         screen_token: None,
+        visitor: "",
     }
 }
 
@@ -388,6 +389,153 @@ async fn old_clicks_are_deleted_for_good() {
 }
 
 #[tokio::test]
+async fn visitors_are_counted_once_a_day_by_their_key() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = format!("{:?}", db.backend().kind());
+        let keyed = |at, ip, visitor| NewVisit {
+            visitor,
+            ..visit(at, ip)
+        };
+        for kept in [
+            // One key twice in a day: whatever else the rows say, it is
+            // one visitor.
+            keyed(NOW, "203.0.113.5", "k1"),
+            keyed(NOW + 1, "203.0.113.6", "k1"),
+            keyed(NOW + 2, "203.0.113.7", "k2"),
+            // The next day the same person has another key, and the same
+            // key would count again: once a day.
+            keyed(NOW + SECONDS, "203.0.113.5", "k3"),
+            keyed(NOW + SECONDS + 1, "203.0.113.5", "k1"),
+            // A program is no visitor.
+            NewVisit {
+                bot: true,
+                ..keyed(NOW, "198.51.100.1", "k9")
+            },
+            // Rows kept before keys: by address and user agent, per day.
+            visit(NOW + 3, "192.0.2.1"),
+            visit(NOW + 4, "192.0.2.1"),
+            visit(NOW + 5, "192.0.2.2"),
+        ] {
+            keep(db, kept).await;
+        }
+        let both = range(DAY, DAY + 1);
+        assert_eq!(db.visitors(range(DAY, DAY)).await, Ok(4), "{which}");
+        assert_eq!(db.visitors(range(DAY + 1, DAY + 1)).await, Ok(2));
+        assert_eq!(db.visitors(both).await, Ok(6), "{which}");
+        // Blanking the addresses and user agents changes no keyed count;
+        // the rows without a key of one day become one visitor.
+        assert_eq!(
+            db.blank_visit_identifiers_before(i64::MAX).await,
+            Ok(9),
+            "{which}"
+        );
+        assert_eq!(db.visitors(range(DAY, DAY)).await, Ok(3), "{which}");
+        assert_eq!(db.visitors(both).await, Ok(5), "{which}");
+    }
+}
+
+#[tokio::test]
+async fn old_addresses_and_user_agents_are_blanked_and_the_rows_kept() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = format!("{:?}", db.backend().kind());
+        seed(db).await;
+        let all = range(DAY, DAY + 2);
+        let before = db.visits(all, i64::MAX, 100).await.unwrap();
+        let identifiers = || {
+            db.texts_for_tests(
+                "SELECT ip || ' ' || user_agent FROM link_visits ORDER BY clicked_at, id",
+            )
+        };
+        assert_eq!(db.blank_visit_identifiers_before(NOW).await, Ok(0));
+        // Before a time, not at it, on every link: the program's click at
+        // NOW + 3 keeps them.
+        assert_eq!(
+            db.blank_visit_identifiers_before(NOW + 3).await,
+            Ok(5),
+            "{which}"
+        );
+        let blank = " ".to_string();
+        assert_eq!(
+            identifiers().await,
+            [
+                blank.clone(),
+                blank.clone(),
+                blank.clone(),
+                blank.clone(),
+                blank.clone(),
+                "198.51.100.1 curl/8.5.0".to_string(),
+                format!("198.51.100.2 {FIREFOX}"),
+                blank.clone(),
+            ],
+            "{which}"
+        );
+        // Rows already blank are not written again.
+        assert_eq!(db.blank_visit_identifiers_before(NOW + 3).await, Ok(0));
+        assert_eq!(
+            db.blank_visit_identifiers_before(i64::MAX).await,
+            Ok(2),
+            "{which}"
+        );
+        // Everything else of every row stays.
+        assert_eq!(db.visits(all, i64::MAX, 100).await, Ok(before), "{which}");
+        // A row with an address and no user agent is blanked too.
+        keep(
+            db,
+            NewVisit {
+                user_agent: "",
+                ..visit(NOW, "192.0.2.1")
+            },
+        )
+        .await;
+        assert_eq!(db.blank_visit_identifiers_before(i64::MAX).await, Ok(1));
+    }
+}
+
+#[tokio::test]
+async fn a_day_has_one_secret_until_it_is_deleted() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = format!("{:?}", db.backend().kind());
+        assert_eq!(
+            db.visitor_salt(DAY, "first", NOW).await.as_deref(),
+            Ok("first"),
+            "{which}"
+        );
+        // The day keeps the secret it has.
+        assert_eq!(
+            db.visitor_salt(DAY, "second", NOW).await.as_deref(),
+            Ok("first")
+        );
+        assert_eq!(
+            db.visitor_salt(DAY + 1, "second", NOW).await.as_deref(),
+            Ok("second")
+        );
+        // Two servers asking at once get one secret.
+        let (a, b) = tokio::join!(
+            db.visitor_salt(DAY + 2, "a", NOW),
+            db.visitor_salt(DAY + 2, "b", NOW)
+        );
+        assert_eq!(a, b, "{which}");
+        // The days before a day go; that day and later stay.
+        assert_eq!(db.delete_visitor_salts_before(DAY).await, Ok(0));
+        assert_eq!(db.delete_visitor_salts_before(DAY + 1).await, Ok(1));
+        assert_eq!(
+            db.visitor_salt(DAY + 1, "third", NOW).await.as_deref(),
+            Ok("second")
+        );
+        // A deleted day's secret is never made again from the old one.
+        assert_eq!(
+            db.visitor_salt(DAY, "fourth", NOW).await.as_deref(),
+            Ok("fourth"),
+            "{which}"
+        );
+        assert_eq!(db.delete_visitor_salts_before(DAY + 9).await, Ok(3));
+    }
+}
+
+#[tokio::test]
 async fn one_visitor_is_erased_by_address() {
     for t in testkit::all().await {
         let db = &t.db;
@@ -477,6 +625,9 @@ async fn every_method_reports_failure() {
     failed(db.record_visit(&visit(NOW, "")).await.map(drop));
     failed(db.set_visit_screen("a", 1, 1, 0).await.map(drop));
     failed(db.delete_visits_before(NOW).await.map(drop));
+    failed(db.blank_visit_identifiers_before(NOW).await.map(drop));
+    failed(db.visitor_salt(DAY, "a", NOW).await.map(drop));
+    failed(db.delete_visitor_salts_before(DAY).await.map(drop));
     failed(db.delete_visits_from("a", "b").await.map(drop));
     failed(db.visitors(all).await.map(drop));
     failed(db.visit_shares(Dimension::Device, all, 1).await.map(drop));

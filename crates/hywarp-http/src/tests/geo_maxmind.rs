@@ -281,6 +281,15 @@ async fn geolite2_is_fetched_through_one_redirect_and_kept_current() {
         "Bhubaneswar"
     );
     assert_eq!(current.attribution(), Some("maxmind"));
+    // The country lookup before the brief page reads GeoLite2 as DB-IP's.
+    assert_eq!(current.country("203.0.113.5".parse().unwrap()), "IN");
+    assert_eq!(current.country("198.51.100.7".parse().unwrap()), "DE");
+    assert!(crate::screen_allowed_from(
+        &current.country("203.0.113.5".parse().unwrap())
+    ));
+    assert!(!crate::screen_allowed_from(
+        &current.country("198.51.100.7".parse().unwrap())
+    ));
     let archive_sum = sha256(&served.lock().unwrap().archive);
     assert_eq!(
         std::fs::read_to_string(dir.join("GeoLite2-City.sha256")).unwrap(),

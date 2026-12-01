@@ -672,7 +672,10 @@ async fn the_brief_page_links_to_the_privacy_policy() {
         ),
         (None, None),
     ] {
-        let mut env = vec![("ANALYTICS_DETAILED", "true")];
+        let mut env = vec![
+            ("ANALYTICS_DETAILED", "true"),
+            ("ANALYTICS_SCREEN", "everywhere"),
+        ];
         env.extend(privacy.map(|url| ("PRIVACY_URL", url)));
         let world = World::with_env(&env).await;
         let (mut ada, _) = world.signed_in("ada@example.com", Role::Member).await;

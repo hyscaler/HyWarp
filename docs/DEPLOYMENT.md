@@ -155,6 +155,7 @@ The server these start is the same one `service start` runs, so `hywarp service 
 - Metrics: set `METRICS_TOKEN` in `.env` and scrape `/metrics` with `Authorization: Bearer <token>` (docs/API.md)
 - Limits: `LINK_CREATE_PER_HOUR` (default 120) caps the links one user may create per hour; more answers `429` with `Retry-After`
 - Detailed analytics: see [Detailed analytics](#detailed-analytics-optional) below
+- Audit log: events are deleted after `AUDIT_RETENTION_DAYS` (default 365, 30 to 3650) and their client address is cleared after `AUDIT_IP_RETENTION_DAYS` (default 90), by the hourly sweep ([ADR 0028](adr/0028-audit-retention.md)). An organization's activity page reads the same events, so it loses them at the same time
 - `./hywarp admin reset-password <email>` resets a password and ends that account's sessions
 
 ## CAPTCHA (optional)
@@ -200,33 +201,42 @@ By default HyWarp counts clicks per link, day and referring site and keeps nothi
 ```
 ANALYTICS_DETAILED=true
 ANALYTICS_RETENTION_DAYS=90                 # 1 to 3650
+ANALYTICS_IDENTIFIER_DAYS=30                # 1 to the retention
+ANALYTICS_SCREEN=outside-europe             # or everywhere, or never
+ANALYTICS_HONOUR_GPC=true                   # Sec-GPC: 1 and DNT: 1 keep no row
 GEOIP_DOWNLOAD=true                         # the default; false makes no outbound call
 GEOIP_DATABASE=                             # optional: a file of your own instead
 MAXMIND_ACCOUNT_ID=                         # optional: MaxMind's GeoLite2 City instead of DB-IP's
 MAXMIND_LICENSE_KEY=                        # with the account ID; a secret
 ```
 
-**Read this before turning it on.** Each click then stores the visitor's full IP address and user agent, with the device, screen size, referring site and, with a GeoIP database, country and city. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
+**Read this before turning it on.** Each click then stores the visitor's full IP address and user agent for a while, with the device, referring site, country and city and, for visitors outside Europe, the screen size. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
 
 - a privacy notice that says what is collected by its short links, why, and for how long. HyWarp can publish it from its own folder and link to it from the brief page and the sign-up form: see [Your own pages](#your-own-pages)
 - a retention period it can defend. 90 days is a default, not advice; shorter is easier to justify
 - a way to answer a request to erase one person's data (below)
 
+[Running it under the GDPR](#running-it-under-the-gdpr) below says what the settings do for that and what is left to you.
+
 Who sees what:
 
 - Every member of a link's workspace, viewers included, sees its counts and breakdowns (devices, systems, browsers, screen sizes, countries, cities and their positions on a map) and its single clicks: time, device, system, browser, referring site, bot flag, screen size, country and city. They can export the clicks as CSV
 - Nobody sees a visitor's address or user agent through HyWarp: not members, not Owners, not site admins. No page, API answer or export holds them
-- The addresses and user agents are still stored, to count unique visitors, and whoever runs the installation can read them in the database. That is why the privacy notice is still needed
+- The addresses and user agents are still stored for `ANALYTICS_IDENTIFIER_DAYS`, and whoever runs the installation can read them in the database. That is why the privacy notice is still needed
 
 What changes for visitors:
 
-- A browser gets a brief page before the redirect, which reports its screen size and goes on. It adds one request to every click. Crawlers, link previews, scripts and command line clients keep the plain `302`
+- A browser located outside the EEA, the UK and Switzerland gets a brief page before the redirect, which reports its screen size and goes on. It adds one request to the click. Everyone else, and crawlers, link previews, scripts and command line clients, keep the plain `302`
+- A browser that sends `Sec-GPC: 1` or `DNT: 1` is counted and nothing more: no row, no page
 - The destination sees the short link host as the referrer, no longer the site the visitor came from
 
 Settings:
 
 - `BEHIND_PROXY` must be right first. Behind a proxy without `BEHIND_PROXY=true`, every click stores the proxy's address
 - `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted for good, every hour. The daily counts stay, so totals and charts survive. The sweep also runs with `ANALYTICS_DETAILED` off, so turning it off lets the kept rows run out; `ANALYTICS_RETENTION_DAYS=1` removes them within a day
+- `ANALYTICS_IDENTIFIER_DAYS` (default 30, at most the retention): the address and user agent of a click row older than this are blanked, every hour, and the row is kept. Breakdowns and the clicks list do not change. Unique visitors are counted once a day by a key made of a secret of that day, the address and the user agent; the secret is deleted after two days, so a blanked row cannot be tied to an address again. A visitor on three days counts three times
+- `ANALYTICS_SCREEN`: `outside-europe` (the default) shows the brief page only to browsers the GeoIP database places in a known country outside the EU, Iceland, Liechtenstein, Norway, the United Kingdom and Switzerland; an unknown place, and every click while no GeoIP database is in place, counts as Europe. `everywhere` shows it to every browser: reading the screen size runs a script on the visitor's device, which in Europe needs the visitor's consent, so choose it only if you collect that consent yourself. `never` turns the page off
+- `ANALYTICS_HONOUR_GPC` (default `true`): a request with `Sec-GPC: 1` (Global Privacy Control) or `DNT: 1` is counted in the daily counts only. Totals and the chart include such clicks; breakdowns and visitors do not
 - Country and city come from [DB-IP's IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite) database, which the server downloads itself into `data/geoip/` and refreshes: it looks once a day whether this month's file is out (DB-IP publishes on the first days of each month) and fetches it once. The download runs in the background, so the server starts and redirects without it; until the first file is in place, a few minutes after the first start, no place is kept and the analytics page says so. A failed or corrupt download is logged and the previous file stays in use. The file is about 60 MB to download and 130 MB on disk and in memory. It needs outbound HTTPS to `download.db-ip.com`
 - DB-IP Lite is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the analytics page links to db-ip.com under its places, as the licence asks. Keep that link if you change the page
 - With `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` set (both or neither), the server downloads [MaxMind's GeoLite2 City](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) instead, into the same folder, with the same checks. See [MaxMind GeoLite2](#maxmind-geolite2) below
@@ -270,6 +280,32 @@ To erase a person's click rows on request before they age out, ask them for the 
 ```
 
 It accepts IPv4 and IPv6 in any usual spelling, deletes every click row with that address on every link (an IPv4 address also as an IPv6 socket writes it, `::ffff:203.0.113.5`), prints how many rows went, and writes a `visitor.erased` audit event with the count and not the address. The daily counts stay, as with retention. Behind a proxy without `BEHIND_PROXY=true` the rows hold the proxy's address, so this finds nothing
+
+Rows older than `ANALYTICS_IDENTIFIER_DAYS` have no address any more, so they are not found. They also hold no user agent, and their visitor key cannot be made again once its day's secret is gone, so nothing in them ties them to the person asking. Tell them so: rows of the last `ANALYTICS_IDENTIFIER_DAYS` days were erased, and older clicks keep no address or other identifier of theirs. A click sent with `Sec-GPC: 1` or `DNT: 1` left no row at all
+
+### Running it under the GDPR
+
+The settings below are what HyWarp does to keep detailed analytics within the GDPR and the ePrivacy Directive. `./hywarp config check` prints them in a `Privacy:` block you can copy into your policy.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `ANALYTICS_SCREEN` | `outside-europe` | Reads the screen size, with a script, only from browsers placed outside the EEA, the UK and Switzerland. Reading from a device needs consent there (ePrivacy Directive, Art. 5(3)), and HyWarp asks for none. The place comes from the GeoIP database on the server; no address is sent anywhere |
+| `ANALYTICS_HONOUR_GPC` | `true` | Honours Global Privacy Control and Do Not Track: such a click is counted and keeps no row |
+| `ANALYTICS_IDENTIFIER_DAYS` | 30 | Blanks the address and user agent of a click row after this many days |
+| `ANALYTICS_RETENTION_DAYS` | 90 | Deletes click rows after this many days |
+| `AUDIT_IP_RETENTION_DAYS` | 90 | Clears the address of an audit event after this many days |
+| `AUDIT_RETENTION_DAYS` | 365 | Deletes audit events after this many days; organization activity loses them too |
+
+What the server never does: set a cookie or any other identifier in a visitor's browser, send a visitor's address to anyone, or show an address or user agent to any user.
+
+What you still have to do yourself:
+
+- **A privacy policy** that names you as the controller and says what is collected by your short links and your accounts, why, on which legal basis, for how long (the table above), who receives it (DB-IP receives nothing about visitors; your CAPTCHA provider and SMTP server might), and how to reach you. Publish it from `public/` and set `PRIVACY_URL` so the brief page, the sign-up form and the dashboard link to it
+- **A legitimate interests assessment**, if you rely on legitimate interests (Art. 6(1)(f)) for click analytics: what you need the data for, why less would not do, and why it does not override the visitors' interests. The defaults above are written to make that balance easier, not to replace it
+- **A record of processing activities** (Art. 30): the short link analytics, the accounts and the audit log, each with its purpose, categories of data, recipients and the periods above
+- **Answering requests**: access, erasure and objection from visitors and users, within a month. For a visitor's clicks use `admin erase-visitor` (above); for an account, the Users page
+- **A data processing agreement** with your hosting provider, and with anyone else who handles the data for you
+- **`ANALYTICS_SCREEN=everywhere`** only with a consent mechanism of your own in front of your links; HyWarp provides none
 
 ## Your own pages
 

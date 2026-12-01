@@ -63,7 +63,7 @@ mod users;
 
 pub use brief::{SCREEN_REPORT_MAX, SCREEN_SIDE_MAX, SCREEN_TOKEN_LEN, parse_screen_report};
 pub use error::ApiError;
-pub use geo::{Geo, GeoIp, Place};
+pub use geo::{Geo, GeoIp, Place, SCREEN_CONSENT_COUNTRIES, screen_allowed_from};
 pub use geo_archive::{GEOLITE2_CITY, geolite2_city_from_tar};
 pub use geo_update::{GeoipUpdates, update_geoip};
 use limiter::Limiter;
@@ -218,7 +218,7 @@ impl App {
                 setup_limiter: Mutex::new(Limiter::default()),
                 link_limiter: Mutex::new(Limiter::new(3600)),
                 screen_limiter: Mutex::new(Limiter::new(brief::SCREEN_WINDOW)),
-                clicks: click_queue::Clicks::new(metrics.clone()),
+                clicks: click_queue::Clicks::new(metrics.clone(), runtime.random.clone()),
                 metrics,
                 blocklist: RwLock::new(None),
                 public: RwLock::new(None),
@@ -324,18 +324,46 @@ impl App {
     }
 
     /// Deletes the click rows of detailed analytics that are older than
-    /// `ANALYTICS_RETENTION_DAYS` (ADR 0022); the binary calls this
-    /// periodically. It runs with detailed analytics off too, so rows kept
-    /// before they were turned off still reach their end.
-    pub async fn sweep_visits(&self) -> Result<u64, ApiError> {
+    /// `ANALYTICS_RETENTION_DAYS`, blanks the address and user agent of
+    /// those older than `ANALYTICS_IDENTIFIER_DAYS`, and deletes the
+    /// secrets of visitor keys once the day after theirs is over (ADR
+    /// 0022); how many rows were deleted and how many blanked. The binary
+    /// calls this periodically. It runs with detailed analytics off too, so
+    /// rows kept before they were turned off still reach their end.
+    pub async fn sweep_visits(&self) -> Result<(u64, u64), ApiError> {
         let ready = self.ready_state().await?;
-        let kept = i64::from(ready.config.analytics.retention_days) * 86_400;
-        ready
-            .db
-            .delete_visits_before(self.now() - kept)
-            .await
-            .map_err(ApiError::from)
+        let (db, now) = (&ready.db, self.now());
+        let analytics = &ready.config.analytics;
+        let deleted = db
+            .delete_visits_before(now - days(analytics.retention_days))
+            .await?;
+        let blanked = db
+            .blank_visit_identifiers_before(now - days(analytics.identifier_days))
+            .await?;
+        db.delete_visitor_salts_before(now.div_euclid(86_400) - 1)
+            .await?;
+        Ok((deleted, blanked))
     }
+
+    /// Deletes the audit events older than `AUDIT_RETENTION_DAYS` and clears
+    /// the address of those older than `AUDIT_IP_RETENTION_DAYS`
+    /// (docs/adr/0028-audit-retention.md); how many were deleted and how
+    /// many cleared. The binary calls this periodically.
+    pub async fn sweep_audit(&self) -> Result<(u64, u64), ApiError> {
+        let ready = self.ready_state().await?;
+        let (db, now) = (&ready.db, self.now());
+        let audit = &ready.config.audit;
+        let deleted = db
+            .delete_events_before(now - days(audit.retention_days))
+            .await?;
+        let cleared = db.clear_event_ips_before(now - days(audit.ip_days)).await?;
+        Ok((deleted, cleared))
+    }
+}
+
+/// `n` days in seconds.
+fn days(n: u32) -> i64 {
+    i64::from(n) * 86_400
 }
 
 /// The client address: the last `X-Forwarded-For` hop behind a proxy, the
