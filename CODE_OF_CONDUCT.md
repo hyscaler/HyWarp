@@ -27,7 +27,7 @@ This Code of Conduct applies in the project's repositories, issue trackers and o
 
 ## Enforcement
 
-Instances of abusive, harassing or otherwise unacceptable behavior may be reported to the maintainers at `conduct@example.com` (a placeholder until the project sets its own address). All complaints will be reviewed and investigated promptly and fairly. Maintainers are obligated to respect the privacy and security of the reporter of any incident.
+Instances of abusive, harassing or otherwise unacceptable behavior may be reported to the maintainers at `conduct@hywarp.com`. All complaints will be reviewed and investigated promptly and fairly. Maintainers are obligated to respect the privacy and security of the reporter of any incident.
 
 ## Attribution
 

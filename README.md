@@ -35,7 +35,7 @@ Expand-Archive hywarp_0.1.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
 cd $env:LOCALAPPDATA\hywarp; .\hywarp.exe service start
 ```
 
-To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on Linux, `sudo ./install-launchd.sh` on macOS, and `install-task.ps1` from an elevated PowerShell on Windows. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers each system, upgrades and running behind a reverse proxy.
+To start it at boot, each archive has a script: `sudo ./install-systemd.sh` on Linux (or `./install-cron.sh` without root), `sudo ./install-launchd.sh` on macOS, and `install-task.ps1` from an elevated PowerShell on Windows. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers each system, upgrades and running behind a reverse proxy.
 
 ## Planned
 

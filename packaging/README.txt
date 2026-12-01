@@ -55,6 +55,8 @@ the server itself, in the foreground, as the user that owns this folder.
 
   Linux (systemd):  sudo ./install-systemd.sh
                     logs: journalctl -u hywarp
+  Linux (cron, no root): ./install-cron.sh
+                    logs: ./hywarp service log
   macOS (launchd):  sudo ./install-launchd.sh
                     logs: ./hywarp service log
   Windows (Task Scheduler), from an elevated PowerShell in this folder:

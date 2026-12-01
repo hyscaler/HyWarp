@@ -2,6 +2,11 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: Start at boot without root
+
+- `install-cron.sh` in the Linux archive adds an `@reboot` line for the installation folder to its owner's crontab and starts the server, for servers where root is not at hand for `install-systemd.sh`. It keeps the other lines of the crontab, can be run again safely, and `--uninstall` removes the line
+- The code of conduct names `conduct@hywarp.com`
+
 ## 2026-11-30: Detailed analytics, as an opt-in
 
 - [ADR 0022](docs/adr/0022-detailed-analytics.md) amends [ADR 0013](docs/adr/0013-click-statistics.md): with `ANALYTICS_DETAILED=true` each click keeps a row (address, user agent, device, system, browser, referrer host, screen size, and country and city from an optional MMDB file), deleted after `ANALYTICS_RETENTION_DAYS` (90). Off by default, and then nothing changed
