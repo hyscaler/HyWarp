@@ -308,8 +308,8 @@ export interface LinkAnalyticsDetail {
   location: boolean
   /** Whether the installation downloads its GeoIP database and it is not in place yet. */
   location_pending: boolean
-  /** `db-ip` when the places come from DB-IP's database, whose licence asks for a link to it. */
-  location_attribution: 'db-ip' | null
+  /** Whose database the places come from, when its licence asks for a credit: `db-ip` (a link to db-ip.com) or `maxmind` (GeoLite's attribution line). */
+  location_attribution: 'db-ip' | 'maxmind' | null
   /** Different pairs of address and user agent. */
   visitors: number
   devices: ClickShare[]

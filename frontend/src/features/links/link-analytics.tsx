@@ -224,6 +224,20 @@ export function LinkAnalytics({ id }: { id: number }) {
                   </a>
                 </p>
               )}
+              {detail.location_attribution === 'maxmind' && (
+                <p className='text-xs text-muted-foreground'>
+                  This product includes GeoLite Data created by MaxMind,
+                  available from{' '}
+                  <a
+                    href='https://www.maxmind.com'
+                    className='underline underline-offset-4'
+                    rel='noreferrer'
+                  >
+                    https://www.maxmind.com
+                  </a>
+                  .
+                </p>
+              )}
             </Part>
           )}
 
