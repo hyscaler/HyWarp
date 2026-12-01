@@ -39,3 +39,13 @@ Buttons are also at least 44 px tall (icon buttons 44 px wide) when the pointer 
 - The mark (`frontend/src/assets/logo.tsx`) is a tile in `--primary` with the letter in `--primary-foreground`, the pair the primary button uses. The favicons are separate files, so they carry the same colours as sRGB values: `#8d5321` and `#fafaf9` for light browser chrome, `#dfa360` and `#1c1917` for dark
 - The sample QR code in the product picture is black on white in both themes, as a printed code is
 - No web font, image or script comes from another host; the pictures are SVG and CSS in the code
+
+## Amendment, 2026-12-01: list pages, dashboard and wizard
+
+A design pass on the signed-in pages, at the owner's request ("not buttony", "ultra modern", a dashboard "with stats, recent links").
+
+- **One list pattern** (`frontend/src/components/list/`): a toolbar with a search that runs as you type (300 ms after the last key, no Search button), compact filters, the page's one primary action and a "More actions" menu for the rest; a table with one frame, a muted header and hairlines between rows; actions of a row in its menu; times as "3 hours ago" with the exact time on hover and keyboard focus; a quiet pager that says which rows show. Below the `md` breakpoint each row becomes a stacked card, its first cell on top with the row's menu beside it and each other cell under its label, so no list scrolls sideways on a phone. The cells keep explicit table roles, so screen readers still read a table
+- Lists the server sends whole (API tokens, blocked hosts, takedowns) are searched in the browser. Users, the audit log, invitations and activity have no search: their APIs take none
+- **The short link motif.** A short link is written the way the home page draws it, the host muted and the slug in `--primary`
+- **Dark stone panels** (the `dark` class and the bronze light of `warp.tsx`, as in the 2026-11-30 amendment) open the dashboard, carry the link wizard's preview and the page after creating a link. The same contrast pairs apply; no token was added
+- The headline change on the dashboard ("24% more than the 30 days before") is text with an arrow icon, never colour alone

@@ -1,4 +1,5 @@
 import { percent } from '@/lib/analytics'
+import { cn } from '@/lib/utils'
 
 type Item = { key: string; label: string; clicks: number }
 
@@ -8,6 +9,9 @@ type Props = {
   items: Item[]
   /** What to say when there are none. */
   empty?: string
+  /** Without a frame of its own, inside a panel that has one. */
+  bare?: boolean
+  className?: string
 }
 
 /**
@@ -18,11 +22,15 @@ export function AnalyticsBreakdown({
   title,
   items,
   empty = 'No click by a person in this range.',
+  bare = false,
+  className,
 }: Props) {
   const whole = items.reduce((sum, item) => sum + item.clicks, 0)
   return (
-    <section className='rounded-lg border bg-card p-4'>
-      <h2 className='font-semibold'>{title}</h2>
+    <section
+      className={cn(!bare && 'rounded-xl border bg-card p-4 sm:p-5', className)}
+    >
+      <h3 className='text-sm font-semibold'>{title}</h3>
       {items.length === 0 ? (
         <p className='mt-2 text-sm text-muted-foreground'>{empty}</p>
       ) : (

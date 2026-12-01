@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Download, Plus, Search, Tags, Upload } from 'lucide-react'
+import { Download, Plus, Tags, Upload } from 'lucide-react'
 import { linksApi } from '@/api/links'
 import type { ShortLink } from '@/api/types'
 import { canChangeAnyLink, canCreateLinks } from '@/lib/permissions'
+import { workspaceName } from '@/lib/workspaces'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { useLinks } from '@/hooks/use-links'
 import { useTags } from '@/hooks/use-tags'
 import { useLinkedWorkspace, useWorkspace } from '@/hooks/use-workspace'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import {
   Select,
   SelectContent,
@@ -18,6 +20,8 @@ import {
 } from '@/components/ui/select'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/layout/page-header'
+import { ListToolbar, SearchField } from '@/components/list/list-toolbar'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { DeletedLinks } from './components/deleted-links'
 import { LinkDeleteDialog } from './components/link-delete-dialog'
@@ -66,117 +70,124 @@ export function Links() {
   const tagNames = new Set((tags.data?.items ?? []).map((t) => t.name))
   if (tag) tagNames.add(tag)
   const [query, setQuery] = useState(q)
+  const settled = useDebouncedValue(query).trim()
+  // The search runs once typing pauses, and lands in the address so the
+  // way back finds it again.
+  useEffect(() => {
+    if (settled !== q) {
+      navigate({
+        search: (prev) => ({
+          ...prev,
+          q: settled || undefined,
+          page: undefined,
+        }),
+        replace: true,
+      })
+    }
+  }, [settled, q, navigate])
   const [dialog, setDialog] = useState<DialogState>(null)
   const close = () => setDialog(null)
 
   if (linked === 'missing') return <NotFoundError />
 
+  const creates = workspace !== null && canCreateLinks(workspace.role)
+  const newLink = creates && (
+    <Button asChild>
+      <Link to='/links/new'>
+        <Plus aria-hidden='true' /> New link
+      </Link>
+    </Button>
+  )
+
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-2'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Links</h1>
-            <p className='text-muted-foreground'>
-              Short links that redirect to any address. Changes apply at once.
-            </p>
-          </div>
-          <div className='flex flex-wrap items-center gap-2'>
-            {workspace && (
-              <Button asChild variant='outline'>
-                <a href={linksApi.exportUrl(workspace.id)} download>
-                  <Download /> Export
-                </a>
-              </Button>
-            )}
-            {workspace && canCreateLinks(workspace.role) && (
-              <Button
-                variant='outline'
-                onClick={() => setDialog({ kind: 'import' })}
-              >
-                <Upload /> Import
-              </Button>
-            )}
-            {workspace && canChangeAnyLink(workspace.role) && (
-              <Button
-                variant='outline'
-                onClick={() => setDialog({ kind: 'tags' })}
-              >
-                <Tags /> Tags
-              </Button>
-            )}
-            {workspace && canCreateLinks(workspace.role) && (
-              <Button asChild>
-                <Link to='/links/new'>
-                  <Plus /> New link
-                </Link>
-              </Button>
-            )}
-          </div>
-        </div>
+      <Main className='flex flex-1 flex-col gap-5 sm:gap-6'>
+        <PageHeader
+          title='Links'
+          description={
+            workspace
+              ? `Short links in ${workspaceName(workspace)}. A change applies to the next click.`
+              : 'Short links that redirect to any address.'
+          }
+        />
         {workspaces.isError && (
-          <p className='text-sm'>Your workspaces could not be loaded.</p>
+          <p role='alert' className='text-sm'>
+            Your workspaces could not be loaded. Reload the page to try again.
+          </p>
         )}
         {workspace && (
           <>
-            <div className='flex flex-wrap items-center gap-2'>
-              <form
-                className='flex w-full max-w-md gap-2'
-                role='search'
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  navigate({
-                    search: (prev) => ({
-                      ...prev,
-                      q: query.trim() || undefined,
-                      page: undefined,
-                    }),
-                  })
-                }}
-              >
-                <Input
-                  type='search'
-                  placeholder='Search slugs, destinations and titles'
-                  aria-label='Search links'
+            <ListToolbar
+              search={
+                <SearchField
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={setQuery}
+                  label='Search links'
+                  placeholder='Search slugs, destinations and titles'
                 />
-                <Button type='submit' variant='outline'>
-                  <Search /> Search
-                </Button>
-              </form>
-              <Select
-                value={tag || ANY_TAG}
-                onValueChange={(next) =>
-                  navigate({
-                    search: (prev) => ({
-                      ...prev,
-                      tag: next === ANY_TAG ? undefined : next,
-                      page: undefined,
-                    }),
-                  })
-                }
-              >
-                <SelectTrigger className='w-48' aria-label='Filter by tag'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ANY_TAG}>All tags</SelectItem>
-                  {[...tagNames].map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+              }
+              filters={
+                <Select
+                  value={tag || ANY_TAG}
+                  onValueChange={(next) =>
+                    navigate({
+                      search: (prev) => ({
+                        ...prev,
+                        tag: next === ANY_TAG ? undefined : next,
+                        page: undefined,
+                      }),
+                    })
+                  }
+                >
+                  <SelectTrigger
+                    className='w-40 pointer-coarse:min-h-11'
+                    aria-label='Filter by tag'
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ANY_TAG}>All tags</SelectItem>
+                    {[...tagNames].map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              }
+              primary={newLink}
+              more={
+                <>
+                  <DropdownMenuItem asChild>
+                    <a href={linksApi.exportUrl(workspace.id)} download>
+                      <Download aria-hidden='true' /> Export as CSV
+                    </a>
+                  </DropdownMenuItem>
+                  {creates && (
+                    <DropdownMenuItem
+                      onClick={() => setDialog({ kind: 'import' })}
+                    >
+                      <Upload aria-hidden='true' /> Import from CSV
+                    </DropdownMenuItem>
+                  )}
+                  {canChangeAnyLink(workspace.role) && (
+                    <DropdownMenuItem
+                      onClick={() => setDialog({ kind: 'tags' })}
+                    >
+                      <Tags aria-hidden='true' /> Manage tags
+                    </DropdownMenuItem>
+                  )}
+                </>
+              }
+            />
             <LinksTable
               page={links.data}
               role={workspace.role}
               searching={q !== '' || tag !== ''}
               isPending={links.isPending}
               isError={links.isError}
+              emptyAction={newLink}
               onPageChange={(next) =>
                 navigate({ search: (prev) => ({ ...prev, page: next }) })
               }

@@ -36,6 +36,7 @@ mod brief;
 pub mod captcha;
 mod click_queue;
 pub mod cookies;
+mod dashboard;
 mod email;
 mod error;
 mod geo;
@@ -46,6 +47,7 @@ mod metrics;
 mod organization_tokens;
 mod organizations;
 mod outbound;
+mod phone;
 mod qr;
 mod setup;
 mod sso;
@@ -755,6 +757,7 @@ pub fn router(app: App) -> Router {
             get(links::list).post(links::create),
         )
         .route("/workspaces/{id}/links/deleted", get(links::deleted))
+        .route("/workspaces/{id}/summary", get(dashboard::summary))
         // The one route that takes more than small JSON: a CSV file.
         .route(
             "/workspaces/{id}/links.csv",

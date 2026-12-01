@@ -2,13 +2,12 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { getRouteApi } from '@tanstack/react-router'
-import { Copy, Plus } from 'lucide-react'
+import { Copy, MoreHorizontal, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { hasStatus } from '@/api/errors'
 import type { Invitation, Workspace, WorkspaceRole } from '@/api/types'
 import { sendStatusLabel } from '@/lib/activity'
 import { applyFieldErrors } from '@/lib/form-errors'
-import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { grantableRoles } from '@/lib/permissions'
 import { type InviteValues, inviteSchema } from '@/lib/validation'
@@ -18,6 +17,7 @@ import {
   useResendInvitation,
   useRevokeInvitation,
 } from '@/hooks/use-organizations'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,6 +28,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
   Form,
   FormControl,
   FormField,
@@ -36,20 +43,23 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 import { Pager } from '../components/pager'
 import { WorkspaceRoleSelect } from './role-select'
 
 const route = getRouteApi('/_authenticated/organization/')
 const PER_PAGE = 20
+const COLUMNS = 5
 
 /** An invitation whose link the server handed over instead of emailing it. */
 type Handed = { email: string; link: string }
@@ -235,65 +245,60 @@ export function InvitationsTab({ organization }: { organization: Workspace }) {
 
   let note: string | null = null
   if (invitations.isPending) note = 'Loading invitations...'
-  else if (invitations.isError) note = 'The invitations could not be loaded.'
-  else if (items.length === 0) {
+  else if (invitations.isError) {
+    note = 'The invitations could not be loaded. Reload the page to try again.'
+  } else if (items.length === 0) {
     note = 'No open invitations. Invite someone to add them as a member.'
   }
 
   return (
     <section
-      className='flex flex-col gap-3'
+      className='flex flex-col gap-4'
       aria-labelledby='invitations-heading'
     >
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 id='invitations-heading' className='text-lg font-semibold'>
-          Open invitations
-        </h2>
+      <div className='flex flex-wrap items-end justify-between gap-3'>
+        <div className='max-w-2xl'>
+          <h2 id='invitations-heading' className='text-base font-semibold'>
+            Open invitations
+          </h2>
+          <p className='text-sm text-muted-foreground'>
+            Each works for 7 days and only for the email it was sent to. Send
+            one again for a new link and 7 more days.
+          </p>
+        </div>
         <Button onClick={() => setInviting(true)}>
           <Plus aria-hidden='true' /> Invite
         </Button>
       </div>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Last sent</TableHead>
-              <TableHead>Expires</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {note && (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className='h-16 text-center text-muted-foreground'
-                >
-                  {note}
-                </TableCell>
-              </TableRow>
-            )}
-            {items.map((invitation) => {
-              const mine = grantableRoles(role).includes(invitation.role)
-              const byLink = invitation.send_status === 'link'
-              return (
-                <TableRow key={invitation.id}>
-                  <TableCell className='font-medium'>
-                    {invitation.email}
-                  </TableCell>
-                  <TableCell className='capitalize'>
-                    {invitation.role}
-                  </TableCell>
-                  <TableCell>
-                    <span className='text-nowrap'>
-                      {formatTimestamp(
-                        invitation.sent_at ?? invitation.created_at
-                      )}
-                    </span>
+      <ListTable caption={`Open invitations to ${organization.name}`}>
+        <ListHeader>
+          <ListHead>Invited</ListHead>
+          <ListHead>Role</ListHead>
+          <ListHead>Last sent</ListHead>
+          <ListHead>Expires</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>
+          {note && <ListMessage columns={COLUMNS}>{note}</ListMessage>}
+          {items.map((invitation) => {
+            const mine = grantableRoles(role).includes(invitation.role)
+            const byLink = invitation.send_status === 'link'
+            const expired = invitation.expires_at <= now
+            return (
+              <ListRow key={invitation.id}>
+                <ListCell kind='primary' className='font-medium wrap-anywhere'>
+                  {invitation.email}
+                </ListCell>
+                <ListCell label='Role' className='capitalize'>
+                  {invitation.role}
+                </ListCell>
+                <ListCell label='Last sent'>
+                  <div>
+                    <RelativeTime
+                      seconds={invitation.sent_at ?? invitation.created_at}
+                    />
                     <span
                       className={
                         invitation.send_status === 'failed'
@@ -305,53 +310,57 @@ export function InvitationsTab({ organization }: { organization: Workspace }) {
                       {invitation.send_status === 'failed' &&
                         ': the mail server refused it or could not be reached'}
                     </span>
-                  </TableCell>
-                  <TableCell className='text-nowrap'>
-                    {formatTimestamp(invitation.expires_at)}
-                    {invitation.expires_at <= now && (
-                      <span className='ms-1 text-xs text-muted-foreground'>
-                        (expired)
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className='sticky-end space-x-2 text-end text-nowrap'>
-                    {mine && (
-                      <>
+                  </div>
+                </ListCell>
+                <ListCell label='Expires'>
+                  {expired ? (
+                    <Badge variant='outline'>Expired</Badge>
+                  ) : (
+                    <RelativeTime seconds={invitation.expires_at} />
+                  )}
+                </ListCell>
+                <ListCell kind='actions'>
+                  {mine && (
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
                         <Button
-                          variant='outline'
-                          size='sm'
+                          variant='ghost'
+                          size='icon'
+                          className='size-8 pointer-coarse:size-11'
+                        >
+                          <MoreHorizontal aria-hidden='true' />
+                          <span className='sr-only'>
+                            Actions for the invitation of {invitation.email}
+                          </span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end'>
+                        <DropdownMenuItem
                           disabled={resend.isPending}
                           onClick={() => sendAgain(invitation)}
                         >
-                          {byLink ? 'New link' : 'Resend'}
-                          <span className='sr-only'>
-                            {' '}
-                            for {invitation.email}
-                          </span>
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
+                          {byLink ? 'Make a new link' : 'Send again'}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant='destructive'
                           onClick={() => setRevoking(invitation)}
                         >
                           Revoke
-                          <span className='sr-only'>
-                            {' '}
-                            the invitation of {invitation.email}
-                          </span>
-                        </Button>
-                      </>
-                    )}
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </ListCell>
+              </ListRow>
+            )
+          })}
+        </ListBody>
+      </ListTable>
       {invitations.data && (
         <Pager
           label='Invitations'
+          noun={['open invitation', 'open invitations']}
           page={page}
           total={invitations.data.total}
           perPage={invitations.data.per_page}

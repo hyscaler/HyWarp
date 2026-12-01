@@ -34,3 +34,13 @@ Some links only make sense on a phone or tablet: an app store page, a deep link 
 - **Over plain HTTP there is no client hint**, so only the `User-Agent` is read. Its phone markers are stable, including in Chrome's reduced agent, which still says `Android` and `Mobile`
 - A new phone browser whose agent matches none of the markers and sends no hint would see the QR page until a marker is added: a visible failure, on the side of not leaking the destination
 - The redirect stays one query: the lookup that finds the target also returns the flag
+
+## Amendment, 2026-12-01: a centred page with a Copy button
+
+The owner asked for the QR code centred and the address copyable.
+
+- The card sits in the middle of the window, across and, on a window taller than the card, down. The code and the address are centred in it, under the HyWarp mark (the shapes of `frontend/src/assets/logo.tsx`, inline, hidden from screen readers), light or dark as the visitor's system is set
+- The address is selectable text, selected whole with one click, beside a Copy button that copies it and says "Copied" for two seconds. A status line announces "Address copied" to screen readers, or that copying is not allowed
+- The page now has one script, a constant in `crates/hywarp-http/src/phone.rs` that reads the address back from the page, so no part of a link is ever written into script. The Content Security Policy allows it by its SHA-256 alone (`script-src 'sha256-...'`, and still `default-src 'none'`); a test computes the hash of the script and checks the policy carries it. The script loads nothing and sends nothing
+- The button is `hidden` in the markup and the script shows it only where the browser has a clipboard, so without scripts, or over plain HTTP where browsers give no clipboard, the page shows the code and the address and no dead button
+- The page still never shows the destination or the link's title, has no link to follow and counts no click

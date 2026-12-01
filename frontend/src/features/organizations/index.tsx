@@ -4,7 +4,6 @@ import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { hasStatus } from '@/api/errors'
 import type { Workspace } from '@/api/types'
-import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { canEditProfile } from '@/lib/permissions'
 import { cn } from '@/lib/utils'
@@ -14,16 +13,17 @@ import {
 } from '@/hooks/use-organizations'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 import { WorkspaceAvatar } from '@/components/workspace-avatar'
 import { OrganizationDialog } from './components/organization-dialog'
 import { ActivityTab } from './settings/activity-tab'
@@ -69,60 +69,59 @@ function DeletedOrganizations() {
   const items = deleted.data?.items ?? []
   if (items.length === 0) return null
   return (
-    <section className='flex flex-col gap-2'>
-      <h2 className='text-lg font-semibold'>Deleted organizations</h2>
+    <section className='flex flex-col gap-3 pt-4'>
+      <h2 className='text-base font-semibold'>Deleted organizations</h2>
       <p className='text-sm text-muted-foreground'>
         Restoring one brings back its links, members and address.
       </p>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Address</TableHead>
-              <TableHead>Deleted</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((org) => (
-              <TableRow key={org.id}>
-                <TableCell className='font-medium'>{org.name}</TableCell>
-                <TableCell className='font-mono'>{org.slug}</TableCell>
-                <TableCell className='text-nowrap'>
-                  {formatTimestamp(org.deleted_at)}
-                </TableCell>
-                <TableCell className='sticky-end text-end'>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    disabled={restore.isPending}
-                    onClick={() =>
-                      restore.mutate(org.id, {
-                        onSuccess: () => {
-                          toast.success(`${org.name} is restored.`)
-                          select(org.id)
-                        },
-                        onError: (error) =>
-                          hasStatus(error, 409)
-                            ? toast.error(
-                                `Another organization uses ${org.slug} now. Change that one's address first.`
-                              )
-                            : handleServerError(error),
-                      })
-                    }
-                  >
-                    Restore
-                    <span className='sr-only'> {org.name}</span>
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <ListTable caption='Deleted organizations'>
+        <ListHeader>
+          <ListHead>Organization</ListHead>
+          <ListHead>Deleted</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>
+          {items.map((org) => (
+            <ListRow key={org.id}>
+              <ListCell kind='primary'>
+                <div className='font-medium'>{org.name}</div>
+                <div className='font-mono text-xs text-muted-foreground'>
+                  {org.slug}
+                </div>
+              </ListCell>
+              <ListCell label='Deleted'>
+                <RelativeTime seconds={org.deleted_at} />
+              </ListCell>
+              <ListCell kind='actions'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={restore.isPending}
+                  onClick={() =>
+                    restore.mutate(org.id, {
+                      onSuccess: () => {
+                        toast.success(`${org.name} is restored.`)
+                        select(org.id)
+                      },
+                      onError: (error) =>
+                        hasStatus(error, 409)
+                          ? toast.error(
+                              `Another organization uses ${org.slug} now. Change that one's address first.`
+                            )
+                          : handleServerError(error),
+                    })
+                  }
+                >
+                  Restore
+                  <span className='sr-only'> {org.name}</span>
+                </Button>
+              </ListCell>
+            </ListRow>
+          ))}
+        </ListBody>
+      </ListTable>
     </section>
   )
 }
@@ -133,7 +132,9 @@ function PersonalWorkspace() {
   return (
     <>
       <div className='max-w-2xl space-y-3'>
-        <h1 className='text-2xl font-bold tracking-tight'>Personal</h1>
+        <h1 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+          Personal
+        </h1>
         <p>
           Personal is your own workspace. Only you see its links, and it has no
           members, invitations or settings.
@@ -177,7 +178,7 @@ export function Organization() {
         <div className='flex items-center gap-3'>
           <WorkspaceAvatar workspace={current} className='size-12 text-base' />
           <div className='min-w-0'>
-            <h1 className='truncate text-2xl font-bold tracking-tight'>
+            <h1 className='truncate text-2xl font-semibold tracking-tight sm:text-3xl'>
               {current.name}
             </h1>
             <p className='text-muted-foreground'>
@@ -197,6 +198,16 @@ export function Organization() {
                   to='/organization'
                   search={name === 'general' ? {} : { tab: name }}
                   aria-current={name === tab ? 'page' : undefined}
+                  // On a phone the tabs scroll: keep the open one in view.
+                  ref={
+                    name === tab
+                      ? (element) =>
+                          element?.scrollIntoView?.({
+                            block: 'nearest',
+                            inline: 'nearest',
+                          })
+                      : undefined
+                  }
                   className={cn(
                     'inline-flex min-h-11 items-center border-b-2 px-3 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                     name === tab

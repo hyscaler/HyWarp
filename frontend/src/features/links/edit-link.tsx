@@ -42,6 +42,7 @@ export function EditLink({ id }: { id: number }) {
 
   return (
     <LinkPage
+      wide
       title={link.data ? `Edit ${link.data.slug}` : 'Edit link'}
       description={link.data?.short_url}
       workspaceId={link.data?.workspace_id}

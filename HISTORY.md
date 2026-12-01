@@ -2,6 +2,12 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: Design pass on the signed-in pages
+
+- The dashboard shows the selected workspace: clicks over 7, 30 or 90 days against the days before, live links, people, bots and visitors, the most clicked and newest links, people's clicks per country on a map, and recent activity for Owners and Admins; a new workspace says what to do first. `GET /api/v1/workspaces/{id}/summary` answers it, for members only
+- Every list page shares one pattern (ADR 0007 amendment), the link wizard has a live preview beside its steps, and the analytics page lays out its figures, a zoomable world map (ADR 0022 amendment; Natural Earth shapes, d3-geo, d3-zoom, topojson-client), the chart and the breakdowns as a grid
+- The QR page of a mobile-only link is centred and copies its address (ADR 0021 amendment)
+
 ## 2026-12-01: Link defaults and organization tokens
 
 - Organizations have link defaults ([ADR 0025](docs/adr/0025-link-defaults.md), migration 0016): a default expiry in days, mobile-only on or off, and whether Members choose slugs. A field left out of a create or an empty CSV cell takes the default; a Member's slug is refused with `403` (a row problem in an import) when slugs are kept to Admins and Owners

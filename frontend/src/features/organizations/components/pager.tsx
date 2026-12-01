@@ -1,8 +1,9 @@
-import { Button } from '@/components/ui/button'
+import { ListPager } from '@/components/list/list-pager'
 
-/** Previous and next under a list that has more than one page. */
+/** The list pager of the organization page's tabs. */
 export function Pager({
   label,
+  noun = ['in all', 'in all'],
   page,
   total,
   perPage,
@@ -10,37 +11,21 @@ export function Pager({
 }: {
   /** What the pages are of, for screen readers: "Members", "Activity". */
   label: string
+  /** One row and many rows: ['member', 'members']. */
+  noun?: [string, string]
   page: number
   total: number
   perPage: number
   onPage: (page: number) => void
 }) {
-  const pages = Math.max(1, Math.ceil(total / perPage))
-  if (pages <= 1) return null
   return (
-    <nav
-      aria-label={`${label} pages`}
-      className='flex items-center justify-end gap-2 text-sm'
-    >
-      <Button
-        variant='outline'
-        size='sm'
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        Previous
-      </Button>
-      <span aria-live='polite'>
-        Page {page} of {pages}
-      </span>
-      <Button
-        variant='outline'
-        size='sm'
-        disabled={page >= pages}
-        onClick={() => onPage(page + 1)}
-      >
-        Next
-      </Button>
-    </nav>
+    <ListPager
+      label={label}
+      noun={noun}
+      page={page}
+      total={total}
+      perPage={perPage}
+      onPage={onPage}
+    />
   )
 }

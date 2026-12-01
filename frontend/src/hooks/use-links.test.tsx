@@ -22,6 +22,7 @@ import {
   useRestoreLink,
   useUpdateLink,
   useWorkspaces,
+  useWorkspaceSummary,
 } from './use-links'
 
 const link = {
@@ -78,6 +79,19 @@ describe('link hooks', () => {
       '/api/v1/links/7/history',
       '/api/v1/links/7/analytics?from=2023-10-16&to=2023-11-14',
     ])
+  })
+
+  it('read a workspace summary once there is a workspace', async () => {
+    const fetch = mockFetch(jsonResponse({ links: 2 }))
+    const wrapper = wrapperFor(makeQueryClient())
+    const none = renderHook(() => useWorkspaceSummary(undefined, 30), {
+      wrapper,
+    })
+    expect(none.result.current.fetchStatus).toBe('idle')
+    const summary = renderHook(() => useWorkspaceSummary(4, 7), { wrapper })
+    await waitFor(() => expect(summary.result.current.isSuccess).toBe(true))
+    expect(summary.result.current.data).toEqual({ links: 2 })
+    expect(callOf(fetch).url).toBe('/api/v1/workspaces/4/summary?days=7')
   })
 
   it('wait for a workspace, and for permission to see deleted links', () => {

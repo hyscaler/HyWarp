@@ -66,7 +66,7 @@ export function slugLockReason(
 ): string | null {
   return workspace.link_defaults?.members_custom_slugs === false &&
     workspace.role === 'member'
-    ? 'Your organization lets only admins and owners choose slugs. Leave it empty to get one.'
+    ? 'Your organization lets only admins and owners choose slugs, so a new link gets a generated one.'
     : null
 }
 
@@ -179,6 +179,34 @@ export function updateInput(
     mobile_only: values.mobile_only,
     tags: values.tags,
     ...expiry,
+  }
+}
+
+/**
+ * Where the previewed short link starts: the base the server answered,
+ * else the edited link's short URL without its slug; `null` while neither
+ * is known.
+ */
+export function previewBase(
+  linkBase: string | undefined,
+  link?: Pick<ShortLink, 'short_url' | 'slug'>
+): string | null {
+  if (linkBase) return linkBase
+  if (link && link.short_url.endsWith(`/${link.slug}`)) {
+    return link.short_url.slice(0, -(link.slug.length + 1))
+  }
+  return null
+}
+
+/** The host of a destination as typed so far; `null` until it reads as an address. */
+export function destinationHost(target: string): string | null {
+  try {
+    const url = new URL(target.trim())
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? url.host
+      : null
+  } catch {
+    return null
   }
 }
 

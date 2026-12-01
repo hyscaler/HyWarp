@@ -3,6 +3,7 @@ import {
   formatTimestamp,
   fromLocalInput,
   previewUrl,
+  relativeTime,
   toLocalInput,
 } from './format'
 
@@ -42,5 +43,24 @@ describe('datetime-local values', () => {
   it('reads an empty or invalid value as no time', () => {
     expect(fromLocalInput('')).toBeNull()
     expect(fromLocalInput('not a date')).toBeNull()
+  })
+})
+
+describe('relativeTime', () => {
+  const now = 1_700_000_000
+  it('reads null and undefined as Never', () => {
+    expect(relativeTime(null, now)).toBe('Never')
+    expect(relativeTime(undefined, now)).toBe('Never')
+  })
+
+  it('tells the largest whole unit, past and future', () => {
+    expect(relativeTime(now - 20, now, 'en')).toBe('now')
+    expect(relativeTime(now - 60, now, 'en')).toBe('1 minute ago')
+    expect(relativeTime(now - 3 * 3_600 - 5, now, 'en')).toBe('3 hours ago')
+    expect(relativeTime(now - 86_400, now, 'en')).toBe('yesterday')
+    expect(relativeTime(now + 2 * 86_400, now, 'en')).toBe('in 2 days')
+    expect(relativeTime(now - 14 * 86_400, now, 'en')).toBe('2 weeks ago')
+    expect(relativeTime(now - 65 * 86_400, now, 'en')).toBe('2 months ago')
+    expect(relativeTime(now + 400 * 86_400, now, 'en')).toBe('next year')
   })
 })

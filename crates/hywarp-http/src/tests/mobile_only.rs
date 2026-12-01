@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::links::{assert_gone, assert_page_style, create, personal};
 use super::*;
+use crate::phone::{PHONE_CSP, PHONE_SCRIPT};
 
 const TOKEN: &str = "a metrics token of thirty-two chars";
 const TARGET: &str = "https://example.com/app?x=1";
@@ -95,8 +96,7 @@ fn assert_phone_page(answer: &Answer, address: &str, what: &str) {
     );
     assert_eq!(
         answer.header(header::CONTENT_SECURITY_POLICY),
-        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
-         form-action 'none'; frame-ancestors 'none'",
+        PHONE_CSP,
         "{what}"
     );
     let page = String::from_utf8_lossy(&answer.bytes);
@@ -113,26 +113,51 @@ fn assert_phone_page(answer: &Answer, address: &str, what: &str) {
         )),
         "{what}: {page}"
     );
+    // The address as text to select, and a Copy button that only the
+    // script shows; its message is announced.
     assert!(
-        page.contains(&format!("<p class=\"target\">{address}</p>")),
+        page.contains(&format!(
+            "<p class=\"target\" id=\"address\">{address}</p>\n\
+             <button type=\"button\" class=\"copy\" id=\"copy\" hidden>Copy</button>"
+        )),
+        "{what}: {page}"
+    );
+    assert!(
+        page.contains("<p class=\"sr\" id=\"copied\" role=\"status\" aria-live=\"polite\"></p>"),
         "{what}"
     );
+    assert!(page.contains(&format!("<script>{PHONE_SCRIPT}</script>")));
+    assert_eq!(page.matches("<script").count(), 1, "{what}");
+    // The mark, centred both ways.
+    assert!(page.contains("<svg class=\"mark\" viewBox=\"0 0 32 32\" aria-hidden=\"true\">"));
+    assert!(page.contains("align-items:center;justify-content:center"));
     assert!(
         page.contains("<meta name=\"robots\" content=\"noindex\">"),
         "{what}"
     );
     // Neither the destination nor the title, and no way on from here.
-    for hidden in [
-        "example.com",
-        "Secret launch",
-        "<a ",
-        "<script",
-        "<?xml",
-        "Continue",
-    ] {
+    for hidden in ["example.com", "Secret launch", "<a ", "<?xml", "Continue"] {
         assert!(!page.contains(hidden), "{what}: {hidden}");
     }
     assert_page_style(&page, what);
+}
+
+/// The hash in the policy is the hash of the script, so the browser runs
+/// it and nothing else; the script holds no address of its own.
+#[test]
+fn the_qr_page_policy_allows_exactly_its_script() {
+    let hex = hywarp_auth::token_hash(PHONE_SCRIPT);
+    let digest = data_encoding::HEXLOWER.decode(hex.as_bytes()).unwrap();
+    let hash = data_encoding::BASE64.encode(&digest);
+    assert!(
+        PHONE_CSP.contains(&format!("script-src 'sha256-{hash}';")),
+        "sha256-{hash}"
+    );
+    assert!(PHONE_CSP.starts_with("default-src 'none';"));
+    assert!(!PHONE_CSP.contains("connect-src"));
+    assert!(PHONE_SCRIPT.contains("getElementById(\"address\").textContent"));
+    assert!(PHONE_SCRIPT.contains("b.hidden=false"));
+    assert!(!PHONE_SCRIPT.contains("http"));
 }
 
 /// Clicks are counted after the redirect is answered: waits until the link
@@ -408,6 +433,6 @@ async fn mobile_only_is_set_changed_and_kept_in_every_version() {
 
 #[test]
 fn an_address_too_long_for_a_code_is_an_error() {
-    let answer = crate::links::phone_page(&"a".repeat(4000));
+    let answer = crate::phone::phone_page(&"a".repeat(4000));
     assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }

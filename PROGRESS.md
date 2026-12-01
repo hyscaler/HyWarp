@@ -10,6 +10,8 @@ Last updated: 2026-12-01
 
 **Link defaults and organization tokens** ([ADR 0025](docs/adr/0025-link-defaults.md), [ADR 0026](docs/adr/0026-organization-tokens.md), HISTORY.md, 2026-12-01): an organization sets a default expiry, mobile-only by default and whether Members choose slugs, applied by the server; its Owners and Admins make API tokens that act in it alone with a role of their own, recorded under the token's name.
 
+**Design pass on the signed-in pages** (ADR 0007 and ADR 0022 amendments, HISTORY.md, 2026-12-01): a dashboard of the workspace's clicks, figures, most clicked and newest links, a map of countries and recent activity (`GET /api/v1/workspaces/{id}/summary`); one list pattern on every table page (search as you type, one primary action, a menu for the rest, stacked rows on phones); the link wizard beside a live preview; a zoomable world map on the analytics page; and a centred QR page with a Copy button ([ADR 0021](docs/adr/0021-mobile-only-links.md) amendment). Looked at in headless Chrome at 390 and 1440 px in both themes.
+
 **Detailed analytics, as an opt-in** ([ADR 0022](docs/adr/0022-detailed-analytics.md), HISTORY.md, 2026-11-30): with `ANALYTICS_DETAILED=true` each click keeps a row for `ANALYTICS_RETENTION_DAYS`, browsers pass a brief page that reports the screen size, and a link has an analytics page with visitors, devices, places, the single clicks and a CSV export. Off by default, and then ADR 0013 holds unchanged.
 
 ## Open setup steps
@@ -22,6 +24,7 @@ Last updated: 2026-12-01
 - Open a mobile-only link on a real iPhone, Android phone, Android tablet and iPad, and scan its QR page from a desktop screen with each: tests and `curl` sent the headers those devices send, no device was used. Go through the link wizard with a screen reader (the step heading takes focus, a refused step is announced)
 - Follow a link with detailed analytics on in Firefox, Safari and on a real phone, behind the real proxy: the brief page was checked with `curl` and headless Chrome only. Check that the stored address is the visitor's and not the proxy's, try a real DB-IP or GeoLite2 city file, and write the privacy notice before turning it on anywhere public
 
+- Try the world map with a mouse wheel, a trackpad pinch and a touch screen pinch, and by keyboard with a screen reader; headless Chrome only clicked its buttons and pressed its keys
 - Approve or replace the new mark (`frontend/src/assets/logo.tsx` and `frontend/public/images/favicon*`), and look at the new home page and signed-out pages in Firefox and Safari, on a real phone, with a screen reader, and with a CAPTCHA widget in the form: they were checked in headless Chrome only, with the API stubbed
 
 ## Next actions

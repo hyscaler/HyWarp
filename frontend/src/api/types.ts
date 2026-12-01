@@ -309,7 +309,45 @@ export interface LinkAnalyticsDetail {
   screens: { width: number; height: number; clicks: number }[]
   /** By ISO 3166-1 alpha-2 code. */
   countries: ClickShare[]
-  cities: { city: string; country: string; clicks: number }[]
+  cities: CityShare[]
+}
+
+/** Clicks by people from one city; `lat` and `lon` place it on the map when the server sends them. */
+export interface CityShare {
+  city: string
+  country: string
+  clicks: number
+  lat?: number
+  lon?: number
+}
+
+/** A workspace's dashboard figures over the last days. */
+export interface WorkspaceSummary {
+  workspace_id: number
+  /** Where short links start: the short link host, else the dashboard's. */
+  link_base: string
+  /** Live links. */
+  links: number
+  from: string
+  to: string
+  range_clicks: number
+  range_bots: number
+  /** The same number of days just before `from`. */
+  previous_clicks: number
+  previous_bots: number
+  series: { day: string; clicks: number; bots: number }[]
+  /** Live links with the most clicks in the range, most first. */
+  top_links: {
+    id: number
+    slug: string
+    short_url: string
+    title: string
+    clicks: number
+  }[]
+  /** `null` while the installation keeps no row per click. */
+  visitors: number | null
+  /** People's clicks per country; `null` without detailed analytics and a GeoIP database. */
+  countries: ClickShare[] | null
 }
 
 /** A link's analytics over a range of UTC days. */
