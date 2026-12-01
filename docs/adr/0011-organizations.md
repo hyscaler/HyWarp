@@ -27,7 +27,7 @@ Letting a sign-up join an existing organization by naming it would let any stran
 - **Link changes.** A link can be edited or deleted by its creator (while still a Member or above in that organization) or by an Admin or Owner. This relies on `created_by` (ADR 0009, authors option)
 - **Site roles stay separate.** The template's site-wide admin role manages users and organizations (for example suspending one for abuse) but grants no access to an organization's links. A site admin who needs that must be a member like anyone else
 - **Every query is scoped.** Every query on links and memberships filters by the workspace and checks the caller's role in it on the server; the frontend's hiding of controls is a convenience, never the check. Organization data follows ADR 0009: authors, soft deletes and history, with membership and role changes in the audit log
-- **API tokens act as their owner** within a workspace they name, with the owner's role there; a token never reaches beyond its owner's memberships
+- **API tokens act as their owner** within a workspace they name, with the owner's role there; a token never reaches beyond its owner's memberships. Tokens that belong to an organization instead act with a role of their own in that organization only ([ADR 0026](0026-organization-tokens.md))
 
 ## Consequences
 

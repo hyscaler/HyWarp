@@ -2,6 +2,12 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: Link defaults and organization tokens
+
+- Organizations have link defaults ([ADR 0025](docs/adr/0025-link-defaults.md), migration 0016): a default expiry in days, mobile-only on or off, and whether Members choose slugs. A field left out of a create or an empty CSV cell takes the default; a Member's slug is refused with `403` (a row problem in an import) when slugs are kept to Admins and Owners
+- Organizations have API tokens of their own ([ADR 0026](docs/adr/0026-organization-tokens.md), migration 0017): `hywarp-org_` tokens with an Admin, Member or Viewer role, only on the organization's links, tags and statistics, `403` everywhere else. They outlive the person who made them, stop while the organization is deleted, and are recorded as the creator of their links by their negated ID and in the activity by their name
+- The organization settings gain Link defaults and API tokens tabs, and the link wizard starts from the defaults
+
 ## 2026-12-01: Start at boot without root
 
 - `install-cron.sh` in the Linux archive adds an `@reboot` line for the installation folder to its owner's crontab and starts the server, for servers where root is not at hand for `install-systemd.sh`. It keeps the other lines of the crontab, can be run again safely, and `--uninstall` removes the line

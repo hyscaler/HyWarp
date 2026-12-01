@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::links::role_in;
-use crate::{ApiError, Authed, Body};
+use crate::{Actor, ApiError, Body};
 
 fn tag_json(tag: &Tag) -> Value {
     json!({
@@ -50,29 +50,20 @@ fn list_json(tags: &[Tag]) -> Response {
 
 /// Records what happened to a tag, in its workspace's log with its name
 /// when the tag can be read.
-pub(crate) async fn record(authed: &Authed, action: &str, id: i64) {
+pub(crate) async fn record(authed: &Actor, action: &str, id: i64) {
     let target = format!("tag:{id}");
     let tag = authed.ready.db.tag(id).await.ok().flatten();
     let scope = tag.as_ref().map(|tag| crate::audit::Scope {
         workspace_id: tag.workspace_id,
         detail: Some(&tag.name),
     });
-    crate::audit::write(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
-        action,
-        Some(&target),
-        &authed.ip.0,
-        scope,
-    )
-    .await;
+    crate::audit::record_as(authed, scope, action, &target).await;
 }
 
 /// A tag and the caller's role in its workspace; `404` when there is no
 /// such tag, or it is in a workspace they are not a member of, or its
 /// state is not `deleted`.
-async fn find(authed: &Authed, id: i64, deleted: bool) -> Result<(Tag, WorkspaceRole), ApiError> {
+async fn find(authed: &Actor, id: i64, deleted: bool) -> Result<(Tag, WorkspaceRole), ApiError> {
     let tag = authed
         .ready
         .db
@@ -103,7 +94,7 @@ fn check(name: &str) -> Result<String, ApiError> {
 /// `GET /api/v1/workspaces/{id}/tags`: live tags by name with how many
 /// live links have each, for every member.
 pub(crate) async fn list(
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
 ) -> Result<Response, ApiError> {
     role_in(&authed, workspace_id).await?;
@@ -114,7 +105,7 @@ pub(crate) async fn list(
 /// `GET /api/v1/workspaces/{id}/tags/deleted`: deleted tags, for admins
 /// and owners.
 pub(crate) async fn deleted(
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
 ) -> Result<Response, ApiError> {
     let role = role_in(&authed, workspace_id).await?;
@@ -134,7 +125,7 @@ pub(crate) struct Named {
 
 /// `POST /api/v1/workspaces/{id}/tags`: a new tag. Not for viewers.
 pub(crate) async fn create(
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Body(body): Body<Named>,
 ) -> Result<Response, ApiError> {
@@ -151,12 +142,8 @@ pub(crate) async fn create(
     {
         Ok(tag) => {
             record(&authed, "tag.created", tag.id).await;
-            tracing::info!(
-                by = authed.user.id,
-                tag_id = tag.id,
-                workspace_id,
-                "tag created"
-            );
+            let by = authed.id();
+            tracing::info!(by, tag_id = tag.id, workspace_id, "tag created");
             Ok((StatusCode::CREATED, Json(tag_json(&tag))).into_response())
         }
         Err(DbError::Conflict) => Err(ApiError::field(
@@ -170,7 +157,7 @@ pub(crate) async fn create(
 /// `PATCH /api/v1/tags/{id}`: renames a tag, for admins and owners. Every
 /// link that has it shows the new name.
 pub(crate) async fn rename(
-    authed: Authed,
+    authed: Actor,
     Path(id): Path<i64>,
     Body(body): Body<Named>,
 ) -> Result<Response, ApiError> {
@@ -185,7 +172,8 @@ pub(crate) async fn rename(
     {
         Ok(Some(tag)) => {
             record(&authed, "tag.updated", id).await;
-            tracing::info!(by = authed.user.id, tag_id = id, "tag renamed");
+            let by = authed.id();
+            tracing::info!(by, tag_id = id, "tag renamed");
             Ok(Json(tag_json(&tag)).into_response())
         }
         // Deleted in the meantime.
@@ -200,25 +188,27 @@ pub(crate) async fn rename(
 
 /// `DELETE /api/v1/tags/{id}`: a soft delete, for admins and owners. The
 /// links lose the tag, and have it again if it is restored.
-pub(crate) async fn delete(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn delete(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (_, role) = find(&authed, id, false).await?;
     may_manage(role)?;
     if !authed.ready.db.delete_tag(id, &authed.change()).await? {
         return Err(ApiError::not_found());
     }
     record(&authed, "tag.deleted", id).await;
-    tracing::info!(by = authed.user.id, tag_id = id, "tag deleted");
+    let by = authed.id();
+    tracing::info!(by, tag_id = id, "tag deleted");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// `POST /api/v1/tags/{id}/restore`: for admins and owners.
-pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn restore(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (_, role) = find(&authed, id, true).await?;
     may_manage(role)?;
     match authed.ready.db.restore_tag(id, &authed.change()).await {
         Ok(Some(tag)) => {
             record(&authed, "tag.restored", id).await;
-            tracing::info!(by = authed.user.id, tag_id = id, "tag restored");
+            let by = authed.id();
+            tracing::info!(by, tag_id = id, "tag restored");
             Ok(Json(tag_json(&tag)).into_response())
         }
         // Restored in the meantime.
@@ -232,7 +222,7 @@ pub(crate) async fn restore(authed: Authed, Path(id): Path<i64>) -> Result<Respo
 
 /// `GET /api/v1/tags/{id}/history`: every version of a tag, live or
 /// deleted, for every member.
-pub(crate) async fn history(authed: Authed, Path(id): Path<i64>) -> Result<Response, ApiError> {
+pub(crate) async fn history(authed: Actor, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let tag = authed
         .ready
         .db

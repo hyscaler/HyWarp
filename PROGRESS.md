@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Current phase
 
@@ -8,13 +8,15 @@ Last updated: 2026-11-30
 
 **Mobile-only links and the link wizard** ([ADR 0021](docs/adr/0021-mobile-only-links.md), HISTORY.md, 2026-11-30): a link with `mobile_only` redirects phones and tablets and shows every other visitor the QR code of its short address; creating and editing a link are full pages in three steps (`/links/new`, `/links/{id}/edit`) in place of the dialog. Both pass every gate, and were checked against the running binary with `curl` and in headless Chrome at 360, 390 and 1440 px in both themes.
 
+**Link defaults and organization tokens** ([ADR 0025](docs/adr/0025-link-defaults.md), [ADR 0026](docs/adr/0026-organization-tokens.md), HISTORY.md, 2026-12-01): an organization sets a default expiry, mobile-only by default and whether Members choose slugs, applied by the server; its Owners and Admins make API tokens that act in it alone with a role of their own, recorded under the token's name.
+
 **Detailed analytics, as an opt-in** ([ADR 0022](docs/adr/0022-detailed-analytics.md), HISTORY.md, 2026-11-30): with `ANALYTICS_DETAILED=true` each click keeps a row for `ANALYTICS_RETENTION_DAYS`, browsers pass a brief page that reports the screen size, and a link has an analytics page with visitors, devices, places, the single clicks and a CSV export. Off by default, and then ADR 0013 holds unchanged.
 
 ## Open setup steps
 
 - Install the start at boot on a real Mac and a real Windows PC and reboot: CI starts each once but never reboots, and the Windows startup trigger and the task's restart setting are untested
 - Import a file through the Links page in a browser (the export, the dialog and the API were checked on 2026-11-29, not an upload), and open an export in a spreadsheet; check that a spreadsheet keeps a multi-line `tags` cell when it saves the file again
-- Try the workspace switcher, the Organization page's tabs and the invitation flow in a real browser, with real SMTP and without it, by keyboard and with a screen reader: tests covered the API and the frontend's api, lib, stores and hooks, and the pages were looked at in headless Chrome only ([ADR 0023](docs/adr/0023-organization-switcher-and-settings.md)). Still to build there: link defaults per organization, and API tokens that belong to an organization
+- Try the workspace switcher, the Organization page's tabs and the invitation flow in a real browser, with real SMTP and without it, by keyboard and with a screen reader: tests covered the API and the frontend's api, lib, stores and hooks, and the pages were looked at in headless Chrome only ([ADR 0023](docs/adr/0023-organization-switcher-and-settings.md)). The same for the Link defaults and API tokens tabs and the wizard starting from the defaults ([ADR 0025](docs/adr/0025-link-defaults.md), [ADR 0026](docs/adr/0026-organization-tokens.md))
 - Check the accessibility pass in a real browser at 360 px and 768 px, in both themes: the sticky actions column of every table, tall dialogs scrolling, keyboard focus in menus and the command menu, and the preview and `410` pages on a phone
 - Try the CAPTCHA in a browser with each provider's test keys, then with real keys (docs/DEPLOYMENT.md, "Test keys"): the widget on `/sign-up`, `/forgot-password` and, after three failed sign-ins, `/sign-in`, in both themes and at 360 px, by keyboard and with a screen reader, and with no Content Security Policy errors in the console. Tests ran against a provider of their own, never a real one
 - Open a mobile-only link on a real iPhone, Android phone, Android tablet and iPad, and scan its QR page from a desktop screen with each: tests and `curl` sent the headers those devices send, no device was used. Go through the link wizard with a screen reader (the step heading takes focus, a refused step is announced)

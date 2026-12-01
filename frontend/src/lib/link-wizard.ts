@@ -1,5 +1,6 @@
 import type {
   CreateLinkInput,
+  LinkDefaults,
   ShortLink,
   UpdateLinkInput,
   Workspace,
@@ -43,15 +44,51 @@ export const FIELD_LABELS: Record<keyof LinkValues, string> = {
   disabled: 'Disabled',
 }
 
-/** What the form starts with: an empty link, or `link` as it is. */
-export function linkDefaults(link?: ShortLink): LinkValues {
+/**
+ * The organization defaults a new link starts from: `null` when editing a
+ * link (it keeps what it has) and in a personal workspace.
+ */
+export function workspaceDefaults(
+  workspace: Pick<Workspace, 'link_defaults'>,
+  link?: ShortLink
+): LinkDefaults | null {
+  return link ? null : workspace.link_defaults
+}
+
+/** Where a new link's expiry and mobile-only fields came from. */
+export function defaultsNote(workspace: Pick<Workspace, 'name'>): string {
+  return `Starts from ${workspace.name}'s link defaults.`
+}
+
+/** Why the slug cannot be chosen, or `null` when it can: a Member where only admins and owners choose. */
+export function slugLockReason(
+  workspace: Pick<Workspace, 'link_defaults' | 'role'>
+): string | null {
+  return workspace.link_defaults?.members_custom_slugs === false &&
+    workspace.role === 'member'
+    ? 'Your organization lets only admins and owners choose slugs. Leave it empty to get one.'
+    : null
+}
+
+/**
+ * What the form starts with: an empty link, or `link` as it is. A new link
+ * in an organization starts from its `defaults`, with the expiry counted from
+ * `now` (Unix seconds).
+ */
+export function linkDefaults(
+  link?: ShortLink,
+  defaults: LinkDefaults | null = null,
+  now: number = Date.now() / 1000
+): LinkValues {
+  const expiry =
+    defaults?.expiry_days == null ? null : now + defaults.expiry_days * 86_400
   return {
     target_url: link?.target_url ?? '',
     slug: link?.slug ?? '',
     title: link?.title ?? '',
-    expires_at: toLocalInput(link?.expires_at),
+    expires_at: toLocalInput(link ? link.expires_at : expiry),
     disabled: link?.disabled ?? false,
-    mobile_only: link?.mobile_only ?? false,
+    mobile_only: link?.mobile_only ?? defaults?.mobile_only ?? false,
     tags: link?.tags ?? [],
   }
 }
@@ -96,26 +133,39 @@ export function expiryProblem(
   return at > now ? null : 'Choose a time in the future.'
 }
 
-/** The request that creates a link: only what was filled in. */
-export function createInput(values: LinkValues): CreateLinkInput {
+/**
+ * The request that creates a link: only what was filled in. With `defaults`
+ * in play the server fills what is left out, so an expiry the user cleared is
+ * sent as `null` and a switch turned off as `false`.
+ */
+export function createInput(
+  values: LinkValues,
+  defaults: LinkDefaults | null = null
+): CreateLinkInput {
+  const neverExpires = defaults?.expiry_days != null && !values.expires_at
   return {
     target_url: values.target_url,
     ...(values.slug && { slug: values.slug }),
     ...(values.title && { title: values.title }),
     ...(values.expires_at && { expires_at: fromLocalInput(values.expires_at) }),
+    ...(neverExpires && { expires_at: null }),
     ...(values.disabled && { disabled: true }),
-    ...(values.mobile_only && { mobile_only: true }),
+    ...((values.mobile_only || defaults?.mobile_only) && {
+      mobile_only: values.mobile_only,
+    }),
     ...(values.tags.length > 0 && { tags: values.tags }),
   }
 }
 
 /**
  * The request that saves `link`. The picker has minutes only: an expiry left
- * alone is not sent, so an expired link can still be edited.
+ * alone is not sent, so an expired link can still be edited. A slug the user
+ * may not choose (`lockSlug`) is not sent either.
  */
 export function updateInput(
   link: ShortLink,
-  values: LinkValues
+  values: LinkValues,
+  lockSlug = false
 ): UpdateLinkInput {
   const expiry =
     values.expires_at === toLocalInput(link.expires_at)
@@ -123,7 +173,7 @@ export function updateInput(
       : { expires_at: fromLocalInput(values.expires_at) }
   return {
     target_url: values.target_url,
-    slug: values.slug,
+    ...(!lockSlug && { slug: values.slug }),
     title: values.title,
     disabled: values.disabled,
     mobile_only: values.mobile_only,
