@@ -4,11 +4,11 @@ import { cn } from '@/lib/utils'
 
 // A sample link drawn in code: what the Links page shows for one link, its
 // statistics and its QR code. Every value is made up and uses example.com
-// names; the pages that show it say so.
+// names, except the host of the short link, which is this server's; the
+// pages that show it say so.
 const SAMPLE = {
   target:
     'example.com/blog/2026/11/how-we-count-clicks-without-keeping-addresses',
-  host: 'go.example.com',
   slug: 'launch',
   tag: 'newsletter',
   expires: 'Expires 31 Dec',
@@ -28,7 +28,7 @@ const PEAK = Math.max(...CLICKS)
 const BAR_STEP = 4
 const CHART_HEIGHT = 40
 
-/** The QR code of https://go.example.com/launch (version 3, level M), a row per line. */
+/** A drawn QR code (version 3, level M), a row per line: a picture, not a link. */
 const QR_ROWS = [
   '11111110001010011111001111111',
   '10000010000010000100101000001',
@@ -81,7 +81,7 @@ const CARD =
 const CHIP =
   'inline-flex items-center gap-[0.35em] rounded-[0.5em] bg-secondary px-[0.6em] py-[0.25em] text-secondary-foreground [&_svg]:size-[1.1em]'
 
-function LinkCard({ className }: { className?: string }) {
+function LinkCard({ host, className }: { host: string; className?: string }) {
   return (
     <div className={cn(CARD, className)}>
       <div className='flex items-center gap-[0.5em] text-[0.8em] text-muted-foreground'>
@@ -102,7 +102,7 @@ function LinkCard({ className }: { className?: string }) {
           <path d='M3 2v5c0 6 4 9 10 9h9M18 12l4 4-4 4' />
         </svg>
         <span className='min-w-0 flex-1 truncate text-[1.35em] font-semibold tracking-tight'>
-          {SAMPLE.host}/<span className='text-primary'>{SAMPLE.slug}</span>
+          {host}/<span className='text-primary'>{SAMPLE.slug}</span>
         </span>
         <span className='flex size-[2.2em] shrink-0 items-center justify-center rounded-[0.5em] border'>
           <Copy className='size-[1em]' />
@@ -189,13 +189,19 @@ function QrCard({ className }: { className?: string }) {
 /**
  * Three overlapping cards: a short link, its clicks and its QR code. A
  * picture for sighted visitors; the page says the same in words, so it is
- * hidden from screen readers.
+ * hidden from screen readers. `host` is the short-link host of the link.
  */
-export function ProductShowcase({ className }: { className?: string }) {
+export function ProductShowcase({
+  host,
+  className,
+}: {
+  host: string
+  className?: string
+}) {
   return (
     <div className={cn('@container', className)} aria-hidden='true'>
       <div className='relative aspect-[10/9] text-[length:3.3cqw]'>
-        <LinkCard className='start-0 top-[3%] w-[78%] -rotate-3' />
+        <LinkCard host={host} className='start-0 top-[3%] w-[78%] -rotate-3' />
         <StatsCard className='end-0 top-[36%] w-[60%] rotate-2' />
         <QrCard className='start-[5%] bottom-[1%] w-[29%] -rotate-6' />
       </div>

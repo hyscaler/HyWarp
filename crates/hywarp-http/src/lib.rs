@@ -679,12 +679,13 @@ fn captcha_csp(provider: hywarp_config::CaptchaProvider) -> HeaderValue {
 }
 
 /// Security headers on every answer (docs/SECURITY_MODEL.md), and
-/// `no-store` on the API. Only the Content Security Policy and the
+/// `no-store` on the API, except `GET /api/v1/site`, which sets its own. Only the Content Security Policy and the
 /// Referrer Policy may be set by a handler, to a stricter one of its own
 /// (the QR code's, the preview's); the others replace whatever a handler
 /// set.
 async fn security_headers(State(app): State<App>, req: Request, next: Next) -> Response {
-    let api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path().to_string();
+    let api = path.starts_with("/api/");
     let (https, captcha) = match &*app.inner.mode.read().await {
         Mode::Ready(ready) => (
             ready.config.server.public_url.is_https(),
@@ -732,7 +733,7 @@ async fn security_headers(State(app): State<App>, req: Request, next: Next) -> R
             HeaderValue::from_static("max-age=31536000; includeSubDomains"),
         );
     }
-    if api {
+    if api && path != "/api/v1/site" {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response

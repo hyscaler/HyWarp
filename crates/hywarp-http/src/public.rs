@@ -40,6 +40,10 @@ pub(crate) const FILE_MAX: u64 = 8 * 1024 * 1024;
 /// How long a browser may keep a file before it asks again, in seconds.
 const MAX_AGE: &str = "public, max-age=300";
 
+/// `Cache-Control` of `GET /api/v1/site`: five minutes. Every other API
+/// answer is `no-store`.
+pub(crate) const SITE_CACHE: &str = "public, max-age=300";
+
 /// The Content Security Policy of every file of the folder: styles and
 /// images of this origin, inline styles, and no script, plugin, form,
 /// base or frame.
@@ -440,15 +444,31 @@ fn answer(found: Found, path: &str, csp: &'static str) -> Response {
 }
 
 /// `GET /api/v1/site`: what every page may show of the installation,
-/// before sign-in and in setup mode too: where its privacy policy is
-/// (`PRIVACY_URL`), or `null`.
+/// before sign-in and in setup mode too: its public addresses
+/// (`PUBLIC_URL`, and the short-link one, which is the same without
+/// `SHORT_URL`) and where its privacy policy is (`PRIVACY_URL`), or `null`.
+/// Cached for [`300`] seconds; in setup mode nothing is known yet,
+/// the answer is `null` throughout and is not cached.
 pub(crate) async fn site(State(app): State<App>) -> Response {
-    let privacy_url = app
-        .ready_state()
-        .await
-        .ok()
-        .and_then(|ready| ready.config.pages.privacy_url.clone());
-    Json(serde_json::json!({ "privacy_url": privacy_url })).into_response()
+    let (body, cache) = match app.ready_state().await.ok() {
+        Some(ready) => (
+            serde_json::json!({
+                "public_url": ready.config.server.public_url.as_str(),
+                "short_url": ready.config.server.link_base(),
+                "privacy_url": ready.config.pages.privacy_url,
+            }),
+            SITE_CACHE,
+        ),
+        None => (
+            serde_json::json!({"public_url": null, "short_url": null, "privacy_url": null}),
+            "no-store",
+        ),
+    };
+    (
+        [(header::CACHE_CONTROL, HeaderValue::from_static(cache))],
+        Json(body),
+    )
+        .into_response()
 }
 
 /// Where a page served on any host, the short one too, links to the
