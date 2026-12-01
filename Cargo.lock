@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "hywarp-auth",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dotenvy",
  "tempfile",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-db"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hywarp-config",
  "sqlx",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "data-encoding",
@@ -849,11 +849,11 @@ dependencies = [
 
 [[package]]
 name = "hywarp-links"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "hywarp-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustix",
  "tempfile",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-setup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hywarp-auth",
  "hywarp-config",
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "sha2 0.11.1",

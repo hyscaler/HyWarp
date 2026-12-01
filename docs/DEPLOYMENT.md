@@ -40,7 +40,7 @@ Linux (the binaries are static; no libraries are needed):
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf hywarp_0.1.0_linux_amd64.tar.gz
+tar -xzf hywarp_0.2.0_linux_amd64.tar.gz
 cd hywarp
 ./hywarp service start      # prints the setup secret
 ```
@@ -49,7 +49,7 @@ macOS:
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
-tar -xzf hywarp_0.1.0_macos_arm64.tar.gz
+tar -xzf hywarp_0.2.0_macos_arm64.tar.gz
 xattr -dr com.apple.quarantine hywarp     # see Unsigned binaries
 cd hywarp
 ./hywarp service start
@@ -58,9 +58,9 @@ cd hywarp
 Windows, in PowerShell:
 
 ```powershell
-Get-FileHash hywarp_0.1.0_windows_amd64.zip    # compare with SHA256SUMS.txt
-Unblock-File hywarp_0.1.0_windows_amd64.zip
-Expand-Archive hywarp_0.1.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
+Get-FileHash hywarp_0.2.0_windows_amd64.zip    # compare with SHA256SUMS.txt
+Unblock-File hywarp_0.2.0_windows_amd64.zip
+Expand-Archive hywarp_0.2.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA
 cd $env:LOCALAPPDATA\hywarp
 .\hywarp.exe service start
 ```
