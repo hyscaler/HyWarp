@@ -106,9 +106,9 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// How many different visitors clicked any link of a workspace from
-    /// `from_day` to `to_day`: the distinct pairs of address and user agent
-    /// among people's clicks, as [`Db::visitors`] counts them for one link.
+    /// How many visitors clicked any link of a workspace from `from_day` to
+    /// `to_day`, each counted once a day, as [`Db::visitors`] counts them
+    /// for one link.
     pub async fn workspace_visitors(
         &self,
         workspace_id: i64,
@@ -116,7 +116,10 @@ impl Db {
         to_day: i64,
     ) -> Result<i64, DbError> {
         sqlx::query_scalar(self.sql(
-            "SELECT COUNT(*) FROM (SELECT DISTINCT v.ip, v.user_agent FROM link_visits v \
+            "SELECT COUNT(*) FROM (SELECT DISTINCT v.day, v.visitor, \
+             CASE WHEN v.visitor = '' THEN v.ip ELSE '' END AS ip, \
+             CASE WHEN v.visitor = '' THEN v.user_agent ELSE '' END AS user_agent \
+             FROM link_visits v \
              JOIN links l ON l.id = v.link_id WHERE l.workspace_id = $1 \
              AND v.day >= $2 AND v.day <= $3 AND v.bot = 0) AS visitors",
         ))

@@ -86,6 +86,10 @@ async fn visit(db: &Db, link_id: i64, at: i64, ip: &str, bot: bool) {
 }
 
 async fn placed(db: &Db, link_id: i64, at: i64, ip: &str, bot: bool, country: &str) {
+    keyed(db, link_id, at, ip, bot, country, "").await;
+}
+
+async fn keyed(db: &Db, link_id: i64, at: i64, ip: &str, bot: bool, country: &str, visitor: &str) {
     let kept = db
         .record_visit(&NewVisit {
             link_id,
@@ -102,6 +106,7 @@ async fn placed(db: &Db, link_id: i64, at: i64, ip: &str, bot: bool, country: &s
             lat_tenths: None,
             lon_tenths: None,
             screen_token: None,
+            visitor,
         })
         .await
         .unwrap();
@@ -235,6 +240,25 @@ async fn visitors_are_counted_across_links() {
         assert_eq!(
             db.workspace_visitors(mine, DAY + 2, DAY + 9).await.unwrap(),
             0,
+            "{which}"
+        );
+        // By their key of the day: one key on two links is one visitor,
+        // and counts again on another day.
+        for (link, at) in [
+            (one, NOW + 2 * SECONDS),
+            (two, NOW + 2 * SECONDS + 1),
+            (one, NOW + 3 * SECONDS),
+        ] {
+            keyed(db, link, at, "203.0.113.6", false, "", "key").await;
+        }
+        assert_eq!(
+            db.workspace_visitors(mine, DAY + 2, DAY + 2).await.unwrap(),
+            1,
+            "{which}"
+        );
+        assert_eq!(
+            db.workspace_visitors(mine, DAY + 2, DAY + 9).await.unwrap(),
+            2,
             "{which}"
         );
     }

@@ -1368,6 +1368,30 @@ impl Db {
         rows.map_err(DbError::from)
             .and_then(|rows| total.map(|total| (rows, total)))
     }
+
+    /// Deletes, for good, the events recorded before `before`; how many
+    /// (docs/adr/0028-audit-retention.md).
+    pub async fn delete_events_before(&self, before: i64) -> Result<u64, DbError> {
+        sqlx::query(self.sql("DELETE FROM audit_events WHERE created_at < $1"))
+            .bind(before)
+            .execute(&self.pool)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(DbError::from)
+    }
+
+    /// Clears the client address of the events recorded before `before`,
+    /// keeping the events; how many were cleared.
+    pub async fn clear_event_ips_before(&self, before: i64) -> Result<u64, DbError> {
+        sqlx::query(
+            self.sql("UPDATE audit_events SET ip = NULL WHERE created_at < $1 AND ip IS NOT NULL"),
+        )
+        .bind(before)
+        .execute(&self.pool)
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(DbError::from)
+    }
 }
 
 mod abuse;

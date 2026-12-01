@@ -21,6 +21,35 @@ use tokio::sync::RwLock;
 /// Longest city name kept, in characters.
 pub const CITY_MAX: usize = 100;
 
+/// Where no visitor gets the brief page under `ANALYTICS_SCREEN=outside-europe`
+/// (docs/adr/0022-detailed-analytics.md, amended 2026-12-01): reading the
+/// screen size runs a script on the visitor's device, which Art. 5(3) of
+/// the ePrivacy Directive allows only with consent. ISO 3166-1 alpha-2, as
+/// the GeoIP database names countries.
+pub const SCREEN_CONSENT_COUNTRIES: [&str; 44] = [
+    // The 27 member states of the European Union.
+    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT",
+    "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
+    // Parts of them that GeoIP databases name apart: the Aland Islands
+    // (Finland) and the outermost regions of France.
+    "AX", "GF", "GP", "MF", "MQ", "RE", "YT",
+    // The rest of the European Economic Area, with Svalbard and Jan Mayen
+    // (Norway).
+    "IS", "LI", "NO", "SJ",
+    // The United Kingdom and Switzerland, and the places with data
+    // protection laws of their own modelled on the GDPR that GeoIP
+    // databases name apart from the United Kingdom.
+    "GB", "CH", "GG", "GI", "IM", "JE",
+];
+
+/// Whether a visitor from `country`, as the GeoIP database gave it (empty
+/// when unknown), may get the brief page under
+/// `ANALYTICS_SCREEN=outside-europe`: only from a known country outside
+/// [`SCREEN_CONSENT_COUNTRIES`].
+pub fn screen_allowed_from(country: &str) -> bool {
+    !country.is_empty() && !SCREEN_CONSENT_COUNTRIES.contains(&country)
+}
+
 /// An open GeoIP database.
 pub struct Geo {
     reader: maxminddb::Reader<Vec<u8>>,
@@ -97,6 +126,13 @@ struct Record {
     country: Country,
     city: City,
     location: Location,
+}
+
+/// The country of a GeoLite2 record, read alone.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CountryRecord {
+    country: Country,
 }
 
 #[derive(Default, Deserialize)]
@@ -190,6 +226,20 @@ impl Geo {
     /// (CC BY 4.0).
     pub fn by_dbip(&self) -> bool {
         self.kind().starts_with("DBIP-")
+    }
+
+    /// The country of `ip` alone, as [`Geo::place`] would give it: empty
+    /// when unknown. Only the country of the record is decoded, since the
+    /// redirect waits for this one.
+    pub fn country(&self, ip: IpAddr) -> String {
+        let record = self
+            .reader
+            .lookup(ip)
+            .and_then(|found| found.decode::<CountryRecord>())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        country_code(&record.country.iso_code)
     }
 
     /// Where `ip` is. An address the database does not know, or a record it

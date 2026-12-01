@@ -381,6 +381,8 @@ async fn every_method_reports_failure() {
     failed(db.record_event(&event).await);
     failed(db.list_events(1, 0).await.map(drop));
     failed(db.list_activity(1, 1, 0).await.map(drop));
+    failed(db.delete_events_before(1).await.map(drop));
+    failed(db.clear_event_ips_before(1).await.map(drop));
 }
 
 #[tokio::test]
@@ -540,6 +542,48 @@ async fn audit_events() {
             (Some(-5), Some("Deploy")),
             "{which}"
         );
+    }
+}
+
+#[tokio::test]
+async fn old_audit_events_lose_their_address_and_then_go() {
+    for t in testkit::all().await {
+        let db = &t.db;
+        let which = label(&t);
+        for (n, ip) in [(0, Some("10.0.0.1")), (1, None), (2, Some("10.0.0.2"))] {
+            db.record_event(&NewEvent {
+                at: NOW + n,
+                actor: None,
+                token: None,
+                action: "user.signed_in",
+                target: None,
+                ip,
+                workspace_id: Some(7),
+                detail: None,
+            })
+            .await
+            .unwrap();
+        }
+        let ips = || async {
+            let (events, _) = db.list_events(10, 0).await.unwrap();
+            events.into_iter().map(|event| event.ip).collect::<Vec<_>>()
+        };
+        assert_eq!(db.clear_event_ips_before(NOW).await, Ok(0), "{which}");
+        // Before a time, not at it; an event without one is not written.
+        assert_eq!(db.clear_event_ips_before(NOW + 2).await, Ok(1), "{which}");
+        assert_eq!(
+            ips().await,
+            [Some("10.0.0.2".into()), None, None],
+            "{which}"
+        );
+        assert_eq!(db.clear_event_ips_before(NOW + 2).await, Ok(0), "{which}");
+        // The events stay, in the log and in their organization's activity.
+        assert_eq!(db.list_activity(7, 10, 0).await.unwrap().1, 3, "{which}");
+        assert_eq!(db.delete_events_before(NOW).await, Ok(0), "{which}");
+        assert_eq!(db.delete_events_before(NOW + 2).await, Ok(2), "{which}");
+        let (left, total) = db.list_events(10, 0).await.unwrap();
+        assert_eq!((left[0].created_at, total), (NOW + 2, 1), "{which}");
+        assert_eq!(db.list_activity(7, 10, 0).await.unwrap().1, 1, "{which}");
     }
 }
 

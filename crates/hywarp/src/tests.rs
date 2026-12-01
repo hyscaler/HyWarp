@@ -393,14 +393,14 @@ fn config_check_of_public_pages() {
         "Public pages: {} (not there, so nothing is served)\nPrivacy policy: not set\n",
         public.display()
     );
-    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    assert!(ran.out.contains(&expected), "{}", ran.out);
     std::fs::create_dir(&public).unwrap();
     let ran = check(&[db, ("PRIVACY_URL", "/privacy")]);
     let expected = format!(
         "Public pages: {}, no scripts\nPrivacy policy: /privacy\n",
         public.display()
     );
-    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    assert!(ran.out.contains(&expected), "{}", ran.out);
     let ran = check(&[db, ("PUBLIC_SCRIPTS", "true")]);
     let expected = format!(
         "Public pages: {}, scripts of this origin run\n",
@@ -416,6 +416,63 @@ fn config_check_of_public_pages() {
             1,
             "error: PRIVACY_URL must be a path on this server such as /privacy, or an https:// address.\n"
         )
+    );
+}
+
+/// `config check` ends with the settings a privacy policy describes, in
+/// one block (ADR 0022, ADR 0028).
+#[test]
+fn config_check_of_privacy_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = ("DATABASE_URL", "sqlite://app.db");
+    let on = ("ANALYTICS_DETAILED", "true");
+    let check = |env: &[(&str, &str)]| {
+        let ran = hywarp(dir.path(), env, "", &["config", "check"]);
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        ran.out
+    };
+    let retention = "  Click rows: deleted after 90 days\n\
+                     \x20 Addresses and user agents of click rows: blanked after 30 days\n\
+                     \x20 Audit events: deleted after 365 days\n\
+                     \x20 Addresses of audit events: cleared after 90 days\n";
+    let out = check(&[db]);
+    let off = format!("Privacy:\n  Detailed analytics: off, daily counters only\n{retention}");
+    assert!(out.ends_with(&off), "{out}");
+    let out = check(&[db, on]);
+    let defaults = format!(
+        "Privacy:\n  Detailed analytics: on, a row per click\n\
+         \x20 Screen size: outside-europe: read only from visitors the GeoIP database places \
+         outside the EEA, the United Kingdom and Switzerland; an unknown place counts as Europe\n\
+         \x20 Privacy signals: honoured: a click with Sec-GPC: 1 or DNT: 1 is counted and keeps \
+         no row\n{retention}"
+    );
+    assert!(out.ends_with(&defaults), "{out}");
+    let out = check(&[
+        db,
+        on,
+        ("ANALYTICS_SCREEN", "everywhere"),
+        ("ANALYTICS_HONOUR_GPC", "false"),
+        ("ANALYTICS_RETENTION_DAYS", "14"),
+        ("AUDIT_RETENTION_DAYS", "30"),
+        ("AUDIT_IP_RETENTION_DAYS", "7"),
+    ]);
+    let set = "  Screen size: everywhere: read from every browser, which needs a consent basis \
+               of your own\n\
+               \x20 Privacy signals: ignored\n\
+               \x20 Click rows: deleted after 14 days\n\
+               \x20 Addresses and user agents of click rows: blanked after 14 days\n\
+               \x20 Audit events: deleted after 30 days\n\
+               \x20 Addresses of audit events: cleared after 7 days\n";
+    assert!(out.ends_with(set), "{out}");
+    let out = check(&[db, on, ("ANALYTICS_SCREEN", "never")]);
+    assert!(
+        out.contains("  Screen size: never: read from no visitor\n"),
+        "{out}"
+    );
+    let out = check(&[db, ("ANALYTICS_IDENTIFIER_DAYS", "1")]);
+    assert!(
+        out.contains("  Addresses and user agents of click rows: blanked after 1 day\n"),
+        "{out}"
     );
 }
 
@@ -898,6 +955,7 @@ async fn add_visit(t: &TestDb, at: i64) {
         lat_tenths: None,
         lon_tenths: None,
         screen_token: None,
+        visitor: "",
     };
     assert!(t.db.record_visit(&visit).await.unwrap());
 }
@@ -919,6 +977,7 @@ async fn add_visit_from(t: &TestDb, ip: &str) {
         lat_tenths: None,
         lon_tenths: None,
         screen_token: None,
+        visitor: "",
     };
     assert!(t.db.record_visit(&visit).await.unwrap());
 }
@@ -952,7 +1011,10 @@ async fn one_visitor_is_erased_on_request() {
         add_visit_from(&t, ip).await;
     }
     let erased = |count: usize| {
-        format!("Click rows erased: {count}. The daily click counts stay as they are.\n")
+        format!(
+            "Click rows erased: {count}. The daily click counts stay as they are. \
+             Clicks older than 30 days keep no address, so none of them can be found by one.\n"
+        )
     };
     // An IPv4 address goes in both the forms a socket writes it.
     let ran = erase_visitor(&t, &["--address", " 203.0.113.5 "]).await;
@@ -1108,6 +1170,89 @@ async fn a_running_server_sweeps_old_click_rows_every_hour() {
     let swept = visits_left(&t, 1).await;
     sweeping.abort();
     assert!(swept, "the hourly sweep did not delete the old row");
+}
+
+/// An audit event at `at`, from an address.
+async fn add_event(t: &TestDb, at: i64) {
+    t.db.record_event(&hywarp_db::NewEvent {
+        at,
+        actor: None,
+        token: None,
+        action: "user.signed_in",
+        target: None,
+        ip: Some("203.0.113.5"),
+        workspace_id: None,
+        detail: None,
+    })
+    .await
+    .unwrap();
+}
+
+/// How many audit events are left, and how many of them keep an address.
+async fn events(t: &TestDb) -> (usize, usize) {
+    let (events, _) = t.db.list_events(100, 0).await.unwrap();
+    let with_ip = events.iter().filter(|event| event.ip.is_some()).count();
+    (events.len(), with_ip)
+}
+
+/// Waits, on the real clock, until the audit log is `expected`, and the
+/// address of the click row is blanked.
+async fn swept(t: &TestDb, expected: (usize, usize)) -> bool {
+    let done = async {
+        loop {
+            let blank = t.db.text_for_tests("SELECT ip FROM link_visits").await;
+            if events(t).await == expected && blank.as_deref() == Some("") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), done)
+        .await
+        .is_ok()
+}
+
+/// The sweep also deletes audit events past `AUDIT_RETENTION_DAYS`,
+/// clears the address of those past `AUDIT_IP_RETENTION_DAYS`, and
+/// blanks the address of click rows past `ANALYTICS_IDENTIFIER_DAYS`, when
+/// the server starts and then every hour. The hour passes on a paused
+/// clock.
+#[tokio::test]
+async fn a_running_server_sweeps_old_audit_events_and_addresses_every_hour() {
+    let t = installed().await;
+    let now = (Runtime::system().clock)();
+    let day = 86_400;
+    // The defaults: events go after 365 days and their address after 90;
+    // a click row's address after 30.
+    add_event(&t, now - 366 * day).await;
+    add_event(&t, now - 91 * day).await;
+    add_event(&t, now - 89 * day).await;
+    add_visit(&t, now - 31 * day).await;
+    let config = hywarp_config::load(t.dir.path(), &HashMap::new()).unwrap();
+    let ready = Ready {
+        db: t.db.clone(),
+        config: Arc::new(config.unwrap()),
+        geo: Arc::new(hywarp_http::GeoIp::none()),
+    };
+    let sweeping = tokio::spawn(sweep(App::ready(ready, Runtime::system())));
+    assert!(swept(&t, (2, 1)).await, "{:?}", events(&t).await);
+    // Another old event stays until the next sweep, an hour later.
+    add_event(&t, now - 367 * day).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(events(&t).await, (3, 2));
+    // A minute short of the hour, with the margin the click row sweep
+    // test explains.
+    tokio::time::pause();
+    tokio::time::advance(SWEEP_EVERY - Duration::from_secs(60)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(events(&t).await, (3, 2), "swept before the hour was over");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    let done = swept(&t, (2, 1)).await;
+    sweeping.abort();
+    assert!(done, "the hourly sweep did not delete the old event");
 }
 
 #[tokio::test(flavor = "multi_thread")]

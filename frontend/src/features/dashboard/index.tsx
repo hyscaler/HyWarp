@@ -150,7 +150,7 @@ function Figures({ summary }: { summary: WorkspaceSummary }) {
     items.push({
       label: 'Visitors',
       value: summary.visitors,
-      note: 'Different addresses and browsers',
+      note: 'Each address and browser once a day',
     })
   }
   return (
