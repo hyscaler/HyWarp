@@ -20,6 +20,8 @@ pub enum Value {
     U32(u32),
     /// A 64-bit number.
     U64(u64),
+    /// A double.
+    F64(f64),
     /// An array.
     List(Vec<Value>),
 }
@@ -64,6 +66,10 @@ fn encode(value: &Value, out: &mut Vec<u8>) {
             control(9, 8, out);
             out.extend(number.to_be_bytes());
         }
+        Value::F64(number) => {
+            control(3, 8, out);
+            out.extend(number.to_be_bytes());
+        }
         Value::List(items) => {
             control(11, items.len(), out);
             for item in items {
@@ -83,6 +89,11 @@ enum Branch {
 
 /// An MMDB database of IPv4 networks, each with its record.
 pub fn mmdb(networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
+    mmdb_of("Test-City", networks)
+}
+
+/// [`mmdb`], of a `kind` of database.
+pub fn mmdb_of(kind: &'static str, networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
     let mut nodes = vec![[Branch::Nothing; 2]];
     let mut data = Vec::new();
     for (network, length, record) in networks {
@@ -122,7 +133,7 @@ pub fn mmdb(networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
         ("binary_format_major_version", Value::U16(2)),
         ("binary_format_minor_version", Value::U16(0)),
         ("build_epoch", Value::U64(1_700_000_000)),
-        ("database_type", Value::Text("Test-City")),
+        ("database_type", Value::Text(kind)),
         (
             "description",
             Value::Map(vec![("en", Value::Text("A test database"))]),
@@ -151,17 +162,33 @@ pub fn place(country: &'static str, city: &'static str) -> Value {
 }
 
 /// The database the tests use, of the address ranges reserved for
-/// documentation: `203.0.113.0/24` is Bhubaneswar in India,
+/// documentation: `203.0.113.0/24` is Bhubaneswar in India, with its
+/// position,
 /// `198.51.100.0/24` a country alone (in lower case), `192.0.2.0/25` a
 /// place with a code and a name that must be cleaned, and `192.0.2.128/25`
 /// a record that is not a map.
 pub fn city_database() -> Vec<u8> {
-    mmdb(&[
-        (
-            Ipv4Addr::new(203, 0, 113, 0),
-            24,
-            place("IN", "Bhubaneswar"),
-        ),
+    mmdb(&city_networks())
+}
+
+/// [`city_database`] as DB-IP's city database calls itself.
+pub fn dbip_city_database() -> Vec<u8> {
+    mmdb_of("DBIP-City-Lite", &city_networks())
+}
+
+fn city_networks() -> Vec<(Ipv4Addr, u8, Value)> {
+    let Value::Map(mut bhubaneswar) = place("IN", "Bhubaneswar") else {
+        unreachable!()
+    };
+    bhubaneswar.push((
+        "location",
+        Value::Map(vec![
+            ("latitude", Value::F64(20.2961)),
+            ("longitude", Value::F64(85.8245)),
+        ]),
+    ));
+    vec![
+        (Ipv4Addr::new(203, 0, 113, 0), 24, Value::Map(bhubaneswar)),
         (
             Ipv4Addr::new(198, 51, 100, 0),
             24,
@@ -180,7 +207,7 @@ pub fn city_database() -> Vec<u8> {
             25,
             Value::Text("not a record"),
         ),
-    ])
+    ]
 }
 
 /// Writes [`city_database`] into `dir` and answers its path.

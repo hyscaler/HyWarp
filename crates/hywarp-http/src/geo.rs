@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The country and city of an address, read from the GeoIP database an
-//! administrator names in `GEOIP_DATABASE`
-//! (docs/adr/0022-detailed-analytics.md).
+//! The country and city of an address, read from a GeoIP database: the
+//! file an administrator names in `GEOIP_DATABASE`, or DB-IP's free one
+//! the server downloads itself (`geo_update`,
+//! docs/adr/0022-detailed-analytics.md).
 //!
 //! The file is in MaxMind's MMDB format with the GeoLite2 layout
 //! (`country.iso_code`, `city.names.en`), which DB-IP's free databases
-//! share. It is read into memory once, when the server starts, so a lookup
-//! touches no disk and no network. HyWarp ships no database.
+//! share. It is read into memory, so a lookup touches no disk and no
+//! network. HyWarp ships no database.
 
 use std::net::IpAddr;
 use std::path::Path;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use hywarp_config::Config;
 use serde::Deserialize;
+use tokio::sync::RwLock;
 
 /// Longest city name kept, in characters.
 pub const CITY_MAX: usize = 100;
@@ -30,6 +32,50 @@ impl std::fmt::Debug for Geo {
     }
 }
 
+/// The GeoIP database in use, if any: a downloaded one replaces it while
+/// the server runs. A lookup holds the lock only to take a reference, so a
+/// replacement never waits for lookups, or they for it, longer than that.
+pub struct GeoIp {
+    current: RwLock<Option<Arc<Geo>>>,
+    downloads: bool,
+}
+
+impl std::fmt::Debug for GeoIp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GeoIp")
+    }
+}
+
+impl GeoIp {
+    /// `geo` to start with; `downloads` when the server fetches its own.
+    pub fn new(geo: Option<Arc<Geo>>, downloads: bool) -> GeoIp {
+        GeoIp {
+            current: RwLock::new(geo),
+            downloads,
+        }
+    }
+
+    /// No database, and none downloaded.
+    pub fn none() -> GeoIp {
+        GeoIp::new(None, false)
+    }
+
+    /// The database in use now.
+    pub async fn current(&self) -> Option<Arc<Geo>> {
+        self.current.read().await.clone()
+    }
+
+    /// Puts `geo` in use from the next lookup on.
+    pub(crate) async fn replace(&self, geo: Geo) {
+        *self.current.write().await = Some(Arc::new(geo));
+    }
+
+    /// Whether the server downloads its database.
+    pub fn downloads(&self) -> bool {
+        self.downloads
+    }
+}
+
 /// Where an address is. Both are empty when the database does not know.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Place {
@@ -37,6 +83,11 @@ pub struct Place {
     pub country: String,
     /// The city's English name.
     pub city: String,
+    /// Its latitude in tenths of a degree, rounded: about 10 km. `None`
+    /// when the record has no position.
+    pub lat_tenths: Option<i64>,
+    /// Its longitude in tenths of a degree, rounded.
+    pub lon_tenths: Option<i64>,
 }
 
 /// The parts of a GeoLite2 record that are read.
@@ -45,6 +96,14 @@ pub struct Place {
 struct Record {
     country: Country,
     city: City,
+    location: Location,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Location {
+    latitude: Option<f64>,
+    longitude: Option<f64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -72,6 +131,18 @@ pub(crate) fn country_code(code: &str) -> String {
         code.to_ascii_uppercase()
     } else {
         String::new()
+    }
+}
+
+/// A position as it is kept: both coordinates in tenths of a degree,
+/// rounded, or neither when one is missing or out of range.
+pub(crate) fn tenths(latitude: Option<f64>, longitude: Option<f64>) -> (Option<i64>, Option<i64>) {
+    match (latitude, longitude) {
+        (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => (
+            Some((lat * 10.0).round() as i64),
+            Some((lon * 10.0).round() as i64),
+        ),
+        _ => (None, None),
     }
 }
 
@@ -110,6 +181,17 @@ impl Geo {
         &self.reader.metadata().database_type
     }
 
+    /// The nodes of its search tree: millions in a real city database.
+    pub(crate) fn nodes(&self) -> u32 {
+        self.reader.metadata().node_count
+    }
+
+    /// Whether DB-IP made it, so the places it gives carry their credit
+    /// (CC BY 4.0).
+    pub fn by_dbip(&self) -> bool {
+        self.kind().starts_with("DBIP-")
+    }
+
     /// Where `ip` is. An address the database does not know, or a record it
     /// cannot read, is nowhere.
     pub fn place(&self, ip: IpAddr) -> Place {
@@ -120,9 +202,12 @@ impl Geo {
             .ok()
             .flatten()
             .unwrap_or_default();
+        let (lat_tenths, lon_tenths) = tenths(record.location.latitude, record.location.longitude);
         Place {
             country: country_code(&record.country.iso_code),
             city: city_name(&record.city.names.en),
+            lat_tenths,
+            lon_tenths,
         }
     }
 }

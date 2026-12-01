@@ -302,7 +302,7 @@ pub(crate) async fn install(
     let ready = Ready {
         db,
         config: Arc::new(config),
-        geo: None,
+        geo: Arc::new(crate::GeoIp::none()),
     };
     let admin = answers.admin.as_ref().map(|admin| admin.email.as_str());
     crate::audit::record(&ready, app.now(), None, "setup.completed", admin, &ip).await;

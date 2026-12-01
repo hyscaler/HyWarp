@@ -151,9 +151,11 @@ async fn record(pending: &Pending) -> Result<(), DbError> {
         return Ok(());
     };
     let seen = agent::classify(&detail.user_agent);
+    // The database in use now: a download may replace it at any time.
+    let geo = pending.ready.geo.current().await;
     let place = detail
         .ip
-        .zip(pending.ready.geo.as_deref())
+        .zip(geo)
         .map(|(ip, geo)| geo.place(ip))
         .unwrap_or_default();
     let ip = detail.ip.map(|ip| ip.to_string()).unwrap_or_default();
@@ -169,6 +171,8 @@ async fn record(pending: &Pending) -> Result<(), DbError> {
         bot: pending.bot,
         country: &place.country,
         city: &place.city,
+        lat_tenths: place.lat_tenths,
+        lon_tenths: place.lon_tenths,
         screen_token: detail.screen_token.as_deref(),
     })
     .await

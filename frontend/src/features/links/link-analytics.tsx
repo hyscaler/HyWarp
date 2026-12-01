@@ -180,6 +180,25 @@ export function LinkAnalytics({ id }: { id: number }) {
             )}
           </div>
 
+          {detail?.location_pending && (
+            <p className='text-sm text-muted-foreground'>
+              Countries and cities show once the location database has
+              downloaded, usually within minutes of the server starting. Clicks
+              made before then have no place.
+            </p>
+          )}
+          {detail?.location_attribution === 'db-ip' && (
+            <p className='text-sm text-muted-foreground'>
+              <a
+                href='https://db-ip.com'
+                className='underline underline-offset-4'
+                rel='noreferrer'
+              >
+                IP Geolocation by DB-IP
+              </a>
+            </p>
+          )}
+
           {detail ? (
             <section aria-labelledby='recent-clicks' className='grid gap-3'>
               <div className='flex flex-wrap items-end justify-between gap-2'>
@@ -189,7 +208,8 @@ export function LinkAnalytics({ id }: { id: number }) {
                   </h2>
                   <p className='text-sm text-muted-foreground'>
                     Single clicks are deleted after {detail.retention_days}{' '}
-                    days. The counts above stay.
+                    days. The counts above stay. Visitors' addresses are never
+                    shown.
                   </p>
                 </div>
                 <Button asChild variant='outline'>
@@ -212,8 +232,9 @@ export function LinkAnalytics({ id }: { id: number }) {
                   This installation counts clicks per day and referring site,
                   and keeps nothing about visitors. Whoever runs it can set{' '}
                   <code>ANALYTICS_DETAILED=true</code> in its <code>.env</code>{' '}
-                  file to keep a row per click: address, browser, device, screen
-                  size and, with a GeoIP database, country and city.
+                  file to keep a row per click: browser, device, screen size,
+                  country and city. The visitor's address is kept to count
+                  visitors by, and is never shown.
                 </p>
                 <p>
                   Addresses are personal data in many countries. The deployment

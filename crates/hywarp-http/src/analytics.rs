@@ -6,14 +6,18 @@
 //! devices, places and single clicks kept for it.
 //!
 //! Like the statistics, all of it is for members of the link's workspace
-//! only. Addresses and user agents are personal data: a non-member, a site
-//! admin included, gets `404`, and nothing here is logged but who asked.
+//! only: a non-member, a site admin included, gets `404`, and nothing here
+//! is logged but who asked.
+//!
+//! A visitor's address and user agent are personal data. They are kept to
+//! count visitors by and answered to nobody: not in the breakdowns, not in
+//! the list of clicks and not in the export.
 
 use axum::Json;
 use axum::extract::{Path, Query};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use hywarp_db::{Dimension, Link, Share, Visit, VisitRange};
+use hywarp_db::{CityClicks, Dimension, Link, Share, Visit, VisitRange};
 use hywarp_links::csv;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,9 +42,8 @@ const PAGE_MAX: i64 = 200;
 pub(crate) const EXPORT_MAX: i64 = 50_000;
 
 /// The columns of the export.
-const COLUMNS: [&str; 12] = [
+const COLUMNS: [&str; 10] = [
     "time",
-    "address",
     "device",
     "system",
     "browser",
@@ -50,7 +53,6 @@ const COLUMNS: [&str; 12] = [
     "screen_height",
     "country",
     "city",
-    "user_agent",
 ];
 
 /// A range of UTC days as asked for: `YYYY-MM-DD`, both included.
@@ -135,11 +137,34 @@ fn shares_json(shares: &[Share]) -> Vec<Value> {
         .collect()
 }
 
+/// A city's place in the breakdown: its name, country and clicks, and
+/// where it is in degrees to one decimal, when known. Never a single
+/// click's.
+fn city_json(city: &CityClicks) -> Value {
+    let mut out = json!({ "city": city.city, "country": city.country, "clicks": city.clicks });
+    if let (Some(lat), Some(lon), Some(fields)) =
+        (city.lat_tenths, city.lon_tenths, out.as_object_mut())
+    {
+        fields.insert("lat".into(), json!(degrees(lat)));
+        fields.insert("lon".into(), json!(degrees(lon)));
+    }
+    out
+}
+
+/// Tenths of a degree as degrees.
+fn degrees(tenths: i64) -> f64 {
+    tenths as f64 / 10.0
+}
+
 /// What detailed analytics kept of people's clicks in `range`. Countries
-/// and cities are read only with a GeoIP database configured.
+/// and cities are read only while a GeoIP database is in use.
 async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiError> {
     let db = &authed.ready.db;
-    let location = authed.ready.geo.is_some();
+    let geo = authed.ready.geo.current().await;
+    let location = geo.is_some();
+    // DB-IP's licence asks for a link to it wherever its places show.
+    let attribution = geo.filter(|geo| geo.by_dbip()).map(|_| "db-ip");
+    let pending = !location && authed.ready.geo.downloads();
     let visitors = db.visitors(range).await?;
     let devices = db.visit_shares(Dimension::Device, range, TOP).await?;
     let systems = db.visit_shares(Dimension::Os, range, TOP).await?;
@@ -157,13 +182,12 @@ async fn detail_json(authed: &Authed, range: VisitRange) -> Result<Value, ApiErr
         .iter()
         .map(|s| json!({ "width": s.width, "height": s.height, "clicks": s.clicks }))
         .collect();
-    let cities: Vec<Value> = cities
-        .iter()
-        .map(|c| json!({ "city": c.city, "country": c.country, "clicks": c.clicks }))
-        .collect();
+    let cities: Vec<Value> = cities.iter().map(city_json).collect();
     Ok(json!({
         "retention_days": authed.ready.config.analytics.retention_days,
         "location": location,
+        "location_pending": pending,
+        "location_attribution": attribution,
         "visitors": visitors,
         "devices": shares_json(&devices),
         "systems": shares_json(&systems),
@@ -210,8 +234,6 @@ fn visit_json(visit: &Visit) -> Value {
     json!({
         "id": visit.id,
         "at": visit.clicked_at,
-        "ip": visit.ip,
-        "user_agent": visit.user_agent,
         "device": visit.device,
         "system": visit.os,
         "browser": visit.browser,
@@ -233,8 +255,9 @@ pub(crate) struct ClicksQuery {
 }
 
 /// `GET /api/v1/links/{id}/clicks?from=&to=&before=&limit=`: the single
-/// clicks kept in the range, bots too, newest first: `limit` of them (50
-/// by default, at most 200) with an ID below `before`. `next` is the
+/// clicks kept in the range, bots too, newest first, without the
+/// visitor's address or user agent: `limit` of them (50 by default, at
+/// most 200) with an ID below `before`. `next` is the
 /// `before` of the following page, `null` on the last. For every member of
 /// the link's workspace; `404` for others and while detailed analytics
 /// are off.
@@ -284,7 +307,6 @@ pub(crate) async fn export(
             &mut out,
             &[
                 &time,
-                &visit.ip,
                 &visit.device,
                 &visit.os,
                 &visit.browser,
@@ -294,7 +316,6 @@ pub(crate) async fn export(
                 &height,
                 &visit.country,
                 &visit.city,
-                &visit.user_agent,
             ],
         );
     }

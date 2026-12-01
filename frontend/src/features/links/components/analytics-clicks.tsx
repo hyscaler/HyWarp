@@ -60,7 +60,6 @@ export function AnalyticsClicks({ id, range, location }: Props) {
           <TableHeader>
             <TableRow>
               <TableHead scope='col'>Time</TableHead>
-              <TableHead scope='col'>Address</TableHead>
               <TableHead scope='col'>Device</TableHead>
               <TableHead scope='col'>Referrer</TableHead>
               {location && <TableHead scope='col'>Location</TableHead>}
@@ -73,11 +72,8 @@ export function AnalyticsClicks({ id, range, location }: Props) {
                 <TableCell className='text-nowrap'>
                   {formatTimestamp(click.at)}
                 </TableCell>
-                <TableCell className='font-mono text-nowrap'>
-                  {click.ip || 'Unknown'}
-                </TableCell>
                 <TableCell className='text-nowrap'>
-                  <span title={click.user_agent}>{agentName(click)}</span>{' '}
+                  {agentName(click)}{' '}
                   {click.bot && <Badge variant='secondary'>Bot</Badge>}
                 </TableCell>
                 <TableCell className='max-w-56 truncate'>
