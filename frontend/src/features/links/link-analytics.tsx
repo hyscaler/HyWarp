@@ -38,7 +38,10 @@ function Figures({ items }: { items: Figure[] }) {
       {items.map((item, index) => (
         <div
           key={item.label}
-          className={cn('p-4 sm:p-5', index === 0 && 'max-sm:col-span-2')}
+          className={cn(
+            'p-4 sm:p-5',
+            index === 0 && items.length % 2 === 1 && 'max-sm:col-span-2'
+          )}
         >
           <dt className='text-sm text-muted-foreground'>{item.label}</dt>
           <dd

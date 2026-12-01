@@ -34,6 +34,7 @@ export function CopyButton({
   label,
   className,
   variant = 'ghost',
+  copiedText,
   children,
 }: {
   text: string
@@ -41,6 +42,8 @@ export function CopyButton({
   label: string
   className?: string
   variant?: 'ghost' | 'outline' | 'default'
+  /** What the toast says once copied; the text itself by default. */
+  copiedText?: string
   /** A visible label; an icon button without it. */
   children?: React.ReactNode
 }) {
@@ -62,10 +65,10 @@ export function CopyButton({
         navigator.clipboard.writeText(text).then(
           () => {
             setCopied(true)
-            toast.success(`Copied ${text}`)
+            toast.success(copiedText ?? `Copied ${text}`)
           },
           () =>
-            toast.error('Copying is not allowed here. Select the link instead.')
+            toast.error('Copying is not allowed here. Select the text instead.')
         )
       }
     >

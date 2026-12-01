@@ -198,6 +198,16 @@ export function Organization() {
                   to='/organization'
                   search={name === 'general' ? {} : { tab: name }}
                   aria-current={name === tab ? 'page' : undefined}
+                  // On a phone the tabs scroll: keep the open one in view.
+                  ref={
+                    name === tab
+                      ? (element) =>
+                          element?.scrollIntoView?.({
+                            block: 'nearest',
+                            inline: 'nearest',
+                          })
+                      : undefined
+                  }
                   className={cn(
                     'inline-flex min-h-11 items-center border-b-2 px-3 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                     name === tab

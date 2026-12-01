@@ -146,20 +146,6 @@ export function deviceName(device: string): string {
   return DEVICE_NAMES[device] ?? device
 }
 
-/** What a click was made with: the device, system and browser that are known, or `Unknown`. */
-export function agentName(click: {
-  device: string
-  system: string
-  browser: string
-}): string {
-  const known = [
-    click.device === 'other' ? '' : deviceName(click.device),
-    click.system === 'Other' ? '' : click.system,
-    click.browser === 'Other' ? '' : click.browser,
-  ].filter(Boolean)
-  return known.length > 0 ? known.join(', ') : 'Unknown'
-}
-
 /** Where a click came from: the city and country, either alone, or nothing. */
 export function placeName(
   click: { city: string; country: string },

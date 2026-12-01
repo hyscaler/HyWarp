@@ -73,10 +73,7 @@ export function UsersTable({
           </div>
         </ListCell>
         <ListCell label='Role'>
-          <Badge
-            variant={user.role === 'admin' ? 'default' : 'secondary'}
-            className='capitalize'
-          >
+          <Badge variant={user.role === 'admin' ? 'default' : 'secondary'}>
             {user.role === 'admin' ? 'Site admin' : 'Member'}
           </Badge>
         </ListCell>

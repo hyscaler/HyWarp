@@ -53,7 +53,6 @@ import {
   ListRow,
   ListTable,
 } from '@/components/list/list-table'
-import { ListToolbar } from '@/components/list/list-toolbar'
 import { RelativeTime } from '@/components/relative-time'
 import { Pager } from '../components/pager'
 import { WorkspaceRoleSelect } from './role-select'
@@ -257,16 +256,20 @@ export function InvitationsTab({ organization }: { organization: Workspace }) {
       className='flex flex-col gap-4'
       aria-labelledby='invitations-heading'
     >
-      <h2 id='invitations-heading' className='sr-only'>
-        Open invitations
-      </h2>
-      <ListToolbar
-        primary={
-          <Button onClick={() => setInviting(true)}>
-            <Plus aria-hidden='true' /> Invite
-          </Button>
-        }
-      />
+      <div className='flex flex-wrap items-end justify-between gap-3'>
+        <div className='max-w-2xl'>
+          <h2 id='invitations-heading' className='text-base font-semibold'>
+            Open invitations
+          </h2>
+          <p className='text-sm text-muted-foreground'>
+            Each works for 7 days and only for the email it was sent to. Send
+            one again for a new link and 7 more days.
+          </p>
+        </div>
+        <Button onClick={() => setInviting(true)}>
+          <Plus aria-hidden='true' /> Invite
+        </Button>
+      </div>
       <ListTable caption={`Open invitations to ${organization.name}`}>
         <ListHeader>
           <ListHead>Invited</ListHead>

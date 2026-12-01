@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Check, Copy, KeyRound } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import type { NewApiToken } from '@/api/tokens'
-import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useCreateToken, useMyTokens, useRevokeToken } from '@/hooks/use-tokens'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -17,13 +16,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
+import { CopyButton } from '@/components/short-link'
 import { ContentSection } from '../components/content-section'
 
 const EXPIRY = [
@@ -40,7 +42,6 @@ export function SettingsTokens() {
   const [name, setName] = useState('')
   const [expiry, setExpiry] = useState('90')
   const [made, setMade] = useState<NewApiToken | null>(null)
-  const [copied, setCopied] = useState(false)
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -50,17 +51,11 @@ export function SettingsTokens() {
       {
         onSuccess: (token) => {
           setMade(token)
-          setCopied(false)
           setName('')
         },
         onError: handleServerError,
       }
     )
-  }
-
-  async function copy(token: string) {
-    await navigator.clipboard.writeText(token)
-    setCopied(true)
   }
 
   return (
@@ -71,27 +66,33 @@ export function SettingsTokens() {
       <div className='space-y-6'>
         {made && (
           <Alert>
-            <KeyRound />
+            <KeyRound aria-hidden='true' />
             <AlertTitle>Copy your new token now</AlertTitle>
             <AlertDescription className='space-y-2'>
               <p>It is shown only this once.</p>
-              <div className='flex gap-2'>
-                <Input readOnly value={made.token} className='font-mono' />
-                <Button
-                  type='button'
+              <div className='flex w-full items-center gap-2'>
+                <Input
+                  readOnly
+                  aria-label='New token'
+                  value={made.token}
+                  className='font-mono text-xs'
+                  onFocus={(event) => event.target.select()}
+                />
+                <CopyButton
+                  text={made.token}
+                  label='Copy the new token'
+                  copiedText='Token copied.'
                   variant='outline'
-                  size='icon'
-                  onClick={() => copy(made.token)}
-                >
-                  {copied ? <Check /> : <Copy />}
-                  <span className='sr-only'>Copy</span>
-                </Button>
+                />
               </div>
             </AlertDescription>
           </Alert>
         )}
-        <form onSubmit={submit} className='flex flex-wrap items-end gap-3'>
-          <div className='grid gap-2'>
+        <form
+          onSubmit={submit}
+          className='flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4'
+        >
+          <div className='grid min-w-48 flex-1 gap-2'>
             <Label htmlFor='token-name'>Name</Label>
             <Input
               id='token-name'
@@ -102,9 +103,9 @@ export function SettingsTokens() {
             />
           </div>
           <div className='grid gap-2'>
-            <Label>Expires</Label>
+            <span className='text-sm font-medium'>Expires</span>
             <Select value={expiry} onValueChange={setExpiry}>
-              <SelectTrigger className='w-36'>
+              <SelectTrigger className='w-36' aria-label='Expires'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -118,57 +119,54 @@ export function SettingsTokens() {
           </div>
           <Button disabled={create.isPending}>Create token</Button>
         </form>
-        <div className='overflow-x-auto rounded-md border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Token</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>Expires</TableHead>
-                <TableHead className='sticky-end'>
-                  <span className='sr-only'>Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data?.items.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5}>No tokens yet.</TableCell>
-                </TableRow>
-              )}
-              {data?.items.map((token) => (
-                <TableRow key={token.id}>
-                  <TableCell className='font-medium'>{token.name}</TableCell>
-                  <TableCell className='font-mono text-xs'>
+        <ListTable caption='Your API tokens'>
+          <ListHeader>
+            <ListHead>Token</ListHead>
+            <ListHead>Last used</ListHead>
+            <ListHead>Expires</ListHead>
+            <ListHead>
+              <span className='sr-only'>Actions</span>
+            </ListHead>
+          </ListHeader>
+          <ListBody>
+            {data?.items.length === 0 && (
+              <ListMessage columns={4}>
+                No tokens yet. Make one for a script that uses the API as you.
+              </ListMessage>
+            )}
+            {data?.items.map((token) => (
+              <ListRow key={token.id}>
+                <ListCell kind='primary'>
+                  <div className='font-medium wrap-anywhere'>{token.name}</div>
+                  <div className='font-mono text-xs text-muted-foreground'>
                     {token.prefix}...
-                  </TableCell>
-                  <TableCell>{formatTimestamp(token.last_used_at)}</TableCell>
-                  <TableCell>
-                    {token.expires_at
-                      ? formatTimestamp(token.expires_at)
-                      : 'Never'}
-                  </TableCell>
-                  <TableCell className='sticky-end text-end'>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      disabled={revoke.isPending}
-                      onClick={() =>
-                        revoke.mutate(token.id, {
-                          onSuccess: () => toast.success('Token revoked.'),
-                          onError: handleServerError,
-                        })
-                      }
-                    >
-                      Revoke
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+                  </div>
+                </ListCell>
+                <ListCell label='Last used'>
+                  <RelativeTime seconds={token.last_used_at} />
+                </ListCell>
+                <ListCell label='Expires'>
+                  <RelativeTime seconds={token.expires_at} />
+                </ListCell>
+                <ListCell kind='actions'>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    disabled={revoke.isPending}
+                    onClick={() =>
+                      revoke.mutate(token.id, {
+                        onSuccess: () => toast.success('Token revoked.'),
+                        onError: handleServerError,
+                      })
+                    }
+                  >
+                    Revoke<span className='sr-only'> {token.name}</span>
+                  </Button>
+                </ListCell>
+              </ListRow>
+            ))}
+          </ListBody>
+        </ListTable>
       </div>
     </ContentSection>
   )

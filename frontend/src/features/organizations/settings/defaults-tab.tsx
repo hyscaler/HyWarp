@@ -50,9 +50,9 @@ export function DefaultsTab({ organization }: { organization: Workspace }) {
   }
 
   return (
-    <section className='flex flex-col gap-3' aria-labelledby='defaults-heading'>
-      <div>
-        <h2 id='defaults-heading' className='text-lg font-semibold'>
+    <section className='flex flex-col gap-4' aria-labelledby='defaults-heading'>
+      <div className='max-w-2xl'>
+        <h2 id='defaults-heading' className='text-base font-semibold'>
           Link defaults
         </h2>
         <p className='text-sm text-muted-foreground'>
@@ -63,32 +63,43 @@ export function DefaultsTab({ organization }: { organization: Workspace }) {
       <form
         onSubmit={submit}
         noValidate
-        className='flex max-w-2xl flex-col gap-4'
+        className='max-w-2xl divide-y rounded-xl border bg-card'
       >
-        <div className='grid gap-2'>
-          <Label htmlFor='default-expiry'>Default expiry in days</Label>
-          <Input
-            id='default-expiry'
-            inputMode='numeric'
-            className='w-40'
-            value={days}
-            onChange={(event) => setDays(event.target.value)}
-            aria-invalid={problem !== null}
-            aria-describedby='default-expiry-hint'
-          />
-          <p
-            id='default-expiry-hint'
-            className={
-              problem
-                ? 'text-sm text-destructive'
-                : 'text-sm text-muted-foreground'
-            }
-          >
-            {problem ??
-              'Leave empty for links that never expire. Otherwise 1 to 3650 days.'}
-          </p>
+        <div className='grid gap-2 p-4 sm:grid-cols-[minmax(0,1fr)_10rem] sm:items-start sm:gap-6 sm:p-5'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='default-expiry'>Expiry</Label>
+            <p
+              id='default-expiry-hint'
+              className={
+                problem
+                  ? 'text-sm text-destructive'
+                  : 'text-sm text-muted-foreground'
+              }
+            >
+              {problem ??
+                'Days after which a new link stops working. Leave empty for links that never expire, or 1 to 3650.'}
+            </p>
+          </div>
+          <div className='relative'>
+            <Input
+              id='default-expiry'
+              inputMode='numeric'
+              placeholder='Never'
+              className='pe-12'
+              value={days}
+              onChange={(event) => setDays(event.target.value)}
+              aria-invalid={problem !== null}
+              aria-describedby='default-expiry-hint'
+            />
+            <span
+              aria-hidden='true'
+              className='pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground'
+            >
+              days
+            </span>
+          </div>
         </div>
-        <div className='flex flex-row items-center justify-between gap-4 rounded-lg border p-3'>
+        <div className='flex items-center justify-between gap-6 p-4 sm:p-5'>
           <div className='space-y-0.5'>
             <Label htmlFor='default-mobile-only'>Mobile only</Label>
             <p className='text-sm text-muted-foreground'>
@@ -102,7 +113,7 @@ export function DefaultsTab({ organization }: { organization: Workspace }) {
             onCheckedChange={setMobileOnly}
           />
         </div>
-        <div className='flex flex-row items-center justify-between gap-4 rounded-lg border p-3'>
+        <div className='flex items-center justify-between gap-6 p-4 sm:p-5'>
           <div className='space-y-0.5'>
             <Label htmlFor='default-member-slugs'>
               Members may choose custom slugs
@@ -118,9 +129,9 @@ export function DefaultsTab({ organization }: { organization: Workspace }) {
             onCheckedChange={setMemberSlugs}
           />
         </div>
-        <div>
+        <div className='flex justify-end bg-muted/40 p-3 sm:px-5'>
           <Button type='submit' disabled={save.isPending}>
-            Save
+            Save defaults
           </Button>
         </div>
       </form>
