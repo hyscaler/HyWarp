@@ -935,3 +935,96 @@ fn analytics_settings_that_are_refused() {
         assert_eq!(err.to_string(), message, "{pairs:?}");
     }
 }
+
+fn pages_env(dir: &Path, pairs: &[(&str, &str)]) -> Result<Pages, ConfigError> {
+    let mut all = vec![("DATABASE_URL", "sqlite://a.db")];
+    all.extend_from_slice(pairs);
+    load(dir, &env(&all)).map(|config| config.unwrap().pages)
+}
+
+#[test]
+fn public_pages_come_from_the_public_folder_by_default() {
+    let dir = home();
+    assert_eq!(DEFAULT_PUBLIC_DIR, "public");
+    assert_eq!(
+        pages_env(dir.path(), &[]),
+        Ok(Pages {
+            public_dir: Some(dir.path().join("public")),
+            scripts: false,
+            privacy_url: None,
+        })
+    );
+    // A folder of the operator's choice, relative to the installation.
+    let www = pages_env(dir.path(), &[("PUBLIC_DIR", " www/site ")]).unwrap();
+    assert_eq!(www.public_dir, Some(dir.path().join("www/site")));
+    // An absolute one is used as it is.
+    let elsewhere = dir.path().join("elsewhere");
+    let absolute = pages_env(dir.path(), &[("PUBLIC_DIR", elsewhere.to_str().unwrap())]);
+    assert_eq!(absolute.unwrap().public_dir, Some(elsewhere));
+    // Set empty, the feature is off.
+    for empty in ["", "  "] {
+        let off = pages_env(dir.path(), &[("PUBLIC_DIR", empty)]).unwrap();
+        assert_eq!(off.public_dir, None, "{empty:?}");
+    }
+    let scripts = pages_env(dir.path(), &[("PUBLIC_SCRIPTS", "true")]).unwrap();
+    assert!(scripts.scripts);
+    assert_eq!(
+        pages_env(dir.path(), &[("PUBLIC_SCRIPTS", "maybe")]),
+        Err(ConfigError::Invalid {
+            key: "PUBLIC_SCRIPTS",
+            reason: "must be true or false".into()
+        })
+    );
+}
+
+#[test]
+fn the_privacy_url_is_a_path_here_or_an_https_address() {
+    let dir = home();
+    for good in [
+        "/privacy",
+        "/privacy/",
+        "/legal/privacy.html#cookies",
+        "/p?lang=en&x=1",
+        "https://example.com/privacy",
+        "https://e",
+    ] {
+        let pages = pages_env(dir.path(), &[("PRIVACY_URL", good)]).unwrap();
+        assert_eq!(pages.privacy_url.as_deref(), Some(good));
+    }
+    let trimmed = pages_env(dir.path(), &[("PRIVACY_URL", " /privacy ")]).unwrap();
+    assert_eq!(trimmed.privacy_url.as_deref(), Some("/privacy"));
+    let longest = format!("/{}", "p".repeat(PRIVACY_URL_MAX - 1));
+    assert_eq!(parse_privacy_url(&longest), Ok(longest.clone()));
+    let shape = "must be a path on this server such as /privacy, or an https:// address";
+    let plain =
+        "must be at most 2048 characters, with no spaces, quotes, angle brackets or backslashes";
+    for (bad, reason) in [
+        ("privacy", shape),
+        ("//evil.example/privacy", shape),
+        ("http://example.com/privacy", shape),
+        ("https://", shape),
+        ("javascript:alert(1)", shape),
+        ("/a b", plain),
+        ("/a\"onmouseover=x", plain),
+        ("/a'b", plain),
+        ("/<script>", plain),
+        ("/a>b", plain),
+        ("/a\\b", plain),
+        ("/a`b", plain),
+        ("/a\tb", plain),
+        ("/é", plain),
+    ] {
+        assert_eq!(parse_privacy_url(bad), Err(reason.to_string()), "{bad:?}");
+    }
+    assert_eq!(
+        parse_privacy_url(&format!("{longest}p")),
+        Err(plain.to_string())
+    );
+    assert_eq!(
+        pages_env(dir.path(), &[("PRIVACY_URL", "privacy")]),
+        Err(ConfigError::Invalid {
+            key: "PRIVACY_URL",
+            reason: shape.into()
+        })
+    );
+}

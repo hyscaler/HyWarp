@@ -263,6 +263,79 @@ pub struct Config {
     pub captcha: Option<Captcha>,
     /// `ANALYTICS_*` and `GEOIP_*`: what is kept of each click (ADR 0022).
     pub analytics: Analytics,
+    /// `PUBLIC_DIR`, `PUBLIC_SCRIPTS` and `PRIVACY_URL`: the installation's
+    /// own pages (ADR 0027).
+    pub pages: Pages,
+}
+
+/// The installation's own pages (ADR 0027).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pages {
+    /// `PUBLIC_DIR`: the folder whose files are served as they are,
+    /// [`DEFAULT_PUBLIC_DIR`] in the installation folder unless set; a
+    /// relative path starts at the installation folder. `None` when set
+    /// empty, which turns the feature off. A folder that is not there
+    /// serves nothing.
+    pub public_dir: Option<PathBuf>,
+    /// `PUBLIC_SCRIPTS`: whether those pages may run scripts of their own
+    /// origin (default `false`: no script runs).
+    pub scripts: bool,
+    /// `PRIVACY_URL`: where the privacy policy is, a path on this server
+    /// such as `/privacy` or an `https://` address. The dashboard, the
+    /// sign-up page and the brief page link to it.
+    pub privacy_url: Option<String>,
+}
+
+/// Default `PUBLIC_DIR`, in the installation folder.
+pub const DEFAULT_PUBLIC_DIR: &str = "public";
+
+/// Longest `PRIVACY_URL`, in bytes.
+pub const PRIVACY_URL_MAX: usize = 2048;
+
+/// Reads `PUBLIC_DIR`, `PUBLIC_SCRIPTS` and `PRIVACY_URL`. `public_dir` is
+/// the value as set, empty included, which `get` leaves out.
+fn pages<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    public_dir: Option<&str>,
+    home: &Path,
+) -> Result<Pages, ConfigError> {
+    let invalid = |key: &'static str| move |reason: String| ConfigError::Invalid { key, reason };
+    let public_dir = match public_dir.map(str::trim) {
+        Some("") => None,
+        Some(dir) => Some(home.join(dir)),
+        None => Some(home.join(DEFAULT_PUBLIC_DIR)),
+    };
+    let scripts = parse_bool(get("PUBLIC_SCRIPTS")).map_err(invalid("PUBLIC_SCRIPTS"))?;
+    let privacy_url = get("PRIVACY_URL")
+        .map(parse_privacy_url)
+        .transpose()
+        .map_err(invalid("PRIVACY_URL"))?;
+    Ok(Pages {
+        public_dir,
+        scripts,
+        privacy_url,
+    })
+}
+
+/// Parses `PRIVACY_URL`: a path on this server (`/privacy`) or an
+/// `https://` address, at most [`PRIVACY_URL_MAX`] bytes of printable
+/// ASCII with no quote, angle bracket or backslash, so it can go into a
+/// page's link as it is.
+pub fn parse_privacy_url(url: &str) -> Result<String, String> {
+    let path = url.starts_with('/') && !url.starts_with("//");
+    let https = url.len() > "https://".len() && url.starts_with("https://");
+    let plain = url
+        .chars()
+        .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'));
+    if !(path || https) {
+        Err("must be a path on this server such as /privacy, or an https:// address".into())
+    } else if url.len() > PRIVACY_URL_MAX || !plain {
+        Err(format!(
+            "must be at most {PRIVACY_URL_MAX} characters, with no spaces, quotes, angle brackets or backslashes"
+        ))
+    } else {
+        Ok(url.to_string())
+    }
 }
 
 /// What is kept of each click (ADR 0022). Off by default: then only the
@@ -771,6 +844,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
     };
     let captcha = captcha(get)?;
     let analytics = analytics(get, home)?;
+    let pages = pages(get, values.get("PUBLIC_DIR").map(String::as_str), home)?;
     Ok(Config {
         database,
         server: Server {
@@ -790,6 +864,7 @@ fn parse(values: &HashMap<String, String>, home: &Path) -> Result<Config, Config
         link_create_per_hour,
         captcha,
         analytics,
+        pages,
     })
 }
 
