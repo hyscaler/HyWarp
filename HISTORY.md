@@ -2,6 +2,15 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: The installation's own pages
+
+- The owner asked for custom HTML pages and folders in a public folder, so hywarp.com can publish a privacy policy before detailed analytics are turned on there ([ADR 0027](docs/adr/0027-public-pages.md))
+- `PUBLIC_DIR` (default `public`, empty turns it off) is served read-only on the dashboard host, read at each request; its top-level entries are kept in memory and read again every 5 seconds. The application's own paths win, then the folder, then short links. `about`, `docs`, `help`, `privacy`, `static` and `terms` stay reserved for slugs and are left to pages
+- A slug that a top-level entry has is refused as reserved on every path that chooses one, generated slugs skip them, and a link hidden by an entry added later is logged at start and when the folder changes
+- Names are a fixed alphabet with no leading or trailing dot, never decoded (the `public_paths` fuzz target); links and junctions are refused at every step and the resolved file must lie in the folder; 8 MiB a file; types from a fixed table, everything else a download
+- The pages run no script by default (`script-src 'none'`, no forms, frames or plugins); `PUBLIC_SCRIPTS=true` allows script files of this origin. `Cache-Control: public, max-age=300` and an ETag from size and modification time
+- `PRIVACY_URL` and `GET /api/v1/site`: a Privacy link in the home page's footer, the dashboard's sidebar, under the sign-up form and on the brief page
+
 ## 2026-12-01: Several servers on one PostgreSQL database
 
 - [ADR 0024](docs/adr/0024-several-instances.md) amends ADR 0002, 0010 and 0016: several servers, each in its own folder, can serve one installation on one PostgreSQL database behind a load balancer. SQLite stays one server, and a second server on the same file stops with a message
