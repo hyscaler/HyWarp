@@ -148,7 +148,9 @@ async fn a_workspace_sums_its_links() {
         );
         // Most clicks first; a link without clicks in the range is absent.
         assert_eq!(
-            db.workspace_top_links(mine, DAY, DAY + 1, 10).await.unwrap(),
+            db.workspace_top_links(mine, DAY, DAY + 1, 10)
+                .await
+                .unwrap(),
             [top(one, "one", "The first", 3), top(two, "two", "", 2)],
             "{which}"
         );
@@ -184,7 +186,9 @@ async fn a_workspace_sums_its_links() {
             "{which}"
         );
         assert_eq!(
-            db.workspace_top_links(mine, DAY, DAY + 1, 10).await.unwrap(),
+            db.workspace_top_links(mine, DAY, DAY + 1, 10)
+                .await
+                .unwrap(),
             [top(two, "two", "", 2)],
             "{which}"
         );
@@ -267,12 +271,16 @@ async fn countries_are_counted_across_links() {
             "{which}"
         );
         assert_eq!(
-            db.workspace_countries(mine, DAY + 1, DAY + 1).await.unwrap(),
+            db.workspace_countries(mine, DAY + 1, DAY + 1)
+                .await
+                .unwrap(),
             [share("FR", 1)],
             "{which}"
         );
         assert_eq!(
-            db.workspace_countries(mine, DAY + 2, DAY + 3).await.unwrap(),
+            db.workspace_countries(mine, DAY + 2, DAY + 3)
+                .await
+                .unwrap(),
             []
         );
     }

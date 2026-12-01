@@ -155,7 +155,10 @@ async fn a_workspace_sums_its_links() {
 
     // Out of range values are clamped: one day at least, 366 at most.
     let json = summary(&mut ada, mine, "?days=0").await.json();
-    assert_eq!((json["from"].clone(), json["to"].clone()), (json!("2023-11-14"), json!("2023-11-14")));
+    assert_eq!(
+        (json["from"].clone(), json["to"].clone()),
+        (json!("2023-11-14"), json!("2023-11-14"))
+    );
     assert_eq!(json["range_clicks"], 2);
     assert_eq!(json["previous_clicks"], 1);
     assert_eq!(json["previous_bots"], 0);
@@ -213,10 +216,16 @@ async fn only_members_see_it() {
     for client in [&mut admin, &mut eve] {
         problem(&summary(client, org, "").await, StatusCode::NOT_FOUND);
     }
-    problem(&summary(&mut ada_client, 99_999, "").await, StatusCode::NOT_FOUND);
+    problem(
+        &summary(&mut ada_client, 99_999, "").await,
+        StatusCode::NOT_FOUND,
+    );
     // Not signed in.
     let mut nobody = world.client();
-    problem(&summary(&mut nobody, org, "").await, StatusCode::UNAUTHORIZED);
+    problem(
+        &summary(&mut nobody, org, "").await,
+        StatusCode::UNAUTHORIZED,
+    );
 }
 
 #[tokio::test]
@@ -321,8 +330,5 @@ async fn faults_are_reported() {
         );
         db.execute_raw_for_tests(mend).await;
     }
-    assert_eq!(
-        summary(&mut ada, mine, "").await.status,
-        StatusCode::OK
-    );
+    assert_eq!(summary(&mut ada, mine, "").await.status, StatusCode::OK);
 }

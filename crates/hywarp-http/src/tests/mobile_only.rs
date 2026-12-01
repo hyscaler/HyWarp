@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use super::links::{assert_gone, assert_page_style, create, personal};
-use crate::phone::{PHONE_CSP, PHONE_SCRIPT};
 use super::*;
+use crate::phone::{PHONE_CSP, PHONE_SCRIPT};
 
 const TOKEN: &str = "a metrics token of thirty-two chars";
 const TARGET: &str = "https://example.com/app?x=1";

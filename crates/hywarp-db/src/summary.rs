@@ -5,7 +5,7 @@
 //! its visitors. Read only, from the counters of [`crate::Click`] and the
 //! rows of [`crate::NewVisit`].
 
-use crate::{Db, DayClicks, DbError, Share};
+use crate::{DayClicks, Db, DbError, Share};
 
 /// A live link of a workspace and its clicks in a range of days.
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
@@ -23,9 +23,9 @@ pub struct TopLink {
 impl Db {
     /// How many live links a workspace has.
     pub async fn count_links(&self, workspace_id: i64) -> Result<i64, DbError> {
-        sqlx::query_scalar(self.sql(
-            "SELECT COUNT(*) FROM links WHERE workspace_id = $1 AND deleted_at IS NULL",
-        ))
+        sqlx::query_scalar(
+            self.sql("SELECT COUNT(*) FROM links WHERE workspace_id = $1 AND deleted_at IS NULL"),
+        )
         .bind(workspace_id)
         .fetch_one(&self.pool)
         .await
