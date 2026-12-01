@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Current phase
 
@@ -8,7 +8,7 @@ Last updated: 2026-11-30
 
 **Mobile-only links and the link wizard** ([ADR 0021](docs/adr/0021-mobile-only-links.md), HISTORY.md, 2026-11-30): a link with `mobile_only` redirects phones and tablets and shows every other visitor the QR code of its short address; creating and editing a link are full pages in three steps (`/links/new`, `/links/{id}/edit`) in place of the dialog. Both pass every gate, and were checked against the running binary with `curl` and in headless Chrome at 360, 390 and 1440 px in both themes.
 
-**Detailed analytics, as an opt-in** ([ADR 0022](docs/adr/0022-detailed-analytics.md), HISTORY.md, 2026-11-30): with `ANALYTICS_DETAILED=true` each click keeps a row for `ANALYTICS_RETENTION_DAYS`, browsers pass a brief page that reports the screen size, and a link has an analytics page with visitors, devices, places, the single clicks and a CSV export. Off by default, and then ADR 0013 holds unchanged.
+**Detailed analytics, as an opt-in** ([ADR 0022](docs/adr/0022-detailed-analytics.md), HISTORY.md, 2026-11-30): with `ANALYTICS_DETAILED=true` each click keeps a row for `ANALYTICS_RETENTION_DAYS`, browsers pass a brief page that reports the screen size, and a link has an analytics page with visitors, devices, places, the single clicks and a CSV export. Off by default, and then ADR 0013 holds unchanged. Since 2026-12-01 (ADR 0022 amendment) no route, page or export shows anyone a visitor's address or user agent, whatever their role; `hywarp admin erase-visitor --address <ip>` erases one visitor's rows on request; the server downloads DB-IP's free city database into `data/geoip/` and refreshes it monthly in the background (`GEOIP_DOWNLOAD=false` turns that off), with DB-IP's credit on the page; and the city breakdown carries each city's position to a tenth of a degree for a map.
 
 ## Open setup steps
 
@@ -18,7 +18,7 @@ Last updated: 2026-11-30
 - Check the accessibility pass in a real browser at 360 px and 768 px, in both themes: the sticky actions column of every table, tall dialogs scrolling, keyboard focus in menus and the command menu, and the preview and `410` pages on a phone
 - Try the CAPTCHA in a browser with each provider's test keys, then with real keys (docs/DEPLOYMENT.md, "Test keys"): the widget on `/sign-up`, `/forgot-password` and, after three failed sign-ins, `/sign-in`, in both themes and at 360 px, by keyboard and with a screen reader, and with no Content Security Policy errors in the console. Tests ran against a provider of their own, never a real one
 - Open a mobile-only link on a real iPhone, Android phone, Android tablet and iPad, and scan its QR page from a desktop screen with each: tests and `curl` sent the headers those devices send, no device was used. Go through the link wizard with a screen reader (the step heading takes focus, a refused step is announced)
-- Follow a link with detailed analytics on in Firefox, Safari and on a real phone, behind the real proxy: the brief page was checked with `curl` and headless Chrome only. Check that the stored address is the visitor's and not the proxy's, try a real DB-IP or GeoLite2 city file, and write the privacy notice before turning it on anywhere public
+- Follow a link with detailed analytics on in Firefox, Safari and on a real phone, behind the real proxy: the brief page was checked with `curl` and headless Chrome only. Check that the stored address is the visitor's and not the proxy's, and write the privacy notice before turning it on anywhere public. Watch the first monthly refresh of the downloaded DB-IP file on a long-running server (tests used a local stand-in; the real file was fetched once on 2026-12-01). The page shows no map yet: the design pass draws it from the cities' `lat` and `lon`
 
 - Approve or replace the new mark (`frontend/src/assets/logo.tsx` and `frontend/public/images/favicon*`), and look at the new home page and signed-out pages in Firefox and Safari, on a real phone, with a screen reader, and with a CAPTCHA widget in the form: they were checked in headless Chrome only, with the API stubbed
 

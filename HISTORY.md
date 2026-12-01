@@ -2,6 +2,14 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: No visitor addresses for anyone, and DB-IP downloaded at run time
+
+- The owner decided users must not be able to dump visitors' addresses, only analytics on location and the like ([ADR 0022](docs/adr/0022-detailed-analytics.md), amendment). The clicks list and its CSV export no longer hold the address or the user agent, for any role, site admins included; tests read each answer as text for every role. Both are still stored, to count unique visitors, and deleted by retention
+- Rows still show exact times and cities: on a small link the breakdowns single out as much, so no minimum per city was applied
+- `hywarp admin erase-visitor --address <ip>` deletes one visitor's click rows on request, in both forms an IPv4 address is stored in, and audits the count without the address
+- With detailed analytics on and no `GEOIP_DATABASE`, the server downloads DB-IP's IP to City Lite database into `data/geoip/` in the background, looks daily for a new month and replaces the file atomically; a failed download keeps the old one. `GEOIP_DOWNLOAD=false` turns it off. A file named in `GEOIP_DATABASE` still stops the start when it cannot be read; a downloaded one is only logged. The page credits DB-IP (CC BY 4.0)
+- Click rows keep the city's position in tenths of a degree, and the city breakdown answers `lat` and `lon` for a map
+
 ## 2026-12-01: Start at boot without root
 
 - `install-cron.sh` in the Linux archive adds an `@reboot` line for the installation folder to its owner's crontab and starts the server, for servers where root is not at hand for `install-systemd.sh`. It keeps the other lines of the crontab, can be run again safely, and `--uninstall` removes the line

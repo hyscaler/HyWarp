@@ -156,14 +156,21 @@ By default HyWarp counts clicks per link, day and referring site and keeps nothi
 ```
 ANALYTICS_DETAILED=true
 ANALYTICS_RETENTION_DAYS=90                 # 1 to 3650
-GEOIP_DATABASE=data/dbip-city-lite.mmdb     # optional
+GEOIP_DOWNLOAD=true                         # the default; false makes no outbound call
+GEOIP_DATABASE=                             # optional: a file of your own instead
 ```
 
 **Read this before turning it on.** Each click then stores the visitor's full IP address and user agent, with the device, screen size, referring site and, with a GeoIP database, country and city. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
 
 - a privacy notice that says what is collected by its short links, why, and for how long
 - a retention period it can defend. 90 days is a default, not advice; shorter is easier to justify
-- a decision on who may be a member of a workspace, since every member, viewers included, sees the addresses of that workspace's links and can export them
+- a way to answer a request to erase one person's data (below)
+
+Who sees what:
+
+- Every member of a link's workspace, viewers included, sees its counts and breakdowns (devices, systems, browsers, screen sizes, countries, cities and their positions on a map) and its single clicks: time, device, system, browser, referring site, bot flag, screen size, country and city. They can export the clicks as CSV
+- Nobody sees a visitor's address or user agent through HyWarp: not members, not Owners, not site admins. No page, API answer or export holds them
+- The addresses and user agents are still stored, to count unique visitors, and whoever runs the installation can read them in the database. That is why the privacy notice is still needed
 
 What changes for visitors:
 
@@ -174,9 +181,21 @@ Settings:
 
 - `BEHIND_PROXY` must be right first. Behind a proxy without `BEHIND_PROXY=true`, every click stores the proxy's address
 - `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted for good, every hour. The daily counts stay, so totals and charts survive. The sweep also runs with `ANALYTICS_DETAILED` off, so turning it off lets the kept rows run out; `ANALYTICS_RETENTION_DAYS=1` removes them within a day
-- `GEOIP_DATABASE`: the path of an MMDB file with country or city data, relative to the installation folder or absolute. Without it no location is kept and the page hides that section. HyWarp ships no database and downloads none. [DB-IP Lite](https://db-ip.com/db/lite.php) (free, asks for attribution) and [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) (free account) both work; download the `.mmdb` file, unpack it, and replace it when a new one comes out (monthly for DB-IP Lite), then restart. The file is read into memory when the server starts: a few megabytes for a country database, a hundred or more for a city one. A file that cannot be read stops the start with a message, and `./hywarp config check` shows the same
+- Country and city come from [DB-IP's IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite) database, which the server downloads itself into `data/geoip/` and refreshes: it looks once a day whether this month's file is out (DB-IP publishes on the first days of each month) and fetches it once. The download runs in the background, so the server starts and redirects without it; until the first file is in place, a few minutes after the first start, no place is kept and the analytics page says so. A failed or corrupt download is logged and the previous file stays in use. The file is about 60 MB to download and 130 MB on disk and in memory. It needs outbound HTTPS to `download.db-ip.com`
+- DB-IP Lite is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the analytics page links to db-ip.com under its places, as the licence asks. Keep that link if you change the page
+- `GEOIP_DOWNLOAD=false` turns the download off, for an installation that must make no outbound calls. Then no location is kept, unless:
+- `GEOIP_DATABASE` names an MMDB file of your own, relative to the installation folder or absolute; then nothing is downloaded. [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) (free account) or a DB-IP Lite file both work; replace the file when a new one comes out and restart. It is read into memory when the server starts, and a file that cannot be read stops the start with a message; `./hywarp config check` shows the same
 - A link keeps at most 10 000 click rows per day; clicks beyond that are counted but leave no row
-- To erase one visitor's rows on request before they age out, delete them from `link_visits` by `ip` in the database; there is no command for it yet
+
+### Erasing one visitor
+
+To erase a person's click rows on request before they age out, ask them for the IP address they used and run, in the installation folder:
+
+```sh
+./hywarp admin erase-visitor --address 203.0.113.5
+```
+
+It accepts IPv4 and IPv6 in any usual spelling, deletes every click row with that address on every link (an IPv4 address also as an IPv6 socket writes it, `::ffff:203.0.113.5`), prints how many rows went, and writes a `visitor.erased` audit event with the count and not the address. The daily counts stay, as with retention. Behind a proxy without `BEHIND_PROXY=true` the rows hold the proxy's address, so this finds nothing
 
 ## Docker (optional)
 

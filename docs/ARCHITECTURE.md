@@ -22,7 +22,7 @@ A new feature usually adds queries to `hywarp-db` (or a new `<app>-<feature>` cr
 
 `hywarp start` (also the default command):
 
-1. Refuses root (Unix), loads `.env` with the real environment on top, and reads the GeoIP database into memory when `GEOIP_DATABASE` names one
+1. Refuses root (Unix), loads `.env` with the real environment on top, and reads the GeoIP database into memory when `GEOIP_DATABASE` names one. With detailed analytics on and no such file, a background task loads the DB-IP database in `data/geoip/` and downloads a new month's when one is out (ADR 0022); the start never waits for it
 2. Takes the exclusive lock `run/hywarp.lock`; a second server fails here. Holding the lock is what "running" means, so a crash can never leave a stale "running" state behind
 3. With a configuration: connects, runs migrations, and serves the application. Without one: setup mode (below)
 4. Binds `BIND_HOST:PORT`, installs its signal handlers, logs `listening` and only then writes `run/hywarp.pid`, starts the hourly sweep of expired sessions and of click rows past their retention (ADR 0022), and serves until SIGTERM, SIGINT (Ctrl+C on Windows) or a stop request (`run/hywarp.stop`), then finishes requests in flight

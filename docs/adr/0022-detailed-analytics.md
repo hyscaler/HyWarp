@@ -115,3 +115,44 @@ ADR 0013 argued that counters are events, not records ([ADR 0009](0009-record-ke
 - Viewers of a workspace see visitor addresses. A role that sees the counts without the rows would be a new decision
 - There is no tool to erase one visitor's rows on request before they age out; an administrator would do it in SQL
 - `GET /api/v1/links/{id}/stats` is unchanged and stays for scripts
+
+## Amendment, 2026-12-01: nobody is shown an address, and the GeoIP database is downloaded
+
+### Context
+
+The owner decided that users must not be able to dump visitors' IP addresses, only see analytics on location and the like. Until now every member of a workspace, viewers included, read each click's full address and user agent in the "Recent clicks" table and the CSV export. The owner also asked for DB-IP Lite to be downloaded at run time and kept current, in place of a file the administrator fetches, and for a world map of clicks by city.
+
+### Decision
+
+**No route, page or export answers a visitor's address or user agent.** Not to Viewers, Members, Admins, Owners or site admins. The fields are gone from the answers of `/clicks` and `/clicks.csv` and from the query that reads click rows, not hidden by the page: no query of the application reads either column back except to count visitors. A test signs in as each organization role and as a site admin who is a member, fetches the analytics, a page of clicks, the CSV and the statistics, and searches each body as text for every address and user agent it clicked with, whole and in part, and for any field that would carry one.
+
+- Addresses and user agents are still stored. Unique visitors are counted from them, retention still deletes them, and the installation's operator can read them in the database. So an installation with detailed analytics on still needs a privacy notice; DEPLOYMENT.md says so
+- The breakdowns stay as they were: clicks over time, people and bots, unique visitors, referrers, devices, systems, browsers, screen sizes, countries and cities
+- The recent clicks table and the CSV keep time, device, system, browser, referrer host, bot flag, screen size, country and city
+
+**Can a row still single a person out?** On a link with few clicks, yes, by inference: whoever sent a link to one person can find that person's click by its time and learn their city, device and screen size. The breakdowns of the same range already show as much (one city with one click, one screen size), so hiding a row's city or rounding its time would not take that away; it would take a cap on every breakdown as well, and the counts of a small link would stop adding up. Without the address and the user agent a row can no longer be joined to anything outside HyWarp except by that kind of guess. So times stay exact to the second and cities are shown as they are. A minimum number of clicks per city (three, folded into the country) was considered for the map and not applied, for the same reason: the city of each single click is in the table next to it.
+
+**Erasing one visitor.** `hywarp admin erase-visitor --address <ip>` deletes every click row with that address, on every link, for an operator answering an erasure request. It follows `admin reset-password`: it refuses root, reads the installation's configuration, refuses what is not an IPv4 or IPv6 address before opening the database, and compares in the stored form, so `2001:DB8:0::1` finds `2001:db8::1`. An IPv4 address is also looked for as a dual-stack socket writes it (`::ffff:203.0.113.5`), and such an address given is looked for in both forms too. It prints how many rows went. The daily counters stay, as with retention. It writes a `visitor.erased` audit event with no actor, no address and the count as its target (`click rows: 2`): an event naming the address would keep what was asked to be erased.
+
+**Positions for a map.** Each click row now also keeps the latitude and longitude of its GeoIP record in tenths of a degree, rounded (`lat_tenths`, `lon_tenths`, migration 0015), about 10 km: never the database's own precision. The city breakdown of the analytics answer gives each city its `lat` and `lon` in degrees to one decimal when its rows have them, for the map on the page. They belong to the city, never to a click: `/clicks` and the CSV do not have them. A position is kept only when the record has both coordinates in range.
+
+**DB-IP Lite, downloaded and refreshed.** With detailed analytics on and no `GEOIP_DATABASE`, the server downloads DB-IP's IP to City Lite database itself (`hywarp_http::geo_update`).
+
+- **The file.** `https://download.db-ip.com/free/dbip-city-lite-YYYY-MM.mmdb.gz`, checked on db-ip.com on 2026-12-01: the November 2026 file is 60 MB compressed and 127 MB open, type `DBIP-City-Lite`, published on 1 November in the morning (UTC); the December file was not out yet early on 1 December. DB-IP offers no uncompressed MMDB, so the server fetches the `.gz` and decompresses it
+- **When.** On start, in the background, and then once a day: this month's file, or last month's while this month's is not published; a month already on disk is not fetched again. A failure is retried after an hour, then two, four and so on, at most a day apart. The server never waits for it: it starts, redirects and keeps rows without places until a file is in place, and the analytics answer says `location_pending` so the page can say why
+- **Where.** `data/geoip/` in the installation folder, created `0700`, files `0600`, one file per month named after it; the newest on disk is loaded at start, also in the background
+- **Replaced atomically.** The answer is read through the outbound client of ADR 0010 and ADR 0020 (no redirect followed, 15 minutes at most, 256 MB at most), decompressed into `dbip-city-lite-YYYY-MM.mmdb.part` in the same folder (512 MB at most), opened as an MMDB database that must be of type `DBIP-City-Lite` with at least 100 000 search tree nodes, and only then renamed into place; other months' files are removed after. Any failure removes the temporary file and leaves the file and the database in use as they were
+- **Swapped without blocking.** The database in use sits behind a `tokio::sync::RwLock<Option<Arc<Geo>>>`. A lookup takes the read lock only to clone the `Arc`, and a new file takes the write lock only to replace it, so the click worker never waits for a download or a decompression; those run off the async threads
+- **HTTPS only.** The address is a constant in the code; no setting changes it. Tests point a field of `Runtime` at a local stand-in, as the CAPTCHA tests do
+- **Turned off** with `GEOIP_DOWNLOAD=false`, for installations that must make no outbound calls. SECURITY_MODEL.md lists the connection under what leaves the installation
+- **`GEOIP_DATABASE`** still names a file of the administrator's, and then nothing is downloaded. Such a file that cannot be read still stops the start, as decided above: the administrator named it and expects places. A downloaded file that cannot be used is only logged, since nobody chose it by hand and the next day's look tries again
+- **Attribution.** DB-IP Lite is licensed under CC BY 4.0 and asks web applications for a link back to db-ip.com on pages that show its results. The analytics answer says `location_attribution: "db-ip"` whenever the database in use is DB-IP's (by its type, also for a DB-IP file named in `GEOIP_DATABASE`), and the page then shows "IP Geolocation by DB-IP" linking to https://db-ip.com. DEPLOYMENT.md and THIRD_PARTY.md name it
+- **The gzip crate.** `flate2` with its pure Rust backend (`miniz_oxide`), already in the tree as a build dependency of `hywarp-web`: same version, already a `cargo vet` exemption at `safe-to-deploy`, MIT or Apache-2.0, no new crate. Fetching the uncompressed file was not possible
+
+### Consequences
+
+- The sentence above, "Viewers of a workspace see visitor addresses", no longer holds: nobody sees them through HyWarp. A workspace member who needs an address to act on abuse asks the operator
+- "There is no tool to erase one visitor's rows on request" no longer holds: `hywarp admin erase-visitor`
+- "HyWarp ships none and fetches none" no longer holds for a default installation with detailed analytics on: it fetches DB-IP's database from DB-IP once a month and looks once a day. It still sends nothing about visitors anywhere
+- An installation with detailed analytics on keeps about 130 MB of city database in memory and twice that on disk for a moment while a new month replaces the old
+- Rows kept before the first file was in place, or before this amendment, have no position, and some no place at all; they show without one
