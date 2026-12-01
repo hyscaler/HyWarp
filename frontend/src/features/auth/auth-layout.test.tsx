@@ -1,5 +1,5 @@
-import { renderPage } from '@/test/helpers'
-import { screen, within } from '@testing-library/react'
+import { jsonResponse, mockFetch, renderPage } from '@/test/helpers'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AuthLayout } from './auth-layout'
 
@@ -48,6 +48,28 @@ describe('AuthLayout', () => {
     for (const svg of pictures) {
       expect(svg.closest('[aria-hidden="true"]')).toBeTruthy()
     }
+  })
+
+  it('shows the short-link host of this server in the picture', async () => {
+    mockFetch(
+      jsonResponse({
+        public_url: 'https://links.test',
+        short_url: 'https://s.test',
+        privacy_url: null,
+      })
+    )
+    const container = await layout()
+    await waitFor(() =>
+      expect(container.textContent).toContain('s.test/launch')
+    )
+    expect(container.textContent).not.toContain('go.example.com')
+  })
+
+  it('shows the address of the page while the site is unknown', async () => {
+    mockFetch(new Error('offline'))
+    const container = await layout()
+    expect(container.textContent).toContain(`${window.location.host}/launch`)
+    expect(container.textContent).not.toContain('go.example.com')
   })
 
   it('uses no long dashes', async () => {

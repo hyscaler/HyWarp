@@ -1,5 +1,5 @@
 import { jsonResponse, mockFetch, renderPage } from '@/test/helpers'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Landing } from '.'
 
@@ -101,6 +101,50 @@ describe('Landing', () => {
     mockFetch(jsonResponse({ privacy_url: null }))
     await landing()
     expect(screen.queryByRole('link', { name: 'Privacy' })).toBeNull()
+  })
+
+  it("shows this server's own addresses, not made-up ones", async () => {
+    mockFetch(
+      jsonResponse({
+        public_url: 'https://links.test',
+        short_url: 'https://s.test',
+        privacy_url: null,
+      })
+    )
+    const container = await landing()
+    const example = screen.getByRole('region', {
+      name: 'An example request that creates a link',
+    })
+    await waitFor(() =>
+      expect(example.textContent).toContain(
+        'curl https://links.test/api/v1/workspaces/1/links'
+      )
+    )
+    expect(container.textContent).toContain('s.test/launch')
+    expect(container.textContent).not.toContain('go.example.com')
+    // What stands for other people's sites stays made up.
+    expect(example.textContent).toContain('https://example.com/notes')
+    expect(
+      screen.getByText(
+        'The workspace number, destination and slug above are examples.'
+      )
+    ).toBeTruthy()
+  })
+
+  it('shows the address of the page while the site is unknown', async () => {
+    mockFetch(new Error('offline'))
+    const container = await landing()
+    const here = window.location.origin
+    const example = screen.getByRole('region', {
+      name: 'An example request that creates a link',
+    })
+    expect(example.textContent).toContain(
+      `curl ${here}/api/v1/workspaces/1/links`
+    )
+    expect(container.textContent).toContain(
+      `${here.replace(/^https?:\/\//, '')}/launch`
+    )
+    expect(container.textContent).not.toContain('go.example.com')
   })
 
   it('uses no long dashes', async () => {

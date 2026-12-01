@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { APP_NAME } from '@/config/app'
 import { Logo } from '@/assets/logo'
 import { cn } from '@/lib/utils'
+import { useSiteHosts } from '@/hooks/use-site'
 import { ProductShowcase } from '@/components/brand/product-showcase'
 import { WarpCurve, WarpField } from '@/components/brand/warp'
 import { ThemeSwitch } from '@/components/theme-switch'
@@ -31,6 +32,7 @@ const BARE_CARD =
  * wide screen, and a short brand bar above the form on a narrow one.
  */
 export function AuthLayout({ children }: AuthLayoutProps) {
+  const { shortHost } = useSiteHosts()
   return (
     // At least the screen's height, so a form taller than a phone scrolls
     // instead of losing its top edge. A very wide screen shows the page a
@@ -51,7 +53,10 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         <div className='hidden flex-1 flex-col px-12 pb-10 lg:flex 2xl:px-16 2xl:pb-14'>
           {/* The picture goes first when the screen is short */}
           <div className='flex flex-1 items-center py-8 [@media(max-height:52rem)]:hidden'>
-            <ProductShowcase className='mx-auto w-full max-w-sm 2xl:max-w-xl' />
+            <ProductShowcase
+              host={shortHost}
+              className='mx-auto w-full max-w-sm 2xl:max-w-xl'
+            />
           </div>
           <p className='mt-auto w-fit rounded-md border px-2.5 py-1 text-sm text-muted-foreground'>
             Open source under AGPL-3.0

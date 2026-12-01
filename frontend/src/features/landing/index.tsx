@@ -4,7 +4,7 @@ import { Check, ExternalLink, Minus } from 'lucide-react'
 import { Logo } from '@/assets/logo'
 import { SIGN_IN_PATH } from '@/lib/paths'
 import { cn } from '@/lib/utils'
-import { usePrivacyUrl } from '@/hooks/use-site'
+import { usePrivacyUrl, useSiteHosts } from '@/hooks/use-site'
 import { Button } from '@/components/ui/button'
 import { ProductShowcase } from '@/components/brand/product-showcase'
 import { WarpField } from '@/components/brand/warp'
@@ -82,7 +82,8 @@ const PERMISSIONS = [
   },
 ]
 
-const API_CALL = `curl https://go.example.com/api/v1/workspaces/1/links \\
+/** The example request, against this server's own address: the API lives on `PUBLIC_URL`. */
+const apiCall = (origin: string) => `curl ${origin}/api/v1/workspaces/1/links \\
   -H "Authorization: Bearer $HYWARP_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{"target_url": "https://example.com/notes", "slug": "launch"}'`
@@ -133,6 +134,7 @@ function Header() {
 // Dark stone in both themes: the `dark` class gives everything inside the
 // dark palette, so the bronze glow and the cards read the same day or night.
 function Hero() {
+  const { shortHost } = useSiteHosts()
   return (
     <section className='dark relative isolate bg-background text-foreground'>
       <WarpField />
@@ -170,7 +172,7 @@ function Hero() {
           </p>
         </div>
         <figure className='mx-auto w-full max-w-xl lg:max-w-none'>
-          <ProductShowcase />
+          <ProductShowcase host={shortHost} />
           <figcaption className='mt-4 text-center text-xs text-muted-foreground'>
             An example link, with sample numbers.
           </figcaption>
@@ -212,6 +214,7 @@ function Features() {
 }
 
 function Teams() {
+  const { publicUrl } = useSiteHosts()
   return (
     <section id='teams' className={cn(SECTION, 'border-y bg-muted/50')}>
       <div className={SHELL}>
@@ -296,10 +299,10 @@ function Teams() {
               role='region'
               aria-label='An example request that creates a link'
             >
-              <code>{API_CALL}</code>
+              <code>{apiCall(publicUrl)}</code>
             </pre>
             <p className='mt-3 text-sm text-muted-foreground'>
-              The host, workspace number and addresses above are examples.
+              The workspace number, destination and slug above are examples.
             </p>
           </div>
         </div>
