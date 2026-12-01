@@ -81,6 +81,30 @@ impl WorkspaceRole {
     }
 }
 
+/// What a new link in an organization gets when its request leaves a
+/// field out (docs/adr/0025-link-defaults.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkDefaults {
+    /// Days from creation to expiry; `None` for links that never expire.
+    pub expiry_days: Option<i64>,
+    /// Whether new links redirect only phones and tablets.
+    pub mobile_only: bool,
+    /// Whether Members choose slugs; Admins and Owners always may.
+    pub members_custom_slugs: bool,
+}
+
+impl Default for LinkDefaults {
+    /// What a new organization starts with: links as they were before
+    /// defaults existed.
+    fn default() -> LinkDefaults {
+        LinkDefaults {
+            expiry_days: None,
+            mobile_only: false,
+            members_custom_slugs: true,
+        }
+    }
+}
+
 /// A workspace, as one of its members sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
@@ -100,6 +124,9 @@ pub struct Workspace {
     pub description: String,
     /// The SHA-256 of its logo, in hex; `None` without a logo.
     pub logo_hash: Option<String>,
+    /// An organization's link defaults; `None` for a personal workspace,
+    /// which has none.
+    pub link_defaults: Option<LinkDefaults>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -112,24 +139,34 @@ pub(crate) struct WorkspaceRow {
     created_at: i64,
     description: String,
     logo_hash: Option<String>,
+    default_expiry_days: Option<i64>,
+    default_mobile_only: i64,
+    members_custom_slugs: i64,
 }
 
 impl From<WorkspaceRow> for Workspace {
     fn from(row: WorkspaceRow) -> Workspace {
+        // The CHECK constraints allow nothing else.
+        let kind = if row.kind == "personal" {
+            WorkspaceKind::Personal
+        } else {
+            WorkspaceKind::Organization
+        };
+        let link_defaults = (kind == WorkspaceKind::Organization).then_some(LinkDefaults {
+            expiry_days: row.default_expiry_days,
+            mobile_only: row.default_mobile_only != 0,
+            members_custom_slugs: row.members_custom_slugs != 0,
+        });
         Workspace {
             id: row.id,
-            // The CHECK constraints allow nothing else.
-            kind: if row.kind == "personal" {
-                WorkspaceKind::Personal
-            } else {
-                WorkspaceKind::Organization
-            },
+            kind,
             name: row.name,
             slug: row.slug,
             role: WorkspaceRole::parse(&row.role).unwrap_or(WorkspaceRole::Viewer),
             created_at: row.created_at,
             description: row.description,
             logo_hash: row.logo_hash,
+            link_defaults,
         }
     }
 }
@@ -291,6 +328,16 @@ pub struct LinkVersion {
     pub tags: String,
 }
 
+/// The columns of a [`WorkspaceRow`] from `workspaces w` and its
+/// `workspace_members m`, for `concat!`.
+macro_rules! workspace_columns {
+    () => {
+        "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, w.logo_hash, \
+         w.default_expiry_days, w.default_mobile_only, w.members_custom_slugs"
+    };
+}
+pub(crate) use workspace_columns;
+
 /// The columns of a [`Link`].
 macro_rules! link_columns {
     () => {
@@ -354,13 +401,12 @@ impl Db {
     /// The live workspaces `user_id` belongs to, with their role: the
     /// personal one first, then organizations by name.
     pub async fn workspaces(&self, user_id: i64) -> Result<Vec<Workspace>, DbError> {
-        sqlx::query_as::<_, WorkspaceRow>(self.sql(
-            "SELECT w.id, w.kind, w.name, w.slug, m.role, w.created_at, w.description, w.logo_hash \
-             FROM workspaces w \
-             JOIN workspace_members m ON m.workspace_id = w.id \
+        sqlx::query_as::<_, WorkspaceRow>(self.sql(concat!(
+            workspace_columns!(),
+            " FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id \
              WHERE m.user_id = $1 AND m.deleted_at IS NULL AND w.deleted_at IS NULL \
              ORDER BY CASE WHEN w.kind = 'personal' THEN 0 ELSE 1 END, w.name, w.id",
-        ))
+        )))
         .bind(user_id)
         .fetch_all(&self.pool)
         .await
@@ -385,6 +431,29 @@ impl Db {
         .fetch_optional(&self.pool)
         .await
         .map(|role| role.as_deref().and_then(WorkspaceRole::parse))
+        .map_err(DbError::from)
+    }
+
+    /// The link defaults of a live workspace; `None` when there is none. A
+    /// personal workspace's are the column defaults, which never change:
+    /// those of [`LinkDefaults::default`] (docs/adr/0025-link-defaults.md).
+    pub async fn link_defaults(&self, workspace_id: i64) -> Result<Option<LinkDefaults>, DbError> {
+        sqlx::query_as::<_, (Option<i64>, i64, i64)>(self.sql(
+            "SELECT default_expiry_days, default_mobile_only, members_custom_slugs \
+             FROM workspaces WHERE id = $1 AND deleted_at IS NULL",
+        ))
+        .bind(workspace_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|row| {
+            row.map(
+                |(expiry_days, mobile_only, members_custom_slugs)| LinkDefaults {
+                    expiry_days,
+                    mobile_only: mobile_only != 0,
+                    members_custom_slugs: members_custom_slugs != 0,
+                },
+            )
+        })
         .map_err(DbError::from)
     }
 

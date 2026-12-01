@@ -135,6 +135,7 @@ async fn workspaces() {
                 created_at: NOW,
                 description: String::new(),
                 logo_hash: None,
+                link_defaults: None,
             },
             "{which}"
         );

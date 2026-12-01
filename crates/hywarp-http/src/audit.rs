@@ -9,7 +9,7 @@ use hywarp_db::{NewEvent, User};
 use serde_json::json;
 
 use crate::users::Page;
-use crate::{Admin, ApiError, Authed, Ready};
+use crate::{Actor, Admin, ApiError, Ready, Who};
 
 /// Where an event happened: the workspace whose admins and owners read
 /// it in their own log, and a few words on its target as it was then.
@@ -32,18 +32,30 @@ pub(crate) async fn record(
     write(ready, at, actor, action, target, ip, None).await;
 }
 
-/// Records what `authed` did in a workspace.
-pub(crate) async fn record_in(authed: &Authed, scope: Scope<'_>, action: &str, target: &str) {
-    write(
-        &authed.ready,
-        authed.now,
-        Some(&authed.user),
+/// Records what `actor` did in a workspace.
+pub(crate) async fn record_in(actor: &Actor, scope: Scope<'_>, action: &str, target: &str) {
+    record_as(actor, Some(scope), action, target).await;
+}
+
+/// Records what `actor` did, in a workspace when `scope` names one. An
+/// organization token's event names the token, never a person
+/// (docs/adr/0026-organization-tokens.md).
+pub(crate) async fn record_as(actor: &Actor, scope: Option<Scope<'_>>, action: &str, target: &str) {
+    let (user, token) = match &actor.who {
+        Who::User(user) => (Some(user), None),
+        Who::Token(token) => (None, Some((token.id, token.name.as_str()))),
+    };
+    let event = NewEvent {
+        at: actor.now,
+        actor: user,
+        token,
         action,
-        Some(target),
-        &authed.ip.0,
-        Some(scope),
-    )
-    .await;
+        target: Some(target),
+        ip: Some(&actor.ip.0),
+        workspace_id: scope.map(|scope| scope.workspace_id),
+        detail: scope.and_then(|scope| scope.detail),
+    };
+    save(&actor.ready, &event).await;
 }
 
 /// Records an event, in a workspace when `scope` names one.
@@ -59,13 +71,19 @@ pub(crate) async fn write(
     let event = NewEvent {
         at,
         actor,
+        token: None,
         action,
         target,
         ip: Some(ip),
         workspace_id: scope.map(|scope| scope.workspace_id),
         detail: scope.and_then(|scope| scope.detail),
     };
-    if let Err(err) = ready.db.record_event(&event).await {
+    save(ready, &event).await;
+}
+
+async fn save(ready: &Ready, event: &NewEvent<'_>) {
+    if let Err(err) = ready.db.record_event(event).await {
+        let action = event.action;
         tracing::warn!(%err, action, "audit event not recorded");
     }
 }
@@ -89,6 +107,7 @@ pub(crate) async fn list(
                 "created_at": e.created_at,
                 "created_by": e.created_by,
                 "created_by_email": e.created_by_email,
+                "token_name": e.token_name,
                 "action": e.action,
                 "target": e.target,
                 "ip": e.ip,
