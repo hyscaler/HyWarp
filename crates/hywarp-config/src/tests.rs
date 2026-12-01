@@ -824,6 +824,7 @@ fn detailed_analytics_are_off_by_default() {
         retention_days: DEFAULT_ANALYTICS_RETENTION_DAYS,
         geoip_database: None,
         geoip_download: None,
+        maxmind: None,
     };
     assert_eq!(analytics_env(dir.path(), &[]), Ok(off.clone()));
     assert_eq!(DEFAULT_ANALYTICS_RETENTION_DAYS, 90);
@@ -836,6 +837,8 @@ fn detailed_analytics_are_off_by_default() {
                 ("ANALYTICS_RETENTION_DAYS", " "),
                 ("GEOIP_DATABASE", ""),
                 ("GEOIP_DOWNLOAD", ""),
+                ("MAXMIND_ACCOUNT_ID", " "),
+                ("MAXMIND_LICENSE_KEY", ""),
             ]
         ),
         Ok(off)
@@ -866,6 +869,101 @@ fn the_geoip_database_is_downloaded_unless_named_or_turned_off() {
     assert_eq!(
         (named.geoip_database, named.geoip_download),
         (Some(dir.path().join("city.mmdb")), None)
+    );
+    assert_eq!(on(&[]).maxmind, None);
+}
+
+#[test]
+fn a_maxmind_account_downloads_geolite2() {
+    let dir = home();
+    let key = format!("{}_mmk", "k".repeat(196));
+    let ids = "1".repeat(200);
+    let on = analytics_env(
+        dir.path(),
+        &[
+            ("ANALYTICS_DETAILED", "true"),
+            ("MAXMIND_ACCOUNT_ID", ids.as_str()),
+            ("MAXMIND_LICENSE_KEY", key.as_str()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(on.geoip_download, Some(dir.path().join("data/geoip")));
+    let maxmind = on.maxmind.unwrap();
+    assert_eq!(maxmind.account_id, "1".repeat(200));
+    assert_eq!(maxmind.license_key.expose(), key);
+    assert!(!format!("{maxmind:?}").contains("mmk"));
+    // Still turned off, or replaced by a file of the administrator's.
+    for extra in [("GEOIP_DOWNLOAD", "false"), ("GEOIP_DATABASE", "city.mmdb")] {
+        let off = analytics_env(
+            dir.path(),
+            &[
+                ("ANALYTICS_DETAILED", "true"),
+                ("MAXMIND_ACCOUNT_ID", "123456"),
+                ("MAXMIND_LICENSE_KEY", "abc_mmk"),
+                extra,
+            ],
+        )
+        .unwrap();
+        assert_eq!(off.geoip_download, None, "{extra:?}");
+    }
+}
+
+#[test]
+fn maxmind_settings_that_are_refused() {
+    let dir = home();
+    let both = "MAXMIND_ACCOUNT_ID goes with MAXMIND_LICENSE_KEY, both or neither.";
+    let id = "MAXMIND_ACCOUNT_ID must be the account ID MaxMind shows: digits only.";
+    let key = "MAXMIND_LICENSE_KEY must be a license key from MaxMind: at most 200 characters, without spaces.";
+    let long_id = "1".repeat(201);
+    let long_key = "k".repeat(201);
+    for (pairs, message) in [
+        (vec![("MAXMIND_ACCOUNT_ID", "123456")], both),
+        (vec![("MAXMIND_LICENSE_KEY", "s3cret_mmk")], both),
+        (
+            vec![
+                ("MAXMIND_ACCOUNT_ID", "12a456"),
+                ("MAXMIND_LICENSE_KEY", "s3cret_mmk"),
+            ],
+            id,
+        ),
+        (
+            vec![
+                ("MAXMIND_ACCOUNT_ID", long_id.as_str()),
+                ("MAXMIND_LICENSE_KEY", "s3cret_mmk"),
+            ],
+            id,
+        ),
+        (
+            vec![
+                ("MAXMIND_ACCOUNT_ID", "123456"),
+                ("MAXMIND_LICENSE_KEY", "s3cret mmk"),
+            ],
+            key,
+        ),
+        (
+            vec![
+                ("MAXMIND_ACCOUNT_ID", "123456"),
+                ("MAXMIND_LICENSE_KEY", long_key.as_str()),
+            ],
+            key,
+        ),
+    ] {
+        let mut all = vec![("ANALYTICS_DETAILED", "true")];
+        all.extend(pairs.iter().copied());
+        let err = analytics_env(dir.path(), &all).unwrap_err();
+        assert_eq!(err.to_string(), message, "{pairs:?}");
+        assert!(!err.to_string().contains("s3cret"));
+    }
+    let off = analytics_env(
+        dir.path(),
+        &[
+            ("MAXMIND_ACCOUNT_ID", "123456"),
+            ("MAXMIND_LICENSE_KEY", "s3cret_mmk"),
+        ],
+    );
+    assert_eq!(
+        off.unwrap_err().to_string(),
+        "MAXMIND_ACCOUNT_ID needs ANALYTICS_DETAILED=true."
     );
 }
 

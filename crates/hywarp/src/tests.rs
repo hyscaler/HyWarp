@@ -453,6 +453,21 @@ fn config_check_of_detailed_analytics() {
     );
     assert!(ran.out.contains(&expected), "{}", ran.out);
     assert!(!dir.path().join("data/geoip").exists());
+    // With a MaxMind account it is GeoLite2 City, and the key is not shown.
+    let ran = check(&[
+        db,
+        on,
+        ("MAXMIND_ACCOUNT_ID", "123456"),
+        ("MAXMIND_LICENSE_KEY", "s3cret_mmk"),
+    ]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let expected = format!(
+        "location from MaxMind's GeoLite2 City, downloaded to {} with account 123456 and \
+         license key ***, refreshed when MaxMind publishes\n",
+        dir.path().join("data/geoip").display()
+    );
+    assert!(ran.out.contains(&expected), "{}", ran.out);
+    assert!(!ran.out.contains("s3cret") && !ran.err.contains("s3cret"));
     hywarp_http::testkit::write_city_database(dir.path());
     let ran = check(&[db, on, ("GEOIP_DATABASE", "city.mmdb")]);
     assert_eq!(ran.code, 0, "{}", ran.err);

@@ -337,13 +337,18 @@ fn describe_analytics(config: &Config, geo: Option<&hywarp_http::Geo>) -> String
     if !analytics.detailed {
         return "daily counters only".into();
     }
-    let location = match (geo, &analytics.geoip_download) {
-        (Some(geo), _) => format!("location from a {} database", geo.kind()),
-        (None, Some(dir)) => format!(
+    let location = match (geo, &analytics.geoip_download, &analytics.maxmind) {
+        (Some(geo), _, _) => format!("location from a {} database", geo.kind()),
+        (None, Some(dir), None) => format!(
             "location from DB-IP's free database, downloaded to {} and refreshed monthly",
             dir.display()
         ),
-        (None, None) => "no location".to_string(),
+        (None, Some(dir), Some(maxmind)) => format!(
+            "location from MaxMind's GeoLite2 City, downloaded to {} with account {} and license key ***, refreshed when MaxMind publishes",
+            dir.display(),
+            maxmind.account_id
+        ),
+        (None, None, _) => "no location".to_string(),
     };
     format!(
         "a row per click with address and user agent (shown to nobody), kept {} days, \

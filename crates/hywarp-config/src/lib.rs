@@ -351,11 +351,61 @@ pub struct Analytics {
     /// `GEOIP_DATABASE`: an MMDB file that tells the country and city of an
     /// address; a relative path starts at the installation folder.
     pub geoip_database: Option<PathBuf>,
-    /// Where the server keeps the DB-IP database it downloads and
+    /// Where the server keeps the GeoIP database it downloads and
     /// refreshes itself: `data/geoip` in the installation folder, with
     /// detailed analytics on, no `GEOIP_DATABASE` and `GEOIP_DOWNLOAD` not
     /// `false`. `None` when nothing is downloaded.
     pub geoip_download: Option<PathBuf>,
+    /// `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY`: with them the
+    /// database downloaded is MaxMind's GeoLite2 City, not DB-IP's.
+    pub maxmind: Option<MaxMind>,
+}
+
+/// A MaxMind account the server downloads GeoLite2 City with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaxMind {
+    /// `MAXMIND_ACCOUNT_ID`: digits only.
+    pub account_id: String,
+    /// `MAXMIND_LICENSE_KEY`.
+    pub license_key: Secret,
+}
+
+/// Longest `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY`.
+const MAXMIND_MAX: usize = 200;
+
+/// Reads `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY`: both or neither.
+/// No message repeats the key.
+fn maxmind<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Option<MaxMind>, ConfigError> {
+    let invalid = |key: &'static str, reason: &str| ConfigError::Invalid {
+        key,
+        reason: reason.into(),
+    };
+    let (account_id, license_key) = match (get("MAXMIND_ACCOUNT_ID"), get("MAXMIND_LICENSE_KEY")) {
+        (None, None) => return Ok(None),
+        (Some(id), Some(key)) => (id, key),
+        _ => {
+            return Err(invalid(
+                "MAXMIND_ACCOUNT_ID",
+                "goes with MAXMIND_LICENSE_KEY, both or neither",
+            ));
+        }
+    };
+    if account_id.len() > MAXMIND_MAX || !account_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(invalid(
+            "MAXMIND_ACCOUNT_ID",
+            "must be the account ID MaxMind shows: digits only",
+        ));
+    }
+    if license_key.len() > MAXMIND_MAX || !license_key.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(invalid(
+            "MAXMIND_LICENSE_KEY",
+            "must be a license key from MaxMind: at most 200 characters, without spaces",
+        ));
+    }
+    Ok(Some(MaxMind {
+        account_id: account_id.to_string(),
+        license_key: Secret::new(license_key),
+    }))
 }
 
 /// The folder of the downloaded GeoIP database, in the installation
@@ -363,7 +413,7 @@ pub struct Analytics {
 pub const GEOIP_DOWNLOAD_DIR: &str = "data/geoip";
 
 /// Reads `ANALYTICS_DETAILED`, `ANALYTICS_RETENTION_DAYS`,
-/// `GEOIP_DATABASE` and `GEOIP_DOWNLOAD`.
+/// `GEOIP_DATABASE`, `GEOIP_DOWNLOAD` and the MaxMind account.
 fn analytics<'a>(
     get: impl Fn(&str) -> Option<&'a str>,
     home: &Path,
@@ -390,6 +440,13 @@ fn analytics<'a>(
         }
         None => true,
     };
+    let maxmind = maxmind(&get)?;
+    if maxmind.is_some() && !detailed {
+        return Err(invalid(
+            "MAXMIND_ACCOUNT_ID",
+            "needs ANALYTICS_DETAILED=true".into(),
+        ));
+    }
     let geoip_download =
         (detailed && download && geoip_database.is_none()).then(|| home.join(GEOIP_DOWNLOAD_DIR));
     Ok(Analytics {
@@ -397,6 +454,7 @@ fn analytics<'a>(
         retention_days,
         geoip_database,
         geoip_download,
+        maxmind,
     })
 }
 
