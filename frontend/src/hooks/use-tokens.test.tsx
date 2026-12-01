@@ -11,7 +11,10 @@ import { describe, expect, it } from 'vitest'
 import { queryKeys } from '@/lib/query-keys'
 import {
   useAllTokens,
+  useCreateOrganizationToken,
   useCreateToken,
+  useOrganizationTokens,
+  useRevokeOrganizationToken,
   useMyTokens,
   useRevokeToken,
 } from './use-tokens'
@@ -72,5 +75,61 @@ describe('token hooks', () => {
       init: { method: 'DELETE' },
     })
     expect(callOf(fetch, 2).url).toBe('/api/v1/tokens/4')
+  })
+
+  it('list, create and revoke the tokens of an organization', async () => {
+    const queryClient = makeQueryClient()
+    const orgToken = {
+      id: 8,
+      workspace_id: 5,
+      name: 'Deploy',
+      role: 'member',
+      prefix: 'hywarp-org_ab',
+      created_at: 5,
+      created_by: 1,
+      last_used_at: null,
+      expires_at: null,
+    }
+    const fetch = mockFetch(
+      jsonResponse({ items: [orgToken] }),
+      jsonResponse({ ...orgToken, token: 'hywarp-org_secret' }, 201),
+      jsonResponse({ items: [orgToken] }),
+      noContent(),
+      jsonResponse({ items: [] })
+    )
+    const wrapper = wrapperFor(queryClient)
+    const list = renderHook(() => useOrganizationTokens(5, true), { wrapper })
+    await waitFor(() => expect(list.result.current.data?.items).toHaveLength(1))
+    expect(callOf(fetch, 0).url).toBe('/api/v1/organizations/5/tokens')
+    const create = renderHook(() => useCreateOrganizationToken(5), { wrapper })
+    const made = await act(() =>
+      create.result.current.mutateAsync({
+        name: 'Deploy',
+        role: 'member',
+        expires_in_days: null,
+      })
+    )
+    expect(made.token).toBe('hywarp-org_secret')
+    expect(callOf(fetch, 1)).toMatchObject({
+      url: '/api/v1/organizations/5/tokens',
+      body: { name: 'Deploy', role: 'member', expires_in_days: null },
+    })
+    expect(callOf(fetch, 2).url).toBe('/api/v1/organizations/5/tokens')
+    const revoke = renderHook(() => useRevokeOrganizationToken(5), { wrapper })
+    await act(() => revoke.result.current.mutateAsync(8))
+    await waitFor(() => expect(list.result.current.data?.items).toHaveLength(0))
+    expect(callOf(fetch, 3)).toMatchObject({
+      url: '/api/v1/organizations/5/tokens/8',
+      init: { method: 'DELETE' },
+    })
+  })
+
+  it('wait for permission to list the tokens of an organization', () => {
+    const fetch = mockFetch()
+    const list = renderHook(() => useOrganizationTokens(5, false), {
+      wrapper: wrapperFor(makeQueryClient()),
+    })
+    expect(list.result.current.fetchStatus).toBe('idle')
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

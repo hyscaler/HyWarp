@@ -10,6 +10,7 @@ import { applyFieldErrors } from '@/lib/form-errors'
 import {
   clampStep,
   createInput,
+  defaultsNote,
   expiryProblem,
   FIELD_LABELS,
   LAST_STEP,
@@ -17,11 +18,13 @@ import {
   linkDefaults,
   previewBase,
   reviewRows,
+  slugLockReason,
   STEP_FIELDS,
   STEP_TITLES,
   stepOfFields,
   updateInput,
   type WizardStep,
+  workspaceDefaults,
   workspaceLabel,
 } from '@/lib/link-wizard'
 import { type LinkValues, linkSchema } from '@/lib/validation'
@@ -89,9 +92,11 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
   const workspaceTags = useTags(workspace.id)
   // The short link base, for the preview.
   const summary = useWorkspaceSummary(workspace.id, 7)
+  const defaults = workspaceDefaults(workspace, link)
+  const slugLock = slugLockReason(workspace)
   const form = useForm<LinkValues>({
     resolver: zodResolver(linkSchema),
-    defaultValues: linkDefaults(link),
+    defaultValues: linkDefaults(link, defaults),
   })
   const values = useWatch({ control: form.control }) as LinkValues
   // A link being edited passed every check when it was saved.
@@ -181,7 +186,7 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
     setFailure('')
     if (link) {
       updateLink.mutate(
-        { id: link.id, input: updateInput(link, values) },
+        { id: link.id, input: updateInput(link, values, slugLock !== null) },
         {
           onSuccess: () => {
             toast.success('Link saved.')
@@ -192,7 +197,7 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
       )
       return
     }
-    createLink.mutate(createInput(values), {
+    createLink.mutate(createInput(values, defaults), {
       onSuccess: (made) =>
         navigate({
           to: '/links/$id/created',
@@ -275,11 +280,13 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
                             autoComplete='off'
                             autoCapitalize='none'
                             spellCheck={false}
+                            disabled={slugLock !== null}
                             {...field}
                           />
                         </FormControl>
                         <FormDescription>
-                          Letters, digits, dashes and underscores. Case matters.
+                          {slugLock ??
+                            'Letters, digits, dashes and underscores. Case matters.'}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -289,6 +296,12 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
               )}
               {step === 2 && (
                 <>
+                  {defaults && (
+                    <p className='rounded-lg bg-muted px-3 py-2 text-sm'>
+                      {defaultsNote(workspace)} Change any of them for this
+                      link.
+                    </p>
+                  )}
                   <FormField
                     control={form.control}
                     name='title'

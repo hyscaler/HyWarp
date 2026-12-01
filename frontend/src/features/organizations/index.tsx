@@ -28,9 +28,11 @@ import { WorkspaceAvatar } from '@/components/workspace-avatar'
 import { OrganizationDialog } from './components/organization-dialog'
 import { ActivityTab } from './settings/activity-tab'
 import { DangerTab } from './settings/danger-tab'
+import { DefaultsTab } from './settings/defaults-tab'
 import { GeneralTab } from './settings/general-tab'
 import { InvitationsTab } from './settings/invitations-tab'
 import { MembersTab } from './settings/members-tab'
+import { TokensTab } from './settings/tokens-tab'
 import { ORGANIZATION_TABS, type OrganizationTab } from './tabs'
 
 const route = getRouteApi('/_authenticated/organization/')
@@ -39,16 +41,23 @@ const TAB_TITLES: Record<OrganizationTab, string> = {
   general: 'General',
   members: 'Members',
   invitations: 'Invitations',
+  defaults: 'Link defaults',
+  tokens: 'API tokens',
   activity: 'Activity',
   danger: 'Danger zone',
 }
 
-/** Invitations and activity are for admins and owners; the rest for every member. */
+const ADMIN_TABS: readonly OrganizationTab[] = [
+  'invitations',
+  'defaults',
+  'tokens',
+  'activity',
+]
+
+/** Invitations, link defaults, API tokens and activity are for admins and owners; the rest for every member. */
 function tabsFor(organization: Workspace): OrganizationTab[] {
   return ORGANIZATION_TABS.filter(
-    (tab) =>
-      (tab !== 'invitations' && tab !== 'activity') ||
-      canEditProfile(organization.role)
+    (tab) => !ADMIN_TABS.includes(tab) || canEditProfile(organization.role)
   )
 }
 
@@ -213,6 +222,12 @@ export function Organization() {
         )}
         {tab === 'invitations' && (
           <InvitationsTab key={current.id} organization={current} />
+        )}
+        {tab === 'defaults' && (
+          <DefaultsTab key={current.id} organization={current} />
+        )}
+        {tab === 'tokens' && (
+          <TokensTab key={current.id} organization={current} />
         )}
         {tab === 'activity' && (
           <ActivityTab key={current.id} organization={current} />

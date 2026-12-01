@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::links;
-use crate::{ApiError, Authed};
+use crate::{Actor, ApiError};
 
 /// Days answered when none are asked for.
 const DEFAULT_DAYS: i64 = 30;
@@ -39,7 +39,7 @@ pub(crate) struct SummaryQuery {
 /// clicks in the range, and while detailed analytics are on its visitors
 /// and, with a GeoIP database, its people's clicks per country.
 pub(crate) async fn summary(
-    authed: Authed,
+    authed: Actor,
     Path(workspace_id): Path<i64>,
     Query(query): Query<SummaryQuery>,
 ) -> Result<Response, ApiError> {

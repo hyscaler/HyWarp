@@ -1149,7 +1149,8 @@ async fn activity_is_the_organizations_own() {
                 "created_by_email",
                 "detail",
                 "id",
-                "target"
+                "target",
+                "token_name"
             ],
             "{which}"
         );
@@ -1254,7 +1255,8 @@ async fn sign_ups_and_successions_are_activity() {
             "created_by_email",
             "id",
             "ip",
-            "target"
+            "target",
+            "token_name"
         ]
     );
 }

@@ -22,6 +22,7 @@ const workspace = (overrides: Partial<Workspace>): Workspace => ({
   created_at: 1,
   description: '',
   logo: null,
+  link_defaults: null,
   ...overrides,
 })
 const personal = workspace({})

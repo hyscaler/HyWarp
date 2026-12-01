@@ -1,4 +1,5 @@
 import { getRouteApi } from '@tanstack/react-router'
+import { activityActor } from '@/lib/activity'
 import { useAudit } from '@/hooks/use-audit'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
@@ -45,7 +46,7 @@ export function Audit() {
           </code>
         </ListCell>
         <ListCell label='Who' className='wrap-anywhere'>
-          {event.created_by_email ?? 'The server'}
+          {activityActor(event)}
         </ListCell>
         <ListCell
           label='Target'
