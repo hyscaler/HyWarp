@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Ban } from 'lucide-react'
+import { Ban, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Takedown } from '@/api/abuse'
 import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { matchesQuery } from '@/lib/search'
 import {
   useLiftTakedown,
   useLiftedTakedowns,
@@ -20,6 +21,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
   Table,
   TableBody,
   TableCell,
@@ -30,6 +38,18 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/layout/page-header'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { ListToolbar, SearchField } from '@/components/list/list-toolbar'
+import { RelativeTime } from '@/components/relative-time'
 import { TakeDownDialog } from './components/take-down-dialog'
 
 type DialogState =
@@ -38,6 +58,8 @@ type DialogState =
   | { kind: 'history'; takedown: Takedown }
   | null
 
+const COLUMNS = 5
+
 /**
  * Links taken down by site admins (ADR 0016). Each shows only its slug,
  * target and workspace name; the destination is plain text, never a link.
@@ -45,58 +67,99 @@ type DialogState =
 export function Takedowns() {
   const { data, isPending, isError } = useTakedowns()
   const [dialog, setDialog] = useState<DialogState>(null)
+  const [query, setQuery] = useState('')
   const close = () => setDialog(null)
+  const all = data?.items ?? []
+  const items = all.filter((t) =>
+    matchesQuery(query, t.slug, t.target_url, t.workspace_name, t.reason)
+  )
 
   let body: React.ReactNode
   if (isPending) {
-    body = <MessageRow>Loading takedowns...</MessageRow>
+    body = <ListMessage columns={COLUMNS}>Loading takedowns...</ListMessage>
   } else if (isError) {
-    body = <MessageRow>The takedowns could not be loaded.</MessageRow>
-  } else if (data.items.length === 0) {
-    body = <MessageRow>No link is taken down.</MessageRow>
+    body = (
+      <ListMessage columns={COLUMNS}>
+        The takedowns could not be loaded. Reload the page to try again.
+      </ListMessage>
+    )
+  } else if (all.length === 0) {
+    body = <ListMessage columns={COLUMNS}>No link is taken down.</ListMessage>
+  } else if (items.length === 0) {
+    body = (
+      <ListMessage columns={COLUMNS}>
+        No takedown&apos;s slug, destination, workspace or reason contains
+        &ldquo;{query.trim()}&rdquo;.
+      </ListMessage>
+    )
   } else {
-    body = data.items.map((takedown) => (
-      <TableRow key={takedown.id}>
-        <TakedownCells takedown={takedown} at={takedown.created_at} />
-        <TableCell className='sticky-end text-end text-nowrap'>
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={() => setDialog({ kind: 'history', takedown })}
-          >
-            History
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setDialog({ kind: 'lift', takedown })}
-          >
-            Lift
-          </Button>
-        </TableCell>
-      </TableRow>
+    body = items.map((takedown) => (
+      <ListRow key={takedown.id}>
+        <TakedownCells
+          takedown={takedown}
+          at={takedown.created_at}
+          when='Taken down'
+        />
+        <ListCell kind='actions'>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-8 pointer-coarse:size-11'
+              >
+                <MoreHorizontal aria-hidden='true' />
+                <span className='sr-only'>Actions for /{takedown.slug}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              <DropdownMenuItem
+                onClick={() => setDialog({ kind: 'history', takedown })}
+              >
+                History
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => setDialog({ kind: 'lift', takedown })}
+              >
+                Lift the takedown
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ListCell>
+      </ListRow>
     ))
   }
 
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-2'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Takedowns</h1>
-            <p className='text-muted-foreground'>
-              Links disabled for abuse. They answer 410 Gone on every host.
-            </p>
-          </div>
-          <Button
-            variant='destructive'
-            onClick={() => setDialog({ kind: 'take-down' })}
-          >
-            <Ban /> Take down
-          </Button>
-        </div>
-        <TakedownTable when='Taken down'>{body}</TakedownTable>
+      <Main className='flex flex-1 flex-col gap-5 sm:gap-6'>
+        <PageHeader
+          title='Takedowns'
+          description='Links disabled for abuse. They answer 410 Gone on every host, and their workspace cannot change them.'
+        />
+        <ListToolbar
+          search={
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              label='Search takedowns'
+              placeholder='Search slugs, destinations and reasons'
+            />
+          }
+          primary={
+            <Button
+              variant='destructive'
+              onClick={() => setDialog({ kind: 'take-down' })}
+            >
+              <Ban aria-hidden='true' /> Take down a link
+            </Button>
+          }
+        />
+        <TakedownTable when='Taken down' caption='Takedowns in force'>
+          {body}
+        </TakedownTable>
         <LiftedTakedowns />
       </Main>
 
@@ -111,59 +174,62 @@ export function Takedowns() {
   )
 }
 
-const COLUMNS = 6
-
 function TakedownTable({
   when,
+  caption,
   children,
 }: {
   when: string
+  caption: string
   children: React.ReactNode
 }) {
   return (
-    <div className='overflow-x-auto rounded-md border'>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Slug</TableHead>
-            <TableHead>Destination</TableHead>
-            <TableHead>Workspace</TableHead>
-            <TableHead>Reason</TableHead>
-            <TableHead>{when}</TableHead>
-            <TableHead className='sticky-end'>
-              <span className='sr-only'>Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>{children}</TableBody>
-      </Table>
-    </div>
+    <ListTable caption={caption}>
+      <ListHeader>
+        <ListHead>Slug and destination</ListHead>
+        <ListHead>Workspace</ListHead>
+        <ListHead>Reason</ListHead>
+        <ListHead>{when}</ListHead>
+        <ListHead>
+          <span className='sr-only'>Actions</span>
+        </ListHead>
+      </ListHeader>
+      <ListBody>{children}</ListBody>
+    </ListTable>
   )
 }
 
-function TakedownCells({ takedown, at }: { takedown: Takedown; at: number }) {
+function TakedownCells({
+  takedown,
+  at,
+  when,
+}: {
+  takedown: Takedown
+  at: number
+  when: string
+}) {
   return (
     <>
-      <TableCell className='font-mono font-medium'>{takedown.slug}</TableCell>
-      <TableCell className='font-mono text-xs' title={takedown.target_url}>
-        <div className='max-w-80 truncate'>{takedown.target_url}</div>
-      </TableCell>
-      <TableCell>{takedown.workspace_name}</TableCell>
-      <TableCell className='min-w-48 wrap-anywhere whitespace-normal'>
+      <ListCell kind='primary' className='md:max-w-96'>
+        <div className='font-mono font-medium'>/{takedown.slug}</div>
+        <div
+          className='truncate font-mono text-xs text-muted-foreground'
+          title={takedown.target_url}
+        >
+          {takedown.target_url}
+        </div>
+      </ListCell>
+      <ListCell label='Workspace'>{takedown.workspace_name}</ListCell>
+      <ListCell
+        label='Reason'
+        className='wrap-anywhere whitespace-normal md:min-w-48'
+      >
         {takedown.reason}
-      </TableCell>
-      <TableCell className='text-nowrap'>{formatTimestamp(at)}</TableCell>
+      </ListCell>
+      <ListCell label={when}>
+        <RelativeTime seconds={at} />
+      </ListCell>
     </>
-  )
-}
-
-function MessageRow({ children }: { children: React.ReactNode }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={COLUMNS} className='h-24 text-center'>
-        {children}
-      </TableCell>
-    </TableRow>
   )
 }
 
@@ -202,16 +268,19 @@ function LiftedTakedowns() {
   const restore = useRestoreTakedown()
   if (!data || data.items.length === 0) return null
   return (
-    <section className='flex flex-col gap-2'>
-      <h2 className='text-lg font-semibold'>Lifted</h2>
-      <TakedownTable when='Lifted'>
+    <section className='flex flex-col gap-3 pt-4' aria-labelledby='lifted'>
+      <h2 id='lifted' className='text-base font-semibold'>
+        Lifted
+      </h2>
+      <TakedownTable when='Lifted' caption='Lifted takedowns'>
         {data.items.map((takedown) => (
-          <TableRow key={takedown.id}>
+          <ListRow key={takedown.id}>
             <TakedownCells
               takedown={takedown}
               at={takedown.lifted_at ?? takedown.updated_at}
+              when='Lifted'
             />
-            <TableCell className='sticky-end text-end'>
+            <ListCell kind='actions'>
               <Button
                 variant='outline'
                 size='sm'
@@ -225,9 +294,10 @@ function LiftedTakedowns() {
                 }
               >
                 Take down again
+                <span className='sr-only'> /{takedown.slug}</span>
               </Button>
-            </TableCell>
-          </TableRow>
+            </ListCell>
+          </ListRow>
         ))}
       </TakedownTable>
     </section>

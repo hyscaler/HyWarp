@@ -1,102 +1,95 @@
 import { getRouteApi } from '@tanstack/react-router'
-import { formatTimestamp } from '@/lib/format'
 import { useAudit } from '@/hooks/use-audit'
-import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/layout/page-header'
+import { ListPager } from '@/components/list/list-pager'
+import {
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 
 const route = getRouteApi('/_authenticated/audit/')
 const PER_PAGE = 50
+const COLUMNS = 5
 
 /** Who did what, newest first. */
 export function Audit() {
   const { page = 1 } = route.useSearch()
   const navigate = route.useNavigate()
   const { data, isPending, isError } = useAudit(page, PER_PAGE)
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
+
+  let body: React.ReactNode
+  if (isPending)
+    body = <ListMessage columns={COLUMNS}>Loading events...</ListMessage>
+  else if (isError || !data) {
+    body = (
+      <ListMessage columns={COLUMNS}>
+        The events could not be loaded. Reload the page to try again.
+      </ListMessage>
+    )
+  } else if (data.items.length === 0) {
+    body = <ListMessage columns={COLUMNS}>No events on this page.</ListMessage>
+  } else {
+    body = data.items.map((event) => (
+      <ListRow key={event.id}>
+        <ListCell kind='primary'>
+          <code className='rounded bg-muted px-1.5 py-0.5 font-mono text-xs'>
+            {event.action}
+          </code>
+        </ListCell>
+        <ListCell label='Who' className='wrap-anywhere'>
+          {event.created_by_email ?? 'The server'}
+        </ListCell>
+        <ListCell
+          label='Target'
+          className='wrap-anywhere text-muted-foreground'
+        >
+          {event.target || 'None'}
+        </ListCell>
+        <ListCell label='Address' className='font-mono text-xs'>
+          {event.ip || 'Unknown'}
+        </ListCell>
+        <ListCell kind='actions' className='text-sm'>
+          <RelativeTime seconds={event.created_at} />
+        </ListCell>
+      </ListRow>
+    ))
+  }
 
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div>
-          <h1 className='text-2xl font-bold tracking-tight'>Audit log</h1>
-          <p className='text-muted-foreground'>
-            Sign-ins and changes to accounts, newest first.
-          </p>
-        </div>
-        <div className='overflow-x-auto rounded-md border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>When</TableHead>
-                <TableHead>Who</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Target</TableHead>
-                <TableHead>Address</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isPending && (
-                <TableRow>
-                  <TableCell colSpan={5}>Loading events...</TableCell>
-                </TableRow>
-              )}
-              {isError && (
-                <TableRow>
-                  <TableCell colSpan={5}>
-                    The events could not be loaded.
-                  </TableCell>
-                </TableRow>
-              )}
-              {data?.items.map((event) => (
-                <TableRow key={event.id}>
-                  <TableCell className='text-nowrap'>
-                    {formatTimestamp(event.created_at)}
-                  </TableCell>
-                  <TableCell>{event.created_by_email ?? 'System'}</TableCell>
-                  <TableCell className='font-mono text-xs'>
-                    {event.action}
-                  </TableCell>
-                  <TableCell>{event.target}</TableCell>
-                  <TableCell className='font-mono text-xs'>
-                    {event.ip}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-        {data && pages > 1 && (
-          <div className='flex items-center justify-end gap-2 text-sm'>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={page <= 1}
-              onClick={() => navigate({ search: { page: page - 1 } })}
-            >
-              Previous
-            </Button>
-            <span>
-              Page {page} of {pages}
-            </span>
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={page >= pages}
-              onClick={() => navigate({ search: { page: page + 1 } })}
-            >
-              Next
-            </Button>
-          </div>
+      <Main className='flex flex-1 flex-col gap-5 sm:gap-6'>
+        <PageHeader
+          title='Audit log'
+          description='Sign-ins and changes to accounts, links and organizations on this server, newest first.'
+        />
+        <ListTable caption='Audit events'>
+          <ListHeader>
+            <ListHead>Action</ListHead>
+            <ListHead>Who</ListHead>
+            <ListHead>Target</ListHead>
+            <ListHead>Address</ListHead>
+            <ListHead className='text-end'>When</ListHead>
+          </ListHeader>
+          <ListBody>{body}</ListBody>
+        </ListTable>
+        {data && (
+          <ListPager
+            label='Audit log'
+            noun={['event', 'events']}
+            page={page}
+            total={data.total}
+            perPage={data.per_page}
+            onPage={(next) => navigate({ search: { page: next } })}
+          />
         )}
       </Main>
     </>

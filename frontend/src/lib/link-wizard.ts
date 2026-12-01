@@ -132,6 +132,34 @@ export function updateInput(
   }
 }
 
+/**
+ * Where the previewed short link starts: the base the server answered,
+ * else the edited link's short URL without its slug; `null` while neither
+ * is known.
+ */
+export function previewBase(
+  linkBase: string | undefined,
+  link?: Pick<ShortLink, 'short_url' | 'slug'>
+): string | null {
+  if (linkBase) return linkBase
+  if (link && link.short_url.endsWith(`/${link.slug}`)) {
+    return link.short_url.slice(0, -(link.slug.length + 1))
+  }
+  return null
+}
+
+/** The host of a destination as typed so far; `null` until it reads as an address. */
+export function destinationHost(target: string): string | null {
+  try {
+    const url = new URL(target.trim())
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? url.host
+      : null
+  } catch {
+    return null
+  }
+}
+
 /** A workspace as the page names it. */
 export function workspaceLabel(
   workspace: Pick<Workspace, 'kind' | 'name'>

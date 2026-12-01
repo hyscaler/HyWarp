@@ -4,10 +4,12 @@ import { toLocalInput } from './format'
 import {
   clampStep,
   createInput,
+  destinationHost,
   expiryProblem,
   FIELD_LABELS,
   LINK_FIELDS,
   linkDefaults,
+  previewBase,
   reviewRows,
   STEP_FIELDS,
   stepOfFields,
@@ -258,5 +260,31 @@ describe('reviewRows', () => {
     expect(value(rows, 'Disabled')).toBe(
       'Yes. It answers 410 Gone until it is enabled.'
     )
+  })
+})
+
+describe('previewBase', () => {
+  it('takes the server base, else the edited link without its slug', () => {
+    expect(previewBase('https://s.example', link)).toBe('https://s.example')
+    expect(
+      previewBase(undefined, { slug: 'go', short_url: 'https://h.example/go' })
+    ).toBe('https://h.example')
+    expect(
+      previewBase(undefined, { slug: 'go', short_url: 'https://h.example/x' })
+    ).toBeNull()
+    expect(previewBase(undefined)).toBeNull()
+    expect(previewBase('', undefined)).toBeNull()
+  })
+})
+
+describe('destinationHost', () => {
+  it('reads the host once the destination is an address', () => {
+    expect(destinationHost(' https://Example.com:8443/a?b ')).toBe(
+      'example.com:8443'
+    )
+    expect(destinationHost('http://example.org')).toBe('example.org')
+    expect(destinationHost('example.com')).toBeNull()
+    expect(destinationHost('ftp://example.com')).toBeNull()
+    expect(destinationHost('')).toBeNull()
   })
 })

@@ -10,6 +10,7 @@ import {
   isDay,
   lastDays,
   percent,
+  periodChange,
   placeName,
   presetOf,
   rangeDays,
@@ -169,5 +170,17 @@ describe('names', () => {
     expect(placeName({ city: '', country: 'DE' }, 'en')).toBe('Germany')
     expect(placeName({ city: 'BadTown', country: '' }, 'en')).toBe('BadTown')
     expect(placeName({ city: '', country: '' })).toBe('')
+  })
+})
+
+describe('periodChange', () => {
+  it('compares a count with the period before', () => {
+    expect(periodChange(5, 5)).toEqual({ kind: 'same' })
+    expect(periodChange(0, 0)).toEqual({ kind: 'same' })
+    expect(periodChange(3, 0)).toEqual({ kind: 'new' })
+    expect(periodChange(15, 10)).toEqual({ kind: 'up', percent: 50 })
+    expect(periodChange(5, 10)).toEqual({ kind: 'down', percent: 50 })
+    expect(periodChange(0, 3)).toEqual({ kind: 'down', percent: 100 })
+    expect(periodChange(2, 3)).toEqual({ kind: 'down', percent: 33 })
   })
 })

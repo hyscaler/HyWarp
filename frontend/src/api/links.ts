@@ -10,6 +10,7 @@ import type {
   ShortLink,
   UpdateLinkInput,
   Workspace,
+  WorkspaceSummary,
 } from './types'
 import { MAX_PER_PAGE } from './users'
 
@@ -35,6 +36,12 @@ export const MAX_IMPORT_ROWS = 5000
 export const workspacesApi = {
   list: (signal?: AbortSignal) =>
     api.get<{ items: Workspace[] }>('/workspaces', signal),
+  /** The dashboard's figures over the last `days` days (1 to 366). */
+  summary: (workspaceId: number, days: number, signal?: AbortSignal) =>
+    api.get<WorkspaceSummary>(
+      `/workspaces/${workspaceId}/summary?days=${Math.min(366, Math.max(1, Math.trunc(days)))}`,
+      signal
+    ),
 }
 
 export const linksApi = {

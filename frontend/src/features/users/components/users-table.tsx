@@ -1,6 +1,5 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import type { Page, User } from '@/api/types'
-import { formatTimestamp } from '@/lib/format'
 import { useCurrentUser } from '@/hooks/use-session'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,14 +10,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ListPager } from '@/components/list/list-pager'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListMessage,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 
 type UsersTableProps = {
   page: Page<User> | undefined
@@ -30,7 +32,7 @@ type UsersTableProps = {
   onHistory: (user: User) => void
 }
 
-const COLUMNS = 6
+const COLUMNS = 5
 
 export function UsersTable({
   page,
@@ -42,50 +44,66 @@ export function UsersTable({
   onHistory,
 }: UsersTableProps) {
   const me = useCurrentUser()
-  const totalPages = page
-    ? Math.max(1, Math.ceil(page.total / page.per_page))
-    : 1
 
   let body: React.ReactNode
   if (isPending) {
-    body = <MessageRow>Loading users...</MessageRow>
+    body = <ListMessage columns={COLUMNS}>Loading users...</ListMessage>
   } else if (isError || !page) {
-    body = <MessageRow>The users could not be loaded.</MessageRow>
+    body = (
+      <ListMessage columns={COLUMNS}>
+        The users could not be loaded. Reload the page to try again.
+      </ListMessage>
+    )
   } else if (page.items.length === 0) {
-    body = <MessageRow>No users.</MessageRow>
+    body = <ListMessage columns={COLUMNS}>No users on this page.</ListMessage>
   } else {
     body = page.items.map((user) => (
-      <TableRow key={user.id}>
-        <TableCell className='font-medium'>
-          {user.name}
-          {user.id === me?.id && (
-            <span className='ms-2 text-xs text-muted-foreground'>(you)</span>
-          )}
-        </TableCell>
-        <TableCell>{user.email}</TableCell>
-        <TableCell>
+      <ListRow key={user.id}>
+        <ListCell kind='primary'>
+          <div className='font-medium'>
+            {user.name}
+            {user.id === me?.id && (
+              <span className='ms-2 text-xs font-normal text-muted-foreground'>
+                (you)
+              </span>
+            )}
+          </div>
+          <div className='text-sm wrap-anywhere text-muted-foreground'>
+            {user.email}
+          </div>
+        </ListCell>
+        <ListCell label='Role'>
           <Badge
             variant={user.role === 'admin' ? 'default' : 'secondary'}
             className='capitalize'
           >
-            {user.role}
+            {user.role === 'admin' ? 'Site admin' : 'Member'}
           </Badge>
-        </TableCell>
-        <TableCell>
+        </ListCell>
+        <ListCell label='Status'>
           {user.disabled ? (
             <Badge variant='destructive'>Disabled</Badge>
           ) : (
-            <Badge variant='outline'>Active</Badge>
+            <span className='text-sm'>Active</span>
           )}
-        </TableCell>
-        <TableCell className='text-nowrap'>
-          {formatTimestamp(user.last_login_at)}
-        </TableCell>
-        <TableCell className='sticky-end text-end'>
+          {user.totp_enabled && (
+            <span className='ms-2 text-xs text-muted-foreground'>
+              Two-factor on
+            </span>
+          )}
+        </ListCell>
+        <ListCell label='Last sign-in'>
+          <RelativeTime seconds={user.last_login_at} />
+        </ListCell>
+        <ListCell kind='actions'>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant='ghost' size='icon' className='size-8'>
-                <MoreHorizontal />
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-8 pointer-coarse:size-11'
+              >
+                <MoreHorizontal aria-hidden='true' />
                 <span className='sr-only'>Actions for {user.name}</span>
               </Button>
             </DropdownMenuTrigger>
@@ -106,72 +124,35 @@ export function UsersTable({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </TableCell>
-      </TableRow>
+        </ListCell>
+      </ListRow>
     ))
   }
 
   return (
-    <div className='flex flex-1 flex-col gap-4'>
-      <div className='overflow-x-auto rounded-md border'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Last sign-in</TableHead>
-              <TableHead className='sticky-end'>
-                <span className='sr-only'>Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>{body}</TableBody>
-        </Table>
-      </div>
+    <div className='flex flex-col gap-3'>
+      <ListTable caption='Users'>
+        <ListHeader>
+          <ListHead>User</ListHead>
+          <ListHead>Role</ListHead>
+          <ListHead>Status</ListHead>
+          <ListHead>Last sign-in</ListHead>
+          <ListHead>
+            <span className='sr-only'>Actions</span>
+          </ListHead>
+        </ListHeader>
+        <ListBody>{body}</ListBody>
+      </ListTable>
       {page && (
-        <div className='flex items-center justify-between text-sm'>
-          <span className='text-muted-foreground'>
-            {page.total} {page.total === 1 ? 'user' : 'users'}
-          </span>
-          <div className='flex items-center gap-2'>
-            <span>
-              Page {page.page} of {totalPages}
-            </span>
-            <Button
-              variant='outline'
-              size='icon'
-              className='size-8'
-              disabled={page.page <= 1}
-              onClick={() => onPageChange(page.page - 1)}
-            >
-              <ChevronLeft />
-              <span className='sr-only'>Previous page</span>
-            </Button>
-            <Button
-              variant='outline'
-              size='icon'
-              className='size-8'
-              disabled={page.page >= totalPages}
-              onClick={() => onPageChange(page.page + 1)}
-            >
-              <ChevronRight />
-              <span className='sr-only'>Next page</span>
-            </Button>
-          </div>
-        </div>
+        <ListPager
+          label='Users'
+          noun={['user', 'users']}
+          page={page.page}
+          total={page.total}
+          perPage={page.per_page}
+          onPage={onPageChange}
+        />
       )}
     </div>
-  )
-}
-
-function MessageRow({ children }: { children: React.ReactNode }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={COLUMNS} className='h-24 text-center'>
-        {children}
-      </TableCell>
-    </TableRow>
   )
 }

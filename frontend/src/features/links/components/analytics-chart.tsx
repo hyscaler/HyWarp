@@ -1,5 +1,6 @@
 import type { LinkAnalytics } from '@/api/types'
 import { DAILY_BARS_MAX, chartBars } from '@/lib/analytics'
+import { cn } from '@/lib/utils'
 
 /**
  * Clicks per UTC day, or per week for a long range: the part by people in the
@@ -9,8 +10,13 @@ import { DAILY_BARS_MAX, chartBars } from '@/lib/analytics'
  */
 export function AnalyticsChart({
   series,
+  empty = 'Share the short link, or choose a longer range.',
+  className,
 }: {
   series: LinkAnalytics['series']
+  /** What to do about a range without clicks. */
+  empty?: string
+  className?: string
 }) {
   const bars = chartBars(series)
   const most = Math.max(1, ...bars.map((bar) => bar.clicks))
@@ -21,15 +27,19 @@ export function AnalyticsChart({
 
   if (total === 0) {
     return (
-      <p className='rounded-lg border bg-card p-6 text-sm text-muted-foreground'>
-        No clicks from {first} to {last}. Share the short link, or choose a
-        longer range.
+      <p
+        className={cn(
+          'rounded-lg border bg-card p-6 text-sm text-muted-foreground',
+          className
+        )}
+      >
+        No clicks from {first} to {last}. {empty}
       </p>
     )
   }
 
   return (
-    <figure className='rounded-lg border bg-card p-4'>
+    <figure className={cn('rounded-lg border bg-card p-4', className)}>
       <figcaption className='mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm'>
         <span>
           {weekly ? 'Clicks per week' : 'Clicks per day'}, at most{' '}

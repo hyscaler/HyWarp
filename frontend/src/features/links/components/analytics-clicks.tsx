@@ -1,16 +1,17 @@
 import type { DayRange } from '@/api/types'
-import { agentName, placeName } from '@/lib/analytics'
-import { formatTimestamp } from '@/lib/format'
+import { deviceName, placeName } from '@/lib/analytics'
 import { useLinkClicks } from '@/hooks/use-links'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  ListBody,
+  ListCell,
+  ListHead,
+  ListHeader,
+  ListRow,
+  ListTable,
+} from '@/components/list/list-table'
+import { RelativeTime } from '@/components/relative-time'
 
 type Props = {
   id: number
@@ -19,10 +20,19 @@ type Props = {
   location: boolean
 }
 
+/** A value the visitor's browser did not tell, or that is not known. */
+function Unknown({ text = 'Unknown' }: { text?: string }) {
+  return <span className='text-muted-foreground'>{text}</span>
+}
+
+/** A name the server reads from the user agent; `Other` when it found none. */
+function named(value: string) {
+  return value && value !== 'Other' ? value : <Unknown />
+}
+
 /**
- * The single clicks of a range, newest first, fifty at a time. The table
- * scrolls sideways on a narrow screen; its frame takes the focus so the
- * keyboard can scroll it too.
+ * The single clicks of a range, newest first, fifty at a time: when, on
+ * what, from where. On a phone each click is a stacked row.
  */
 export function AnalyticsClicks({ id, range, location }: Props) {
   const clicks = useLinkClicks(id, range, true)
@@ -40,7 +50,7 @@ export function AnalyticsClicks({ id, range, location }: Props) {
   }
   if (items.length === 0) {
     return (
-      <p className='rounded-lg border bg-card p-6 text-sm text-muted-foreground'>
+      <p className='rounded-xl border bg-card p-6 text-sm text-muted-foreground'>
         No single click is kept for this range. Clicks made before detailed
         analytics were turned on, or longer ago than they are kept, show only in
         the counts above.
@@ -50,54 +60,62 @@ export function AnalyticsClicks({ id, range, location }: Props) {
 
   return (
     <div className='grid gap-3'>
-      <div
-        role='region'
-        aria-label='Recent clicks'
-        tabIndex={0}
-        className='overflow-x-auto rounded-lg border bg-card focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-      >
-        <table className='w-full caption-bottom text-sm'>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope='col'>Time</TableHead>
-              <TableHead scope='col'>Address</TableHead>
-              <TableHead scope='col'>Device</TableHead>
-              <TableHead scope='col'>Referrer</TableHead>
-              {location && <TableHead scope='col'>Location</TableHead>}
-              <TableHead scope='col'>Screen</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((click) => (
-              <TableRow key={click.id}>
-                <TableCell className='text-nowrap'>
-                  {formatTimestamp(click.at)}
-                </TableCell>
-                <TableCell className='font-mono text-nowrap'>
-                  {click.ip || 'Unknown'}
-                </TableCell>
-                <TableCell className='text-nowrap'>
-                  <span title={click.user_agent}>{agentName(click)}</span>{' '}
-                  {click.bot && <Badge variant='secondary'>Bot</Badge>}
-                </TableCell>
-                <TableCell className='max-w-56 truncate'>
-                  {click.referrer_host || 'None'}
-                </TableCell>
-                {location && (
-                  <TableCell className='text-nowrap'>
-                    {placeName(click) || 'Unknown'}
-                  </TableCell>
+      <ListTable caption='Recent clicks, newest first'>
+        <ListHeader>
+          <ListHead>Time</ListHead>
+          <ListHead>Device</ListHead>
+          <ListHead>System</ListHead>
+          <ListHead>Browser</ListHead>
+          <ListHead>Referrer</ListHead>
+          {location && <ListHead>Location</ListHead>}
+          <ListHead>Screen</ListHead>
+        </ListHeader>
+        <ListBody>
+          {items.map((click) => (
+            <ListRow key={click.id}>
+              <ListCell kind='primary' className='whitespace-nowrap'>
+                <RelativeTime seconds={click.at} />
+                {click.bot && (
+                  <Badge
+                    variant='outline'
+                    className='ms-2'
+                    title='A crawler, link preview or script'
+                  >
+                    Bot
+                  </Badge>
                 )}
-                <TableCell className='text-nowrap tabular-nums'>
-                  {click.screen_width && click.screen_height
-                    ? `${click.screen_width} × ${click.screen_height}`
-                    : 'Not reported'}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </table>
-      </div>
+              </ListCell>
+              <ListCell label='Device'>
+                {click.device === 'other' ? (
+                  <Unknown />
+                ) : (
+                  deviceName(click.device)
+                )}
+              </ListCell>
+              <ListCell label='System'>{named(click.system)}</ListCell>
+              <ListCell label='Browser'>{named(click.browser)}</ListCell>
+              <ListCell label='Referrer' className='md:max-w-56 md:truncate'>
+                {click.referrer_host || <Unknown text='None' />}
+              </ListCell>
+              {location && (
+                <ListCell label='Location'>
+                  {placeName(click) || <Unknown />}
+                </ListCell>
+              )}
+              <ListCell
+                label='Screen'
+                className='whitespace-nowrap tabular-nums'
+              >
+                {click.screen_width && click.screen_height ? (
+                  `${click.screen_width} × ${click.screen_height}`
+                ) : (
+                  <Unknown text='Not reported' />
+                )}
+              </ListCell>
+            </ListRow>
+          ))}
+        </ListBody>
+      </ListTable>
       {clicks.hasNextPage && (
         <div>
           <Button

@@ -6,6 +6,7 @@ import { useUsers } from '@/hooks/use-users'
 import { Button } from '@/components/ui/button'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/layout/page-header'
 import { DeletedUsers } from './components/deleted-users'
 import { OwnerlessOrganizations } from './components/ownerless-organizations'
 import { UserCreateDialog } from './components/user-create-dialog'
@@ -34,18 +35,16 @@ export function Users() {
   return (
     <>
       <AppHeader fixed />
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-2'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Users</h1>
-            <p className='text-muted-foreground'>
-              Create accounts, change roles and disable access.
-            </p>
-          </div>
+      <Main className='flex flex-1 flex-col gap-5 sm:gap-6'>
+        <PageHeader
+          title='Users'
+          description='Every account on this server. Create accounts, change roles and disable access.'
+        >
           <Button onClick={() => setDialog({ kind: 'create' })}>
-            <UserPlus /> Add user
+            <UserPlus aria-hidden='true' /> Add user
           </Button>
-        </div>
+        </PageHeader>
+        <OwnerlessOrganizations />
         <UsersTable
           page={data}
           isPending={isPending}
@@ -55,7 +54,6 @@ export function Users() {
           onDelete={(user) => setDialog({ kind: 'delete', user })}
           onHistory={(user) => setDialog({ kind: 'history', user })}
         />
-        <OwnerlessOrganizations />
         <DeletedUsers />
       </Main>
 
