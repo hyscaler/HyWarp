@@ -165,8 +165,8 @@ async fn detail_json(authed: &Actor, range: VisitRange) -> Result<Value, ApiErro
     let db = &authed.ready.db;
     let geo = authed.ready.geo.current().await;
     let location = geo.is_some();
-    // DB-IP's licence asks for a link to it wherever its places show.
-    let attribution = geo.filter(|geo| geo.by_dbip()).map(|_| "db-ip");
+    // DB-IP's and MaxMind's licences ask for a credit wherever places show.
+    let attribution = geo.and_then(|geo| geo.attribution());
     let pending = !location && authed.ready.geo.downloads();
     let visitors = db.visitors(range).await?;
     let devices = db.visit_shares(Dimension::Device, range, TOP).await?;

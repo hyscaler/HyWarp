@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The country and city of an address, read from a GeoIP database: the
-//! file an administrator names in `GEOIP_DATABASE`, or DB-IP's free one
-//! the server downloads itself (`geo_update`,
-//! docs/adr/0022-detailed-analytics.md).
+//! file an administrator names in `GEOIP_DATABASE`, or DB-IP's free one or
+//! MaxMind's GeoLite2 City the server downloads itself (`geo_update`,
+//! `geo_maxmind`, docs/adr/0022-detailed-analytics.md).
 //!
 //! The file is in MaxMind's MMDB format with the GeoLite2 layout
 //! (`country.iso_code`, `city.names.en`), which DB-IP's free databases
@@ -68,6 +68,12 @@ impl GeoIp {
     /// Puts `geo` in use from the next lookup on.
     pub(crate) async fn replace(&self, geo: Geo) {
         *self.current.write().await = Some(Arc::new(geo));
+    }
+
+    /// Takes the database out of use: from the next lookup on no place is
+    /// kept.
+    pub(crate) async fn clear(&self) {
+        *self.current.write().await = None;
     }
 
     /// Whether the server downloads its database.
@@ -186,10 +192,23 @@ impl Geo {
         self.reader.metadata().node_count
     }
 
-    /// Whether DB-IP made it, so the places it gives carry their credit
-    /// (CC BY 4.0).
-    pub fn by_dbip(&self) -> bool {
-        self.kind().starts_with("DBIP-")
+    /// When it was built, in Unix seconds, as its metadata says.
+    pub(crate) fn built(&self) -> u64 {
+        self.reader.metadata().build_epoch
+    }
+
+    /// The credit its licence asks for wherever its places show:
+    /// `db-ip` for DB-IP's (CC BY 4.0), `maxmind` for MaxMind's GeoLite
+    /// (GeoLite End User License Agreement), else none.
+    pub fn attribution(&self) -> Option<&'static str> {
+        let kind = self.kind();
+        if kind.starts_with("DBIP-") {
+            Some("db-ip")
+        } else if kind.starts_with("GeoLite") {
+            Some("maxmind")
+        } else {
+            None
+        }
     }
 
     /// Where `ip` is. An address the database does not know, or a record it

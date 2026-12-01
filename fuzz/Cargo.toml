@@ -143,3 +143,10 @@ path = "fuzz_targets/logo.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "geoip_archive"
+path = "fuzz_targets/geoip_archive.rs"
+test = false
+doc = false
+bench = false

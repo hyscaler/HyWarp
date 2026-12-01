@@ -862,7 +862,7 @@ async fn places_wait_for_the_downloaded_database_and_credit_it() {
     let path = dir.path().join("dbip.mmdb");
     std::fs::write(&path, crate::testkit::dbip_city_database()).unwrap();
     let geo = Geo::open(&path).unwrap();
-    assert!(geo.by_dbip());
+    assert_eq!(geo.attribution(), Some("db-ip"));
     world.geo().await.replace(geo).await;
     visit(&world, "203.0.113.5", &[("user-agent", FIREFOX)]).await;
     let rows = kept(&world, id, 2).await;
@@ -880,6 +880,12 @@ async fn places_wait_for_the_downloaded_database_and_credit_it() {
         detail["cities"],
         json!([{"city": "Bhubaneswar", "country": "IN", "clicks": 1, "lat": 20.3, "lon": 85.8}])
     );
+    // MaxMind's GeoLite2 in its place: the page credits MaxMind instead.
+    let path = dir.path().join("geolite2.mmdb");
+    std::fs::write(&path, crate::testkit::geolite2_city_database(1_700_000_000)).unwrap();
+    world.geo().await.replace(Geo::open(&path).unwrap()).await;
+    let detail = get(&mut ada, id, "analytics").await.json()["detail"].clone();
+    assert_eq!(detail["location_attribution"], json!("maxmind"));
 }
 
 #[tokio::test]
@@ -1471,7 +1477,7 @@ fn the_geoip_database_is_read_with_care() {
     };
     assert_eq!(place("203.0.113.5"), bhubaneswar);
     assert_eq!(place("203.0.113.255"), bhubaneswar);
-    assert!(!geo.by_dbip());
+    assert_eq!(geo.attribution(), None);
     // A code in lower case, and no city.
     assert_eq!(place("198.51.100.7"), at("DE", ""));
     // A code that is none, and a name with a control character and spaces.

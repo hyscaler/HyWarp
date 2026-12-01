@@ -25,6 +25,8 @@ mod dashboard;
 mod edges;
 mod email;
 mod faults;
+mod geo_archive;
+mod geo_maxmind;
 mod geo_update;
 mod history;
 mod instances;
@@ -89,7 +91,7 @@ impl TestClock {
             }),
             totp_policy: TotpPolicy::Optional,
             captcha_verify_url: None,
-            geoip_updates: crate::GeoipUpdates::dbip(),
+            geoip_updates: crate::GeoipUpdates::standard(),
         };
         (TestClock(now, broken, zeros, counting), runtime)
     }

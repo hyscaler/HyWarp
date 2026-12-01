@@ -55,6 +55,8 @@ async fn dbip() -> (GeoipUpdates, Shared) {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let updates = GeoipUpdates {
         url,
+        maxmind_url: "http://127.0.0.1:1/".into(),
+        maxmind_storage: "http://127.0.0.1:1".into(),
         check: Duration::from_secs(86_400),
         retry: Duration::from_secs(3_600),
         max_download: 1 << 20,
@@ -119,8 +121,16 @@ fn this_month_and_the_last() {
 
 #[test]
 fn a_failure_waits_longer_each_time_and_never_past_a_day() {
-    let updates = GeoipUpdates::dbip();
+    let updates = GeoipUpdates::standard();
     assert_eq!(updates.url, "https://download.db-ip.com/free/");
+    assert_eq!(
+        updates.maxmind_url,
+        "https://download.maxmind.com/geoip/databases/GeoLite2-City/download"
+    );
+    assert_eq!(
+        updates.maxmind_storage,
+        "https://mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com"
+    );
     let hours = |failures| delay(failures, &updates).as_secs() / 3_600;
     assert_eq!(
         [0, 1, 2, 3, 4, 5, 6, 40].map(hours),
@@ -168,7 +178,7 @@ async fn the_first_download_and_each_new_month() {
     );
     assert_eq!(listing(&dir), ["dbip-city-lite-2026-11.mmdb"]);
     assert_eq!(city(&geo).await, "Bhubaneswar");
-    assert!(geo.current().await.unwrap().by_dbip());
+    assert_eq!(geo.current().await.unwrap().attribution(), Some("db-ip"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -176,10 +186,15 @@ async fn the_first_download_and_each_new_month() {
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("dbip-city-lite-2026-11.mmdb")), 0o600);
     }
-    // The next day this month's is still not out: nothing to do.
+    // The next day this month's is still not out: nothing to do but
+    // delete a GeoLite2 file left from a MaxMind account that was removed.
+    for name in ["GeoLite2-City.mmdb", "GeoLite2-City.sha256"] {
+        std::fs::write(dir.join(name), b"old").unwrap();
+    }
     let now = at("2026-12-02");
     assert_eq!(check(&geo, &dir, &updates, now).await, Checked::Current);
     assert_eq!(asked(&files), ["dbip-city-lite-2026-12.mmdb.gz"]);
+    assert_eq!(listing(&dir), ["dbip-city-lite-2026-11.mmdb"]);
     // Once it is, it is fetched once and replaces last month's.
     publish(&files, "2026-12", StatusCode::OK, good());
     let before = geo.current().await.unwrap();

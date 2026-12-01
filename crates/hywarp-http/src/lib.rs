@@ -40,6 +40,8 @@ mod dashboard;
 mod email;
 mod error;
 mod geo;
+mod geo_archive;
+mod geo_maxmind;
 mod geo_update;
 mod limiter;
 mod links;
@@ -62,6 +64,7 @@ mod users;
 pub use brief::{SCREEN_REPORT_MAX, SCREEN_SIDE_MAX, SCREEN_TOKEN_LEN, parse_screen_report};
 pub use error::ApiError;
 pub use geo::{Geo, GeoIp, Place};
+pub use geo_archive::{GEOLITE2_CITY, geolite2_city_from_tar};
 pub use geo_update::{GeoipUpdates, update_geoip};
 use limiter::Limiter;
 
@@ -146,7 +149,7 @@ impl Runtime {
             random: Arc::new(hywarp_auth::fill_random),
             totp_policy: TOTP_POLICY,
             captcha_verify_url: None,
-            geoip_updates: GeoipUpdates::dbip(),
+            geoip_updates: GeoipUpdates::standard(),
         }
     }
 }

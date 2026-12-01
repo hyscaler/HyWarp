@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-auth"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -740,14 +740,14 @@ dependencies = [
 
 [[package]]
 name = "hywarp-config"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "dotenvy",
 ]
 
 [[package]]
 name = "hywarp-db"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "hywarp-config",
  "sqlx",
@@ -768,9 +768,11 @@ dependencies = [
 
 [[package]]
 name = "hywarp-http"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "axum",
+ "data-encoding",
+ "flate2",
  "http-body-util",
  "hyper-rustls",
  "hyper-util",
@@ -786,17 +788,18 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
+ "sha2 0.11.1",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "hywarp-links"
-version = "0.1.0"
+version = "0.2.1"
 
 [[package]]
 name = "hywarp-setup"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "hywarp-auth",
  "hywarp-config",
@@ -805,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "hywarp-web"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "sha2 0.11.1",

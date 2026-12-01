@@ -94,6 +94,11 @@ pub fn mmdb(networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
 
 /// [`mmdb`], of a `kind` of database.
 pub fn mmdb_of(kind: &'static str, networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
+    mmdb_built(kind, 1_700_000_000, networks)
+}
+
+/// [`mmdb_of`], built at `epoch` (Unix seconds).
+pub fn mmdb_built(kind: &'static str, epoch: u64, networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8> {
     let mut nodes = vec![[Branch::Nothing; 2]];
     let mut data = Vec::new();
     for (network, length, record) in networks {
@@ -132,7 +137,7 @@ pub fn mmdb_of(kind: &'static str, networks: &[(Ipv4Addr, u8, Value)]) -> Vec<u8
     let metadata = Value::Map(vec![
         ("binary_format_major_version", Value::U16(2)),
         ("binary_format_minor_version", Value::U16(0)),
-        ("build_epoch", Value::U64(1_700_000_000)),
+        ("build_epoch", Value::U64(epoch)),
         ("database_type", Value::Text(kind)),
         (
             "description",
@@ -174,6 +179,12 @@ pub fn city_database() -> Vec<u8> {
 /// [`city_database`] as DB-IP's city database calls itself.
 pub fn dbip_city_database() -> Vec<u8> {
     mmdb_of("DBIP-City-Lite", &city_networks())
+}
+
+/// [`city_database`] as MaxMind's GeoLite2 City calls itself, built at
+/// `epoch` (Unix seconds).
+pub fn geolite2_city_database(epoch: u64) -> Vec<u8> {
+    mmdb_built("GeoLite2-City", epoch, &city_networks())
 }
 
 fn city_networks() -> Vec<(Ipv4Addr, u8, Value)> {
