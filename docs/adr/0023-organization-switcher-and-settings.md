@@ -1,13 +1,13 @@
 # 0023: The workspace switcher and organization settings
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR 0025](0025-link-defaults.md) and [ADR 0026](0026-organization-tokens.md), which add the Link defaults and API tokens tabs
 - Date: 2026-11-30
 
 ## Context
 
 [ADR 0011](0011-organizations.md) said a user "switches between them and their personal workspace in the dashboard", and the first build put that switch on the Links page alone, with a separate list of organizations and one long settings page. The owner asked for organizations to work like workspaces that are switched in one place, for invitations that can be sent again, for members in pages, and for settings that cover the whole organization: its profile, members, invitations, activity and the dangerous actions.
 
-Two more sections are planned and not part of this decision: link defaults per organization, and API tokens that belong to an organization.
+Two more sections were planned then and came later: link defaults per organization ([ADR 0025](0025-link-defaults.md)) and API tokens that belong to an organization ([ADR 0026](0026-organization-tokens.md)).
 
 ## Decision
 
@@ -22,7 +22,7 @@ Two more sections are planned and not part of this decision: link defaults per o
 
 ### Settings, in tabs
 
-General, Members, Invitations, Activity and Danger zone, as links in one row that scrolls sideways when it does not fit, so the two planned sections fit without a redesign. The tab is in the address (`/organization?tab=members`). Members and viewers do not see Invitations and Activity.
+General, Members, Invitations, Link defaults, API tokens, Activity and Danger zone, as links in one row that scrolls sideways when it does not fit. The tab is in the address (`/organization?tab=members`). Members and viewers do not see Invitations, Link defaults, API tokens and Activity.
 
 - **General.** Name and address stay with Owners (ADR 0011). The new description and logo are "organization settings" in ADR 0011's table, so Admins change them too. A description is one line of at most 280 characters
 - **Members** come in pages (`page`, `per_page`, as the other lists) and can be searched by name or email without regard to case. Every member reads the list, as before
