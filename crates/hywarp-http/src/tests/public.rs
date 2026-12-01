@@ -355,7 +355,7 @@ async fn the_application_comes_first() {
     let health = get(&world, "/healthz", &[]).await;
     assert_eq!(health.json()["status"], "ok");
     let site = get(&world, "/api/v1/site", &[]).await;
-    assert_eq!(site.json(), json!({"privacy_url": null}));
+    assert_eq!(site.json()["privacy_url"], json!(null));
     for path in ["/assets/app.js", "/metrics"] {
         let answer = get(&world, path, &[]).await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
@@ -640,7 +640,11 @@ async fn without_a_folder_nothing_changes() {
     let site = Client::new(router(setup))
         .call(Method::GET, "/api/v1/site", None)
         .await;
-    assert_eq!(site.json(), json!({"privacy_url": null}));
+    assert_eq!(
+        site.json(),
+        json!({"public_url": null, "short_url": null, "privacy_url": null})
+    );
+    assert_eq!(site.header(header::CACHE_CONTROL), "no-store");
 }
 
 #[tokio::test]
@@ -648,8 +652,40 @@ async fn the_site_names_its_privacy_policy() {
     let world = World::with_env(&[("PRIVACY_URL", "/privacy")]).await;
     let site = get(&world, "/api/v1/site", &[]).await;
     assert_eq!(site.status, StatusCode::OK);
-    assert_eq!(site.json(), json!({"privacy_url": "/privacy"}));
-    assert_eq!(site.header(header::CACHE_CONTROL), "no-store");
+    assert_eq!(
+        site.json(),
+        json!({
+            "public_url": "http://127.0.0.1:8080",
+            "short_url": "http://127.0.0.1:8080",
+            "privacy_url": "/privacy"
+        })
+    );
+    assert_eq!(site.header(header::CACHE_CONTROL), "public, max-age=300");
+}
+
+/// The site names the short-link origin apart from its own when
+/// `SHORT_URL` is set (the short host itself answers `404`, ADR 0014), and the rest of the API stays
+/// `no-store`.
+#[tokio::test]
+async fn the_site_names_its_short_link_address() {
+    let world = World::with_env(&[
+        ("PUBLIC_URL", "https://links.test"),
+        ("SHORT_URL", "https://s.test"),
+    ])
+    .await;
+    let site = get(&world, "/api/v1/site", &[("host", "links.test")]).await;
+    assert_eq!(
+        site.json(),
+        json!({
+            "public_url": "https://links.test",
+            "short_url": "https://s.test",
+            "privacy_url": null
+        })
+    );
+    let short = get(&world, "/api/v1/site", &[("host", "s.test")]).await;
+    assert_eq!(short.status, StatusCode::NOT_FOUND);
+    let other = get(&world, "/api/v1/auth/sso", &[]).await;
+    assert_eq!(other.header(header::CACHE_CONTROL), "no-store");
 }
 
 /// The brief page of detailed analytics links to the privacy policy, a
