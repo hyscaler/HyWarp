@@ -1,4 +1,4 @@
-import { renderPage } from '@/test/helpers'
+import { jsonResponse, mockFetch, renderPage } from '@/test/helpers'
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Landing } from '.'
@@ -87,6 +87,20 @@ describe('Landing', () => {
     expect(
       screen.getByText('An example link, with sample numbers.')
     ).toBeTruthy()
+  })
+
+  it('links to the privacy policy when the server has one', async () => {
+    mockFetch(jsonResponse({ privacy_url: '/privacy' }))
+    await landing()
+    const footer = screen.getByRole('contentinfo')
+    const link = await within(footer).findByRole('link', { name: 'Privacy' })
+    expect(link.getAttribute('href')).toBe('/privacy')
+  })
+
+  it('shows no privacy link without a policy', async () => {
+    mockFetch(jsonResponse({ privacy_url: null }))
+    await landing()
+    expect(screen.queryByRole('link', { name: 'Privacy' })).toBeNull()
   })
 
   it('uses no long dashes', async () => {
