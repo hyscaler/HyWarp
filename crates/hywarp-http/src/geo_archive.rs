@@ -80,23 +80,15 @@ fn extract(tar: &mut dyn Read, out: &mut dyn Write, max: u64) -> Result<u64, Str
 /// The next header, or `None` at the end: a block of zeros, or no more
 /// data where a header would start.
 fn next_header(tar: &mut dyn Read) -> Result<Option<[u8; 512]>, String> {
-    let mut header = [0u8; 512];
-    let mut filled = 0;
-    while filled < header.len() {
-        let read = tar
-            .read(header.get_mut(filled..).unwrap_or_default())
-            .map_err(fail)?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    if filled == 0 || header.iter().all(|byte| *byte == 0) {
+    let mut data = Vec::with_capacity(512);
+    Read::take(&mut *tar, BLOCK)
+        .read_to_end(&mut data)
+        .map_err(fail)?;
+    // Nothing left, or zeros: the end. Fewer than 512 bytes otherwise: cut.
+    if data.iter().all(|byte| *byte == 0) {
         return Ok(None);
     }
-    if filled < header.len() {
-        return Err(short());
-    }
+    let header: [u8; 512] = data.as_slice().try_into().map_err(|_| short())?;
     let sum: u64 = header
         .iter()
         .enumerate()
@@ -124,7 +116,9 @@ fn field(header: &[u8; 512], start: usize, len: usize) -> &[u8] {
 fn octal(field: &[u8]) -> Option<u64> {
     let text = std::str::from_utf8(field).ok()?;
     let digits = text.trim_start_matches(' ').trim_end_matches([' ', '\0']);
-    if digits.is_empty() || !digits.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+    // Octal digits only: `from_str_radix` would also take a leading `+`. It
+    // refuses an empty field.
+    if !digits.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
         return None;
     }
     u64::from_str_radix(digits, 8).ok()

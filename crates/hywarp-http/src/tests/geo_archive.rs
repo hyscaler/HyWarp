@@ -289,7 +289,7 @@ fn headers_that_are_refused() {
         tar(&[archive])
     };
     let bad_size = "the archive has a bad size field";
-    for size in ["", "    ", "0000000000x", "8", "-1", "\u{ff}"] {
+    for size in ["", "    ", "0000000000x", "8", "-1", "+2", "\u{ff}"] {
         let archive = with(header(name.as_bytes(), b'0', size, false));
         assert_eq!(take(&archive, 100), Err(bad_size.to_string()), "{size:?}");
     }
