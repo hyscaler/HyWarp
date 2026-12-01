@@ -3,6 +3,8 @@ export const ORGANIZATION_TABS = [
   'general',
   'members',
   'invitations',
+  'defaults',
+  'tokens',
   'activity',
   'danger',
 ] as const

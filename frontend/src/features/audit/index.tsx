@@ -1,4 +1,5 @@
 import { getRouteApi } from '@tanstack/react-router'
+import { activityActor } from '@/lib/activity'
 import { formatTimestamp } from '@/lib/format'
 import { useAudit } from '@/hooks/use-audit'
 import { Button } from '@/components/ui/button'
@@ -62,7 +63,7 @@ export function Audit() {
                   <TableCell className='text-nowrap'>
                     {formatTimestamp(event.created_at)}
                   </TableCell>
-                  <TableCell>{event.created_by_email ?? 'System'}</TableCell>
+                  <TableCell>{activityActor(event, 'System')}</TableCell>
                   <TableCell className='font-mono text-xs'>
                     {event.action}
                   </TableCell>

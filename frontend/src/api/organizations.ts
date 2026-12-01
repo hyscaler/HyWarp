@@ -4,6 +4,7 @@ import type {
   CreateOrganizationInput,
   DeletedWorkspace,
   Invitation,
+  LinkDefaults,
   InvitationLookup,
   InviteInput,
   Member,
@@ -92,6 +93,8 @@ export const organizationsApi = {
     api.post<Invitation>(`${base(id)}/invitations/${invitationId}/resend`),
   revokeInvitation: (id: number, invitationId: number) =>
     api.delete<void>(`${base(id)}/invitations/${invitationId}`),
+  setLinkDefaults: (id: number, input: LinkDefaults) =>
+    api.put<Workspace>(`${base(id)}/link-defaults`, input),
   activity: (id: number, page: number, perPage: number, signal?: AbortSignal) =>
     api.get<Page<Activity>>(
       `${base(id)}/activity?${pageParams(page, perPage).toString()}`,

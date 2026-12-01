@@ -4,15 +4,18 @@ import { toLocalInput } from './format'
 import {
   clampStep,
   createInput,
+  defaultsNote,
   expiryProblem,
   FIELD_LABELS,
   LINK_FIELDS,
   linkDefaults,
   reviewRows,
+  slugLockReason,
   STEP_FIELDS,
   stepOfFields,
   updateInput,
   WIZARD_STEPS,
+  workspaceDefaults,
   workspaceLabel,
 } from './link-wizard'
 import { linkSchema, type LinkValues } from './validation'
@@ -104,6 +107,87 @@ describe('linkDefaults', () => {
       tags: ['Promo'],
     })
     expect(linkDefaults({ ...link, expires_at: null }).expires_at).toBe('')
+  })
+})
+
+describe('organization link defaults', () => {
+  const defaults = {
+    expiry_days: 7,
+    mobile_only: true,
+    members_custom_slugs: false,
+  }
+  const never = { ...defaults, expiry_days: null, mobile_only: false }
+
+  it('apply to a new link only', () => {
+    expect(workspaceDefaults({ link_defaults: defaults })).toBe(defaults)
+    expect(workspaceDefaults({ link_defaults: defaults }, link)).toBeNull()
+    expect(workspaceDefaults({ link_defaults: null })).toBeNull()
+  })
+
+  it('give a new link its expiry and mobile-only setting', () => {
+    expect(linkDefaults(undefined, defaults, NOW)).toEqual({
+      ...empty,
+      target_url: '',
+      expires_at: toLocalInput(NOW + 7 * 86_400),
+      mobile_only: true,
+    })
+    expect(linkDefaults(undefined, never, NOW)).toEqual({
+      ...empty,
+      target_url: '',
+    })
+    expect(linkDefaults(undefined, null, NOW).expires_at).toBe('')
+  })
+
+  it('leave an edited link as it is', () => {
+    expect(linkDefaults(link, defaults, NOW)).toEqual(linkDefaults(link))
+  })
+
+  it('send what the user cleared, so the server does not fill it back in', () => {
+    expect(createInput(empty, defaults)).toEqual({
+      target_url: 'https://example.com/a',
+      expires_at: null,
+      mobile_only: false,
+    })
+    expect(createInput({ ...empty, mobile_only: true }, defaults)).toEqual({
+      target_url: 'https://example.com/a',
+      expires_at: null,
+      mobile_only: true,
+    })
+    expect(createInput(empty, never)).toEqual({
+      target_url: 'https://example.com/a',
+    })
+    const kept = createInput(
+      { ...empty, expires_at: toLocalInput(NOW + 3600) },
+      defaults
+    )
+    expect(kept.expires_at).toBe(Math.floor((NOW + 3600) / 60) * 60)
+  })
+
+  it('name where the fields came from', () => {
+    expect(defaultsNote({ name: 'Acme' })).toBe(
+      "Starts from Acme's link defaults."
+    )
+  })
+
+  it('lock the slug for a Member when only admins and owners choose', () => {
+    const locked = { link_defaults: defaults, role: 'member' as const }
+    expect(slugLockReason(locked)).toContain('only admins and owners')
+    expect(slugLockReason({ ...locked, role: 'admin' })).toBeNull()
+    expect(slugLockReason({ ...locked, role: 'viewer' })).toBeNull()
+    expect(
+      slugLockReason({
+        ...locked,
+        link_defaults: { ...defaults, members_custom_slugs: true },
+      })
+    ).toBeNull()
+    expect(slugLockReason({ link_defaults: null, role: 'member' })).toBeNull()
+  })
+
+  it('leave the slug out of a save when it is locked', () => {
+    expect(updateInput(link, linkDefaults(link), true)).not.toHaveProperty(
+      'slug'
+    )
+    expect(updateInput(link, linkDefaults(link))).toHaveProperty('slug', 'go')
   })
 })
 

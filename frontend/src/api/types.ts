@@ -110,6 +110,17 @@ export interface Workspace {
   description: string
   /** Where its logo is served to members; null without one. */
   logo: string | null
+  /** What a new link in an organization starts with; null for a personal workspace. */
+  link_defaults: LinkDefaults | null
+}
+
+/** What an organization's admins set for the links created in it. */
+export interface LinkDefaults {
+  /** Days a new link lives; null for links that never expire. */
+  expiry_days: number | null
+  mobile_only: boolean
+  /** Whether Members may choose their own slugs. */
+  members_custom_slugs: boolean
 }
 
 /** An organization the signed-in user owned and deleted. */
@@ -170,6 +181,8 @@ export interface Activity {
   created_at: number
   created_by: number | null
   created_by_email: string | null
+  /** The organization API token that did it, when it was not a person. */
+  token_name: string | null
   action: string
   target: string | null
   /** A few words on the target as it was then, such as an email or a slug. */

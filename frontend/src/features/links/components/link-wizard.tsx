@@ -10,17 +10,20 @@ import { applyFieldErrors } from '@/lib/form-errors'
 import {
   clampStep,
   createInput,
+  defaultsNote,
   expiryProblem,
   FIELD_LABELS,
   LAST_STEP,
   LINK_FIELDS,
   linkDefaults,
   reviewRows,
+  slugLockReason,
   STEP_FIELDS,
   STEP_TITLES,
   stepOfFields,
   updateInput,
   type WizardStep,
+  workspaceDefaults,
   workspaceLabel,
 } from '@/lib/link-wizard'
 import { type LinkValues, linkSchema } from '@/lib/validation'
@@ -81,9 +84,11 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
   const createLink = useCreateLink(workspace.id)
   const updateLink = useUpdateLink()
   const workspaceTags = useTags(workspace.id)
+  const defaults = workspaceDefaults(workspace, link)
+  const slugLock = slugLockReason(workspace)
   const form = useForm<LinkValues>({
     resolver: zodResolver(linkSchema),
-    defaultValues: linkDefaults(link),
+    defaultValues: linkDefaults(link, defaults),
   })
   // A link being edited passed every check when it was saved.
   const [reached, setReached] = useState<WizardStep>(link ? LAST_STEP : 1)
@@ -172,7 +177,7 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
     setFailure('')
     if (link) {
       updateLink.mutate(
-        { id: link.id, input: updateInput(link, values) },
+        { id: link.id, input: updateInput(link, values, slugLock !== null) },
         {
           onSuccess: () => {
             toast.success('Link saved.')
@@ -183,7 +188,7 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
       )
       return
     }
-    createLink.mutate(createInput(values), {
+    createLink.mutate(createInput(values, defaults), {
       onSuccess: (made) =>
         navigate({
           to: '/links/$id/created',
@@ -223,7 +228,10 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
                   : 'Review and create'
                 : STEP_TITLES[step]}
             </h2>
-            <CardDescription>{STEP_HINTS[step][mode]}</CardDescription>
+            <CardDescription>
+              {STEP_HINTS[step][mode]}
+              {step === 2 && defaults && ` ${defaultsNote(workspace)}`}
+            </CardDescription>
           </CardHeader>
           <CardContent className='space-y-4'>
             {step === 1 && (
@@ -265,11 +273,13 @@ export function LinkWizard({ workspace, link, asked, onStep }: Props) {
                           autoComplete='off'
                           autoCapitalize='none'
                           spellCheck={false}
+                          disabled={slugLock !== null}
                           {...field}
                         />
                       </FormControl>
                       <FormDescription>
-                        Letters, digits, dashes and underscores. Case matters.
+                        {slugLock ??
+                          'Letters, digits, dashes and underscores. Case matters.'}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

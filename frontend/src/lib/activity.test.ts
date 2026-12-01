@@ -105,6 +105,30 @@ describe('activityActor', () => {
       'ada@example.com'
     )
     expect(activityActor({ created_by_email: null })).toBe('The server')
+    expect(activityActor({ created_by_email: null }, 'System')).toBe('System')
+  })
+
+  it('names an API token before anyone else', () => {
+    expect(
+      activityActor({ created_by_email: null, token_name: 'Deploy script' })
+    ).toBe('Deploy script (API token)')
+    expect(
+      activityActor({ created_by_email: 'ada@example.com', token_name: null })
+    ).toBe('ada@example.com')
+  })
+
+  it('says what the link defaults and token events were', () => {
+    expect(say('organization.link_defaults_changed')).toBe(
+      'changed the link defaults'
+    )
+    expect(say('org_token.created', 'Deploy script')).toBe(
+      'created the API token Deploy script'
+    )
+    expect(say('org_token.revoked', 'Deploy script')).toBe(
+      'revoked the API token Deploy script'
+    )
+    expect(say('org_token.created')).toBe('created the API token')
+    expect(say('org_token.revoked')).toBe('revoked the API token')
   })
 })
 
