@@ -2,6 +2,16 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: Privacy safeguards for detailed analytics in Europe
+
+- The owner wants hywarp.com to keep detailed analytics within the GDPR and the ePrivacy Directive, with a privacy policy that describes exactly what the server does ([ADR 0022](docs/adr/0022-detailed-analytics.md), amendment; [ADR 0028](docs/adr/0028-audit-retention.md))
+- Reading the screen size runs a script on the visitor's device, which needs consent in Europe. `ANALYTICS_SCREEN=outside-europe` (default) shows the brief page only to browsers that the GeoIP database in memory places in a known country outside the EU, the EEA, the UK and Switzerland (one constant with a test, with the territories GeoIP databases name apart); an unknown place counts as Europe. `everywhere` is for operators with a consent basis of their own, `never` turns the page off. The lookup decodes the country alone: 0.76 microseconds on average, 1.9 at the 99th percentile, on DB-IP's 127 MB city database
+- `Sec-GPC: 1` and `DNT: 1` count the click and keep no row and no page, for every client (`ANALYTICS_HONOUR_GPC`, default on)
+- A click row's address and user agent are blanked after `ANALYTICS_IDENTIFIER_DAYS` (default 30, at most the retention); the row stays for `ANALYTICS_RETENTION_DAYS`. Unique visitors are now counted once a day, by a key made of a random secret of the day, the address and the user agent (migration 0019, `visitor_salts` shared by every server); the secret is deleted once the next day is over. Visitors of a range are visitor-days, as Plausible counts them, and no count changes when the identifiers go. Rows from before the migration count by address and user agent per day
+- `erase-visitor` finds only rows that still have an address; older ones hold nothing that ties them to a person, and DEPLOYMENT.md says how to answer such a request
+- Audit events are deleted after `AUDIT_RETENTION_DAYS` (default 365, 30 to 3650) and lose their address after `AUDIT_IP_RETENTION_DAYS` (default 90), in the hourly sweep; organization activity loses old events too
+- `hywarp config check` prints the effective privacy settings in one block; docs/DEPLOYMENT.md has "Running it under the GDPR" with what an operator still has to do
+
 ## 2026-12-01: The installation's own pages
 
 - The owner asked for custom HTML pages and folders in a public folder, so hywarp.com can publish a privacy policy before detailed analytics are turned on there ([ADR 0027](docs/adr/0027-public-pages.md))

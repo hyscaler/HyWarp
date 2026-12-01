@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-27
+- Amended by: [ADR 0028](0028-audit-retention.md), 2026-12-01. Audit events are deleted after `AUDIT_RETENTION_DAYS` and lose their client address after `AUDIT_IP_RETENTION_DAYS`
 
 ## Context
 
