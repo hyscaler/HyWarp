@@ -202,6 +202,8 @@ ANALYTICS_DETAILED=true
 ANALYTICS_RETENTION_DAYS=90                 # 1 to 3650
 GEOIP_DOWNLOAD=true                         # the default; false makes no outbound call
 GEOIP_DATABASE=                             # optional: a file of your own instead
+MAXMIND_ACCOUNT_ID=                         # optional: MaxMind's GeoLite2 City instead of DB-IP's
+MAXMIND_LICENSE_KEY=                        # with the account ID; a secret
 ```
 
 **Read this before turning it on.** Each click then stores the visitor's full IP address and user agent, with the device, screen size, referring site and, with a GeoIP database, country and city. IP addresses and user agents are personal data in many jurisdictions, the EU and the UK among them. An installation that turns this on needs:
@@ -227,9 +229,37 @@ Settings:
 - `ANALYTICS_RETENTION_DAYS`: click rows older than this are deleted for good, every hour. The daily counts stay, so totals and charts survive. The sweep also runs with `ANALYTICS_DETAILED` off, so turning it off lets the kept rows run out; `ANALYTICS_RETENTION_DAYS=1` removes them within a day
 - Country and city come from [DB-IP's IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite) database, which the server downloads itself into `data/geoip/` and refreshes: it looks once a day whether this month's file is out (DB-IP publishes on the first days of each month) and fetches it once. The download runs in the background, so the server starts and redirects without it; until the first file is in place, a few minutes after the first start, no place is kept and the analytics page says so. A failed or corrupt download is logged and the previous file stays in use. The file is about 60 MB to download and 130 MB on disk and in memory. It needs outbound HTTPS to `download.db-ip.com`
 - DB-IP Lite is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the analytics page links to db-ip.com under its places, as the licence asks. Keep that link if you change the page
+- With `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` set (both or neither), the server downloads [MaxMind's GeoLite2 City](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) instead, into the same folder, with the same checks. See [MaxMind GeoLite2](#maxmind-geolite2) below
 - `GEOIP_DOWNLOAD=false` turns the download off, for an installation that must make no outbound calls. Then no location is kept, unless:
 - `GEOIP_DATABASE` names an MMDB file of your own, relative to the installation folder or absolute; then nothing is downloaded. [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) (free account) or a DB-IP Lite file both work; replace the file when a new one comes out and restart. It is read into memory when the server starts, and a file that cannot be read stops the start with a message; `./hywarp config check` shows the same
 - A link keeps at most 10 000 click rows per day; clicks beyond that are counted but leave no row
+
+### MaxMind GeoLite2
+
+To use MaxMind's free GeoLite2 City in place of DB-IP's database:
+
+1. Create a free GeoLite account at [maxmind.com](https://www.maxmind.com/en/geolite2/signup). Creating it means accepting the [GeoLite End User License Agreement](https://www.maxmind.com/en/geolite2/eula): each operator accepts it for their own installation; HyWarp cannot do that for you
+2. Signed in, open "Manage license keys" and generate a license key. Note the account ID shown on the same page
+3. Put both in `.env` and restart:
+
+```
+MAXMIND_ACCOUNT_ID=123456
+MAXMIND_LICENSE_KEY=your-license-key
+```
+
+What the server then does:
+
+- Once a day it asks MaxMind for the SHA-256 of the newest GeoLite2 City archive, and downloads the archive (a few tens of MB) only when that changed; MaxMind publishes about twice a week. The archive must match the checksum, only `GeoLite2-City.mmdb` is taken from it, and it replaces the file in use as DB-IP's does. A failure is retried after an hour, then two, four and so on, at most a day apart. That is a few requests a day, well under the 30 downloads a day MaxMind allows a GeoLite account
+- It needs outbound HTTPS to `download.maxmind.com` and to `mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com`, where MaxMind redirects downloads. The account ID and key go only to the first, in HTTP basic authentication
+- A wrong account ID or key is logged as "MaxMind refused the account ID or license key" at each try; the server keeps running with the file it has, or none. `./hywarp config check` shows the account ID and the key as `***`; the key is never logged
+- DB-IP's files in `data/geoip/` are deleted once GeoLite2 is in place, and GeoLite2's when the account is removed from `.env`. With `GEOIP_DOWNLOAD=false` nothing runs, so delete `data/geoip/` yourself
+
+What MaxMind's licence asks, and how HyWarp meets it (read the [agreement](https://www.maxmind.com/en/geolite2/eula) itself, dated 12 February 2026 when this was written; it is the one that binds you):
+
+- **Attribution.** The analytics page shows "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com" under its places, in place of the DB-IP credit, whenever the database in use is a GeoLite one (by the type in its own metadata, also for a GeoLite file named in `GEOIP_DATABASE`). Keep that line if you change the page
+- **Keep it current, delete old copies.** The agreement asks for each new release to be used promptly and for older copies to be destroyed within 30 days of a newer release. The server checks daily and replaces the file; a GeoLite2 file built more than 30 days ago is taken out of use and deleted even when no newer one can be fetched (a wrong key, no network), so places stop being kept until a download succeeds. A GeoLite file you name in `GEOIP_DATABASE` is yours to replace and delete in time
+- **Not for identifying people.** The agreement forbids using GeoLite data to identify a person, household or street address. HyWarp keeps a city and a position rounded to about 10 km, and shows no visitor's address to anyone
+- **Your own use.** Whether your use fits the agreement (for example a public service, or commercial use) is for you to check with MaxMind
 
 ### Erasing one visitor
 

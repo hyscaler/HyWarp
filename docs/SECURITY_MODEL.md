@@ -69,11 +69,19 @@ Nothing, unless an operator turns one of these on: email through the configured 
 
 Detailed analytics (ADR 0022) send nothing about visitors out. The visitor's browser reports its screen size to the same host that served the brief page, and country and city come from a database file on the server, read in memory: no address is sent to a location service. What changes is what stays in: addresses and user agents in the installation's own database, until their retention ends.
 
-With detailed analytics on and no `GEOIP_DATABASE` of the administrator's, the server downloads DB-IP's free IP to City Lite database:
+With detailed analytics on, no `GEOIP_DATABASE` of the administrator's and no MaxMind account, the server downloads DB-IP's free IP to City Lite database:
 
 - **From the server to DB-IP**: an HTTPS `GET` of `https://download.db-ip.com/free/dbip-city-lite-YYYY-MM.mmdb.gz` with `User-Agent: HyWarp/<version>`, once a month when a new file is out, plus a request a day while this month's file is not published, and retries after a failure (an hour, then doubling, at most a day apart). DB-IP sees the server's address and when it asks; nothing about links or visitors is sent
 - **Bounds**: no redirect is followed, the answer is capped at 256 MB compressed and 512 MB decompressed, and a download may take 15 minutes. The file is written to a temporary file in `data/geoip/` (mode `0700`, files `0600`), opened as an MMDB database of DB-IP's city type with at least 100 000 nodes, and only then renamed over the previous month's. A failed, oversized or corrupt download is logged and leaves the database in use as it was
 - **Off**: `GEOIP_DOWNLOAD=false` for an installation that must make no outbound calls; then no location is kept unless `GEOIP_DATABASE` names a file
+
+With `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` set, the server downloads MaxMind's GeoLite2 City in place of DB-IP's database:
+
+- **From the server to MaxMind**: once a day an HTTPS `GET` of `https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz.sha256`, and of `?suffix=tar.gz` when that checksum changed, with `User-Agent: HyWarp/<version>` and the account ID and license key in HTTP basic authentication, plus retries after a failure on the same schedule as DB-IP's. MaxMind sees the server's address, the account and when it asks; nothing about links or visitors is sent
+- **The one redirect.** MaxMind answers with a redirect to a signed address on its storage. The shared outbound client follows no redirect, except here: one, and only to `https://mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com` exactly (scheme, host and port). That second request carries only the `User-Agent`, never the credentials. A redirect anywhere else, a second redirect or one without a usable address fails the download
+- **The credential.** The license key is a secret like the others in `.env`: never logged, `***` in `hywarp config check`, marked sensitive in the request, and kept out of every error message. Errors name the status (a `401` reads "MaxMind refused the account ID or license key") or the redirect's host, never an address's path or query, since the signed address is itself a credential for a while. A test captures every log line of the downloader at trace level and searches it for the key and the signature
+- **The archive.** It must match the SHA-256 MaxMind publishes for it. Only `GeoLite2-City.mmdb` is taken out, by a reader of the few tar headers needed (`geo_archive`, fuzzed by `geoip_archive`) that writes it to a path of its own choosing and refuses a second folder, a deeper path, `..`, an absolute path, links, devices, long names, bad header checksums and a database over 512 MB. The file then goes through the same checks and atomic replace as DB-IP's, as a `GeoLite2-City` database
+- **Licence.** A GeoLite2 file built more than 30 days ago is deleted, as MaxMind's licence asks, even when no newer one could be fetched
 
 With a CAPTCHA on (ADR 0020):
 

@@ -2,6 +2,13 @@
 
 Dated log of decisions and milestones, newest first. Link ADRs where they exist.
 
+## 2026-12-01: MaxMind GeoLite2 City with a license key
+
+- The owner asked whether a MaxMind license key could make the server download MaxMind's database itself ([ADR 0022](docs/adr/0022-detailed-analytics.md), amendment). `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` (both or neither, the key a secret) make the background download fetch GeoLite2 City in place of DB-IP Lite; without them nothing changed
+- Each daily look asks for the archive's SHA-256 and fetches the archive only when it changed; the outbound client follows one redirect, to MaxMind's storage host exactly, without the credentials. Only `GeoLite2-City.mmdb` is taken from the `.tar.gz`, by a small tar reader with its own fuzz target (`geoip_archive`); no new crate
+- What the GeoLite licence asks: the attribution line on the analytics page whenever a GeoLite database is loaded, and old copies gone within 30 days of a newer release, so a file built more than 30 days ago is deleted. Each operator accepts the licence when creating the account
+- Tested against local stand-ins for MaxMind and its storage; the live download is untested
+
 ## 2026-12-01: The installation's own pages
 
 - The owner asked for custom HTML pages and folders in a public folder, so hywarp.com can publish a privacy policy before detailed analytics are turned on there ([ADR 0027](docs/adr/0027-public-pages.md))
