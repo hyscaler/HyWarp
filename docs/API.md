@@ -167,7 +167,7 @@ interface Takedown {
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/healthz` | `200 {"status": "ok", "version": "0.2.0"}` while the process serves, also in setup mode |
+| GET | `/healthz` | `200 {"status": "ok", "version": "0.2.1"}` while the process serves, also in setup mode |
 | GET | `/readyz` | `200 {"status": "ready"}` when the database answers, `503` problem otherwise or in setup mode |
 
 ## Setup (first run)
